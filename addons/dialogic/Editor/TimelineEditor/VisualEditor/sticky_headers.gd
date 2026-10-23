@@ -52,8 +52,8 @@ func setup(timeline_area: DialogicTimelineArea, timeline: VBoxContainer, event_b
 	_timeline_area = timeline_area
 	_timeline = timeline
 	_event_block_scene = event_block_scene
-	_timeline_area.get_v_scroll_bar().value_changed.connect(refresh.unbind(1))
-	_timeline_area.resized.connect(refresh)
+	_timeline_area.get_v_scroll_bar().value_changed.connect(_queue_refresh.unbind(1))
+	_timeline_area.resized.connect(_queue_refresh)
 
 	_drop_line = ColorRect.new()
 	_drop_line.top_level = true
@@ -61,6 +61,7 @@ func setup(timeline_area: DialogicTimelineArea, timeline: VBoxContainer, event_b
 	_drop_line.color = get_theme_color("accent_color", "Editor")
 	_drop_line.hide()
 	add_child(_drop_line)
+	set_process(false)
 
 
 ## Rebuilds the rows for the current scroll position. Skipped while a row is being edited, so
@@ -78,6 +79,17 @@ func refresh() -> void:
 		if is_equal_approx(stack_bottom, _timeline_area.global_position.y + get_stack_height()):
 			break
 	queue_redraw()
+
+
+## Scrolling fires before the scroll area moves its content, so measuring then reads stale
+## positions; the refresh waits for the next frame, after the layout has caught up.
+func _queue_refresh() -> void:
+	set_process(true)
+
+
+func _process(_delta: float) -> void:
+	set_process(false)
+	refresh()
 
 
 ## Drops every row, as when the timeline is cleared.
@@ -146,12 +158,18 @@ func show_drop_line(global_y: float) -> void:
 	_drop_line.show()
 
 
-## Scrolls so block's header (or its group's bar, for is_group_bar) sits just under the rows
-## outside it, as if its row slid back into the timeline. Used for a drag that dwells on a row.
-func reveal(block: DialogicEventBlock, is_group_bar: bool) -> void:
-	for row in _rows:
-		if (row.starter if is_group_bar else row.branch) == block:
-			_timeline_area.scroll_vertical = int(block.position.y - row.container.position.y)
+## Scrolls so block is the first thing under the rows, as if its row slid back into the
+## timeline. Used for a drag that dwells on a row and after collapsing or folding from one.
+func reveal(block: DialogicEventBlock) -> void:
+	# Each scroll changes which rows show, and so their height; settle in a few rounds.
+	# The rows reposition on the next frame, so measure after it.
+	for _round in 3:
+		var height := get_stack_height()
+		var block_offset := block.global_position.y - _timeline_area.global_position.y
+		_timeline_area.scroll_vertical += int(block_offset - height)
+		await get_tree().process_frame
+		refresh()
+		if is_equal_approx(height, get_stack_height()):
 			return
 
 
@@ -197,12 +215,16 @@ func _get_context(entry: DialogicTimelineEntry, stack_bottom: float) -> Array[Ro
 	var context: Array[Row] = []
 	if entry == null:
 		return context
+	# Nothing collapsed or folded can be context: you can't be inside it. A folded group's bar is
+	# the group itself, and a collapsed branch's end marker is the only visible entry claiming it.
 	var own_block := entry as DialogicEventBlock
-	if own_block and own_block.group_starter and own_block.group_starter.get_global_rect().position.y < stack_bottom:
+	if own_block and own_block.group_starter and not own_block.group_starter.is_group_folded() \
+			and own_block.group_starter.get_global_rect().position.y < stack_bottom:
 		context.push_front(Row.new(null, own_block.group_starter))
 	var branch := entry.parent_block
 	while branch:
-		context.push_front(Row.new(branch, branch.group_starter))
+		if not branch.collapsed:
+			context.push_front(Row.new(branch, branch.group_starter))
 		branch = branch.parent_block
 	return context.slice(maxi(context.size() - MAX_ROWS, 0))
 
@@ -268,9 +290,10 @@ func _create_copy(row: Row, real: DialogicEventBlock, group_bar_only: bool) -> D
 	return copy
 
 
+## Only text editing counts: clicking a row also focuses its block, and that must not freeze it.
 func _has_focused_row() -> bool:
 	var focus := get_viewport().gui_get_focus_owner()
-	return focus != null and is_ancestor_of(focus)
+	return (focus is LineEdit or focus is TextEdit) and is_ancestor_of(focus)
 
 
 ## A click on a header collapses its branch, a click on a pill folds its group; either lands on it.
@@ -285,7 +308,6 @@ func _on_pill_fold_toggled(_folded: bool, row: Row) -> void:
 
 
 func _close_and_reveal(row: Row, on_pill: bool) -> void:
-	var rows_above := row.container.position.y
 	var block := row.starter if on_pill else row.branch
 	if on_pill:
 		block.set_group_folded(true)
@@ -294,4 +316,4 @@ func _close_and_reveal(row: Row, on_pill: bool) -> void:
 	# indent_events() lays the timeline out over the next two frames.
 	await get_tree().process_frame
 	await get_tree().process_frame
-	_timeline_area.scroll_vertical = int(block.position.y - rows_above)
+	reveal(block)

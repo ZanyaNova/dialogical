@@ -188,7 +188,7 @@ func _dwell_on_sticky_row(delta: float, hit: DropHit) -> void:
 		return
 	_dwell_time += delta
 	if _dwell_time >= STICKY_REVEAL_DWELL:
-		sticky_headers.reveal(hit.entry as DialogicEventBlock, hit.sticky_group_bar)
+		sticky_headers.reveal(hit.entry as DialogicEventBlock)
 		_dwell_entry = null
 
 
