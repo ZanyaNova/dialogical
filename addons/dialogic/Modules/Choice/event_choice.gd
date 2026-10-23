@@ -20,11 +20,11 @@ enum ElseActions {HIDE=0, DISABLE=1, DEFAULT=2}
 ## A dictionary that can be filled with arbitrary information
 ## This can then be interpreted by a custom choice layer
 @export var extra_data := {}
-## UID of a RequirementSet that must pass, alongside [condition], for this choice to be active.
-## A failing requirement takes [else_action] like a false condition.
+## UID of a requirement (a RequirementSet) that must pass, alongside [condition], for this choice
+## to be active; DialogicChoiceRequirements judges it. A failing one takes [else_action].
 @export var requirement_uid := "":
 	set(value):
-		requirement_uid = DialogicGameEventBase.normalize_to_uid(value, "DialogicChoiceEvent")
+		requirement_uid = _normalize_to_uid(value)
 		requirement_display_name = _get_requirement_label()
 		ui_update_needed.emit()
 
@@ -56,26 +56,24 @@ func _is_branch_starter() -> bool:
 	return dialogic.Choices.is_question(dialogic.current_timeline_events.find(self))
 
 
-## Whether the RequirementSet, if any, passes in the current dialogue session.
-## A UID that no longer resolves to a RequirementSet is an authoring error and fails.
-func is_requirement_met() -> bool:
-	if requirement_uid.is_empty():
-		return true
-	var path := DialogicGameEventBase.uid_to_path(requirement_uid)
-	var requirement_set := load(path) as RequirementSet if not path.is_empty() else null
-	if requirement_set == null:
-		push_error("Choice '%s': requirement %s is not a RequirementSet" % [
-				text, ZUtils.format_uid_display(requirement_uid, ZUtils.get_file_name_from_path(path))])
-		return false
-	var context := DialogueSession.new_event_context()
-	return context != null and requirement_set.evaluate(context)
+## The picker gives a res:// path; the UID survives the file moving. A file without a UID yet
+## keeps its path.
+static func _normalize_to_uid(value: String) -> String:
+	if not value.begins_with("res://"):
+		return value
+	var uid := ZUtils.get_resource_uid_from_path(value)
+	return value if uid.is_empty() else String(uid)
 
 
 func _get_requirement_label() -> String:
 	if requirement_uid.is_empty():
 		return ""
-	var path := DialogicGameEventBase.uid_to_path(requirement_uid)
-	return ZUtils.get_file_name_from_path(path) if not path.is_empty() else "(missing!)"
+	if requirement_uid.begins_with("res://"):
+		return ZUtils.get_file_name_from_path(requirement_uid)
+	var id := ResourceUID.text_to_id(requirement_uid)
+	if id == ResourceUID.INVALID_ID or not ResourceUID.has_id(id):
+		return "(missing!)"
+	return ZUtils.get_file_name_from_path(ResourceUID.get_id_path(id))
 
 #endregion
 

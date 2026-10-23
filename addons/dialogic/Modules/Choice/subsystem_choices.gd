@@ -106,7 +106,7 @@ func get_current_question_info() -> Dictionary:
 		var condition: String = choice_event.condition
 		var condition_met: bool = condition.is_empty() or dialogic.Expressions.execute_condition(condition)
 
-		if condition_met and choice_event.is_requirement_met():
+		if condition_met and _is_requirement_met(choice_event):
 			any_valid = true
 			choice_info['disabled'] = false
 			choice_info['text'] = choice_event.get_property_translated('text')
@@ -140,6 +140,20 @@ func get_current_question_info() -> Dictionary:
 
 
 ## Lists all current choices and shows buttons.
+## A requirement without a registered DialogicChoiceRequirements subsystem is a setup error,
+## and the choice fails.
+func _is_requirement_met(choice_event: DialogicChoiceEvent) -> bool:
+	if choice_event.requirement_uid.is_empty():
+		return true
+	var subsystem_name := DialogicChoiceRequirements.SUBSYSTEM_NAME
+	if not dialogic.has_subsystem(subsystem_name):
+		push_error("[Dialogic] Choice '%s' has a requirement, but no %s subsystem is registered." % [
+				choice_event.text, subsystem_name])
+		return false
+	var requirements := dialogic.get_subsystem(subsystem_name) as DialogicChoiceRequirements
+	return requirements.is_met(choice_event.requirement_uid)
+
+
 func show_current_question(instant:=true) -> void:
 	hide_all_choices()
 	_choice_blocker.stop()
