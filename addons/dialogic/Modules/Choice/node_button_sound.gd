@@ -14,6 +14,8 @@ extends AudioStreamPlayer
 func _ready() -> void:
 	add_to_group('dialogic_button_sound')
 	_connect_all_buttons()
+	# A layer may add its buttons after this node is ready.
+	get_parent().child_entered_tree.connect(_connect_button)
 	if bus == "Master":
 		bus = ProjectSettings.get_setting("dialogic/audio/type_sound_bus", "Master")
 
@@ -26,10 +28,14 @@ func play_sound(sound) -> void:
 
 func _connect_all_buttons() -> void:
 	for child in get_parent().get_children():
-		if child is DialogicNode_ChoiceButton:
-			child.button_up.connect(_on_pressed.bind(child.sound_pressed))
-			child.mouse_entered.connect(_on_hover.bind(child.sound_hover))
-			child.focus_entered.connect(_on_focus.bind(child.sound_focus))
+		_connect_button(child)
+
+
+func _connect_button(node: Node) -> void:
+	if node is DialogicNode_ChoiceButton:
+		node.button_up.connect(_on_pressed.bind(node.sound_pressed))
+		node.mouse_entered.connect(_on_hover.bind(node.sound_hover))
+		node.focus_entered.connect(_on_focus.bind(node.sound_focus))
 
 
 #the custom_sound argument comes from the specifec button and get used

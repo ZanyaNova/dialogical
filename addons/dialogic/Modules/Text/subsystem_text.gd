@@ -24,6 +24,11 @@ signal text_started(info:Dictionary)
 ## When the text has finished revealing.
 ## Gives a dictionary with the keys text and character.
 signal text_finished(info:Dictionary)
+## Emitted when a load or a style change is about to write the current text back into
+## the DialogText nodes, so a layout can prepare the node it goes into first.
+## Gives a dictionary with the keys `text`, `character`, `append` (always `false`) and
+## `bubble_style` of [signal about_to_show_text]; the portrait is not part of the text state.
+signal text_restored(info:Dictionary)
 ## Emitted when the speaker changes.
 signal speaker_updated(character:DialogicCharacter)
 ## Emitted when the textbox is shown or hidden.
@@ -129,6 +134,8 @@ func _load_state(_load_flag := LoadFlags.FULL_LOAD) -> void:
 	for identifier in textbox_visiblity:
 		textbox_update_visibility(textbox_visiblity[identifier], true, identifier)
 
+	if not dialog_text.is_empty():
+		text_restored.emit({"text":dialog_text, "character":get_current_speaker(), "append":false, "bubble_style":bubble_style})
 	update_dialog_text(dialog_text, true)
 
 	var character: DialogicCharacter = get_current_speaker()

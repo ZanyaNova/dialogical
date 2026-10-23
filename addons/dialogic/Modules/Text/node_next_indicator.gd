@@ -37,7 +37,8 @@ var texture_rect: TextureRect
 @export var indicator_offset := Vector2(0, 0):
 	set(_indicator_offset):
 		indicator_offset = _indicator_offset
-		if has_node('Texture'):
+		# A duplicate has the Texture child before _ready() sets texture_rect.
+		if texture_rect:
 			texture_rect.position = indicator_offset
 
 var tween: Tween
