@@ -2,26 +2,33 @@
 class_name DialogicStickyHeaders
 extends VBoxContainer
 
-## Context rows pinned over the top of the visual timeline: copies of the branch headers and
-## group bars that the topmost visible event sits inside. A row is a real DialogicEventBlock
-## mirroring its timeline block, so it looks the same and its fields stay editable. Clicks,
-## drops and reveals always resolve to the timeline block, so nothing else knows rows exist.
+## Context rows pinned over the top of the visual timeline: one row per branch the topmost
+## visible event sits inside. A grouped branch (a Choice) shows its group's pill and its own
+## header side by side. Each part is a real DialogicEventBlock mirroring its timeline block, so it
+## looks the same and its fields stay editable. Clicks, drops and reveals always resolve to the
+## timeline block, so nothing else knows rows exist.
 
 ## Most rows shown; the innermost context is kept.
-const MAX_ROWS := 6
+const MAX_ROWS := 4
 ## Thickness of the drop line drawn over the rows, in unscaled pixels.
 const DROP_LINE_WIDTH := DialogicTimelineArea.DROP_LINE_WIDTH
 
 
-## One sticky row: a copy of real, showing its header or only its group bar.
+## One sticky row. A branch row shows branch's header, after its group's pill when it is a
+## grouped event. A group row shows only the pill of starter's group, for when the run's own
+## members are at the top.
 class Row:
-	var real: DialogicEventBlock
-	var copy: DialogicEventBlock
-	var is_group_bar: bool
+	## The branch whose header this row shows, or null for a group row.
+	var branch: DialogicEventBlock
+	## The starter of the group whose pill this row shows, or null.
+	var starter: DialogicEventBlock
+	var container: HBoxContainer
+	var header_copy: DialogicEventBlock
+	var bar_copy: DialogicEventBlock
 
-	func _init(real_block: DialogicEventBlock, group_bar_row: bool) -> void:
-		real = real_block
-		is_group_bar = group_bar_row
+	func _init(branch_block: DialogicEventBlock, group_starter: DialogicEventBlock) -> void:
+		branch = branch_block
+		starter = group_starter
 
 
 var _timeline_area: DialogicTimelineArea
@@ -31,7 +38,7 @@ var _event_block_scene: PackedScene
 var _rows: Array[Row] = []
 # Rows survive while their block stays in context. Keyed by instance id: a freed key poisons
 # a typed Dictionary.
-var _header_rows: Dictionary[int, Row] = {}
+var _branch_rows: Dictionary[int, Row] = {}
 var _group_rows: Dictionary[int, Row] = {}
 var _drop_line: ColorRect
 
@@ -56,7 +63,8 @@ func setup(timeline_area: DialogicTimelineArea, timeline: VBoxContainer, event_b
 func refresh() -> void:
 	if _timeline_area == null or _has_focused_row():
 		return
-	offset_right = -_timeline_area.get_v_scroll_bar().size.x if _timeline_area.get_v_scroll_bar().visible else 0.0
+	var scroll_bar := _timeline_area.get_v_scroll_bar()
+	offset_right = -scroll_bar.size.x if scroll_bar.visible else 0.0
 	# The rows cover what is under them, so the context is that of the first entry below them.
 	# One retry settles it: the new rows' height decides which entry that is.
 	for _pass in 2:
@@ -64,11 +72,13 @@ func refresh() -> void:
 		_apply(_get_context(_get_top_entry(stack_bottom), stack_bottom))
 		if is_equal_approx(stack_bottom, _timeline_area.global_position.y + get_stack_height()):
 			break
+	queue_redraw()
 
 
 ## Drops every row, as when the timeline is cleared.
 func clear_rows() -> void:
 	_apply([])
+	queue_redraw()
 
 
 ## From minimum sizes: rows added this frame aren't laid out until the container sorts.
@@ -77,33 +87,37 @@ func get_stack_height() -> float:
 		return 0.0
 	var height := get_theme_constant("separation") * (_rows.size() - 1.0)
 	for row in _rows:
-		height += row.copy.get_combined_minimum_size().y
+		height += row.container.get_combined_minimum_size().y
 	return height
 
 
 ## Mirrors each timeline block's selection onto its row.
 func sync_selection() -> void:
 	for row in _rows:
-		# Deleted blocks linger here until the next refresh().
-		if not is_instance_valid(row.real):
-			continue
-		if row.real.selected:
-			row.copy.visual_select()
-		else:
-			row.copy.visual_deselect()
+		for part: Array in [[row.header_copy, row.branch], [row.bar_copy, row.starter]]:
+			# Deleted blocks linger here until the next refresh().
+			if part[0] == null or not is_instance_valid(part[1]):
+				continue
+			if part[1].selected:
+				part[0].visual_select()
+			else:
+				part[0].visual_deselect()
 
 
-## The row under global_pos, resolved to its timeline block; null when not over a row.
-## A group bar row drops at the top of its group, so it has no lower half.
+## The row part under global_pos, resolved to its timeline block; null when not over a row.
+## A pill drops at the top of its group, so it has no lower half.
 func get_drop_hit(global_pos: Vector2) -> DialogicTimelineArea.DropHit:
 	for row in _rows:
-		var rect := row.copy.get_global_rect()
+		var rect := row.container.get_global_rect()
 		if global_pos.y < rect.position.y or global_pos.y > rect.end.y:
 			continue
-		var lower_half := not row.is_group_bar and global_pos.y > rect.get_center().y
-		var hit := DialogicTimelineArea.DropHit.new(row.real, lower_half)
+		var on_pill := false
+		if row.bar_copy:
+			on_pill = row.branch == null or global_pos.x < row.bar_copy.get_global_rect().end.x
+		var lower_half := not on_pill and global_pos.y > rect.get_center().y
+		var hit := DialogicTimelineArea.DropHit.new(row.starter if on_pill else row.branch, lower_half)
 		hit.from_sticky_row = true
-		hit.sticky_group_bar = row.is_group_bar
+		hit.sticky_group_bar = on_pill
 		hit.line_y = rect.end.y if lower_half else rect.position.y
 		return hit
 	return null
@@ -125,14 +139,19 @@ func show_drop_line(global_y: float) -> void:
 	_drop_line.show()
 
 
-## Scrolls so block's header sits just under the rows outside it, as if its row slid back into
-## the timeline. Used for a drag that dwells on a row, and after collapsing or folding from one.
+## Scrolls so block's header (or its group's bar, for is_group_bar) sits just under the rows
+## outside it, as if its row slid back into the timeline. Used for a drag that dwells on a row.
 func reveal(block: DialogicEventBlock, is_group_bar: bool) -> void:
-	var row := _find_row(block, is_group_bar)
-	if row == null:
-		return
-	var rows_above := row.copy.position.y
-	_timeline_area.scroll_vertical = int(block.position.y - rows_above)
+	for row in _rows:
+		if (row.starter if is_group_bar else row.branch) == block:
+			_timeline_area.scroll_vertical = int(block.position.y - row.container.position.y)
+			return
+
+
+func _draw() -> void:
+	# Rows lie over the timeline, which must not show through them.
+	if not _rows.is_empty():
+		draw_rect(Rect2(Vector2.ZERO, Vector2(size.x, get_stack_height())), get_theme_color("base_color", "Editor"))
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -156,44 +175,42 @@ func _get_top_entry(global_y: float) -> DialogicTimelineEntry:
 	return null
 
 
-## The rows giving entry its context, outermost first: each enclosing branch header, preceded by
-## its group bar when the branch is a grouped event such as a Choice.
+## The rows giving entry its context, outermost first: one per enclosing branch, plus a group
+## row when entry is itself a grouped event whose bar has scrolled under the rows.
 func _get_context(entry: DialogicTimelineEntry, stack_bottom: float) -> Array[Row]:
 	var context: Array[Row] = []
 	if entry == null:
 		return context
-	# A group's own members get its bar once the bar has scrolled under the rows.
 	var own_block := entry as DialogicEventBlock
 	if own_block and own_block.group_starter and own_block.group_starter.get_global_rect().position.y < stack_bottom:
-		context.push_front(Row.new(own_block.group_starter, true))
+		context.push_front(Row.new(null, own_block.group_starter))
 	var branch := entry.parent_block
 	while branch:
-		context.push_front(Row.new(branch, false))
-		if branch.group_starter:
-			context.push_front(Row.new(branch.group_starter, true))
+		context.push_front(Row.new(branch, branch.group_starter))
 		branch = branch.parent_block
 	return context.slice(maxi(context.size() - MAX_ROWS, 0))
 
 
 ## Makes the shown rows match wanted, reusing rows whose block is still in context.
 func _apply(wanted: Array[Row]) -> void:
-	var kept_header_ids: Array[int] = []
+	var kept_branch_ids: Array[int] = []
 	var kept_group_ids: Array[int] = []
 	var rows: Array[Row] = []
 	for want in wanted:
-		var rows_by_id := _group_rows if want.is_group_bar else _header_rows
-		var id := want.real.get_instance_id()
+		var is_group_row := want.branch == null
+		var rows_by_id := _group_rows if is_group_row else _branch_rows
+		var id := (want.starter if is_group_row else want.branch).get_instance_id()
 		var row: Row = rows_by_id.get(id)
 		if row == null:
-			row = _create_row(want.real, want.is_group_bar)
+			row = _create_row(want.branch, want.starter)
 			rows_by_id[id] = row
-		(kept_group_ids if want.is_group_bar else kept_header_ids).append(id)
+		(kept_group_ids if is_group_row else kept_branch_ids).append(id)
 		rows.append(row)
-	_free_rows_except(_header_rows, kept_header_ids)
+	_free_rows_except(_branch_rows, kept_branch_ids)
 	_free_rows_except(_group_rows, kept_group_ids)
 	_rows = rows
 	for i in _rows.size():
-		move_child(_rows[i].copy, i)
+		move_child(_rows[i].container, i)
 	move_child(_drop_line, -1)
 	sync_selection()
 
@@ -201,31 +218,38 @@ func _apply(wanted: Array[Row]) -> void:
 func _free_rows_except(rows_by_id: Dictionary[int, Row], kept_ids: Array[int]) -> void:
 	for id in rows_by_id.keys():
 		if not id in kept_ids:
-			rows_by_id[id].copy.queue_free()
+			rows_by_id[id].container.queue_free()
 			rows_by_id.erase(id)
 
 
-func _create_row(real: DialogicEventBlock, is_group_bar: bool) -> Row:
-	var row := Row.new(real, is_group_bar)
-	row.copy = _event_block_scene.instantiate()
-	row.copy.resource = real.resource
-	row.copy.mirror_of = real
-	add_child(row.copy)
-	row.copy.build_editor(true, false)
-	row.copy.show_as_mirror(is_group_bar)
-	row.copy.gui_input.connect(_on_row_gui_input.bind(row))
-	if is_group_bar:
-		row.copy.get_group_bar().fold_toggled.connect(_on_row_fold_toggled.bind(row))
-	else:
-		row.copy.content_changed.connect(real.refresh_from_resource)
+func _create_row(branch: DialogicEventBlock, starter: DialogicEventBlock) -> Row:
+	var row := Row.new(branch, starter)
+	row.container = HBoxContainer.new()
+	row.container.mouse_filter = MOUSE_FILTER_IGNORE
+	add_child(row.container)
+	if starter:
+		row.bar_copy = _create_copy(row, starter, true)
+		row.bar_copy.size_flags_horizontal = SIZE_SHRINK_BEGIN
+		row.bar_copy.get_group_bar().fold_toggled.connect(_on_pill_fold_toggled.bind(row))
+		row.bar_copy.gui_input.connect(_on_part_gui_input.bind(row, true))
+	if branch:
+		row.header_copy = _create_copy(row, branch, false)
+		row.header_copy.content_changed.connect(branch.refresh_from_resource)
+		row.header_copy.gui_input.connect(_on_part_gui_input.bind(row, false))
+		# Beside a pill the header follows it rather than sitting at its own indent.
+		if starter:
+			row.header_copy.set_indent(0)
 	return row
 
 
-func _find_row(block: DialogicEventBlock, is_group_bar: bool) -> Row:
-	for row in _rows:
-		if row.real == block and row.is_group_bar == is_group_bar:
-			return row
-	return null
+func _create_copy(row: Row, real: DialogicEventBlock, group_bar_only: bool) -> DialogicEventBlock:
+	var copy: DialogicEventBlock = _event_block_scene.instantiate()
+	copy.resource = real.resource
+	copy.mirror_of = real
+	row.container.add_child(copy)
+	copy.build_editor(true, false)
+	copy.show_as_mirror(group_bar_only)
+	return copy
 
 
 func _has_focused_row() -> bool:
@@ -233,21 +257,21 @@ func _has_focused_row() -> bool:
 	return focus != null and is_ancestor_of(focus)
 
 
-## A click on a row collapses its branch, or folds its group, and lands on it.
-func _on_row_gui_input(event: InputEvent, row: Row) -> void:
+## A click on a header collapses its branch, a click on a pill folds its group; either lands on it.
+func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
 	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 		accept_event()
-		_close_and_reveal(row)
+		_close_and_reveal(row, on_pill)
 
 
-func _on_row_fold_toggled(_folded: bool, row: Row) -> void:
-	_close_and_reveal(row)
+func _on_pill_fold_toggled(_folded: bool, row: Row) -> void:
+	_close_and_reveal(row, true)
 
 
-func _close_and_reveal(row: Row) -> void:
-	var rows_above := row.copy.position.y
-	var block := row.real
-	if row.is_group_bar:
+func _close_and_reveal(row: Row, on_pill: bool) -> void:
+	var rows_above := row.container.position.y
+	var block := row.starter if on_pill else row.branch
+	if on_pill:
 		block.set_group_folded(true)
 	else:
 		block.set_collapsed(true)
