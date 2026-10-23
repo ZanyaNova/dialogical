@@ -1,4 +1,5 @@
 @tool
+class_name DialogicTimelineArea
 extends ScrollContainer
 
 # Script of the TimelineArea (that contains the event blocks).
@@ -6,6 +7,21 @@ extends ScrollContainer
 
 
 enum DragTypes {NOTHING, NEW_EVENT, EXISTING_EVENTS, GENERATED_EVENT}
+
+## Distance from the top or bottom edge where a drag starts scrolling, in unscaled pixels.
+const AUTO_SCROLL_MARGIN := 48.0
+## Scroll speed with the mouse at or past the edge, in unscaled pixels per second.
+const AUTO_SCROLL_MAX_SPEED := 1200.0
+
+
+## The entry a drop point is over, and which half of it.
+class DropHit:
+	var entry: DialogicTimelineEntry
+	var lower_half: bool
+
+	func _init(hit_entry: DialogicTimelineEntry, is_lower_half: bool) -> void:
+		entry = hit_entry
+		lower_half = is_lower_half
 
 var drag_type: DragTypes = DragTypes.NOTHING
 var drag_data: Variant
@@ -15,6 +31,8 @@ var drag_to_position := 0:
 		drag_to_position_updated = true
 var dragging := false
 var drag_to_position_updated := false
+# scroll_vertical is an int; slow speeds would truncate to zero without carrying the fraction.
+var _auto_scroll_remainder := 0.0
 
 
 signal drag_completed(type, index, data)
@@ -51,29 +69,20 @@ func _input(event:InputEvent) -> void:
 			finish_dragging()
 
 
-func _process(_delta:float) -> void:
+func _process(delta:float) -> void:
 	if !dragging:
 		return
 
-	for child in %Timeline.get_children():
-		# Collapsed children keep stale rects that overlap the visible blocks below.
-		if not child.visible:
-			continue
-		if (child.global_position.y < get_global_mouse_position().y) and \
-			(child.global_position.y+child.size.y > get_global_mouse_position().y):
+	var mouse := get_global_mouse_position()
+	_auto_scroll(delta, mouse)
 
-			# The slot below a collapsed header is inside its hidden contents, so the whole header drops above it.
-			var is_collapsed_branch: bool = child.resource.can_contain_events and child.collapsed
-			if get_global_mouse_position().y > child.global_position.y+(child.size.y/2.0) and not is_collapsed_branch:
-				drag_to_position = child.get_index()+1
-				queue_redraw()
-				return
-			else:
-				drag_to_position = child.get_index()
-				queue_redraw()
-				return
+	var hit := get_drop_hit(mouse)
+	if hit:
+		drag_to_position = get_drop_index(hit.entry, hit.lower_half)
+		queue_redraw()
+		return
 
-	if get_global_rect().has_point(get_global_mouse_position()):
+	if get_global_rect().has_point(mouse):
 		if %Timeline.get_child_count():
 			var last_child := %Timeline.get_child(-1)
 			if get_global_mouse_position().y > last_child.global_position.y + last_child.size.y:
@@ -94,6 +103,50 @@ func finish_dragging() -> void:
 	else:
 		drag_canceled.emit()
 	queue_redraw()
+
+
+## The visible entry under global_pos, or null over empty space or outside the scroll area.
+func get_drop_hit(global_pos: Vector2) -> DropHit:
+	if not get_global_rect().has_point(global_pos):
+		return null
+	for child in %Timeline.get_children():
+		# Collapsed contents keep stale rects that overlap the visible blocks below.
+		if not child is DialogicTimelineEntry or not child.visible:
+			continue
+		var rect: Rect2 = child.get_global_rect()
+		if global_pos.y > rect.position.y and global_pos.y < rect.end.y:
+			return DropHit.new(child, global_pos.y > rect.get_center().y)
+	return null
+
+
+## The %Timeline index a drop on entry inserts at: above it for the upper half, below it for
+## the lower. A collapsed branch hides what is below its header, so the whole header drops above.
+static func get_drop_index(entry: DialogicTimelineEntry, lower_half: bool) -> int:
+	var block := entry as DialogicEventBlock
+	var is_collapsed_branch := block != null and block.end_node != null and block.collapsed
+	if lower_half and not is_collapsed_branch:
+		return entry.get_index() + 1
+	return entry.get_index()
+
+
+## Scrolls while the mouse is near or past the top or bottom edge, faster the deeper it is.
+func _auto_scroll(delta: float, mouse: Vector2) -> void:
+	var rect := get_global_rect()
+	if mouse.x < rect.position.x or mouse.x > rect.end.x:
+		return
+	var margin := AUTO_SCROLL_MARGIN * DialogicUtil.get_editor_scale()
+	var depth := 0.0
+	if mouse.y < rect.position.y + margin:
+		depth = -minf((rect.position.y + margin - mouse.y) / margin, 1.0)
+	elif mouse.y > rect.end.y - margin:
+		depth = minf((mouse.y - (rect.end.y - margin)) / margin, 1.0)
+	if depth == 0.0:
+		_auto_scroll_remainder = 0.0
+		return
+	_auto_scroll_remainder += depth * AUTO_SCROLL_MAX_SPEED * DialogicUtil.get_editor_scale() * delta
+	var step := int(_auto_scroll_remainder)
+	scroll_vertical += step
+	_auto_scroll_remainder -= step
 
 #endregion
 
@@ -215,7 +268,14 @@ func _draw() -> void:
 		else:
 			height = %Timeline.get_child(drag_to_position).global_position.y-global_position.y-(line_width/2.0)
 
-		draw_line(Vector2(0, height), Vector2(size.x*0.9, height), get_theme_color("accent_color", "Editor"), line_width*.3)
+		# Start the line at the depth the event lands at: the indent of the entry it will precede.
+		var indent_level := 0
+		if drag_to_position < %Timeline.get_child_count():
+			indent_level = (%Timeline.get_child(drag_to_position) as DialogicTimelineEntry).current_indent_level
+		var line_start: float = %Timeline.global_position.x - global_position.x \
+				+ indent_level * DialogicEventBlock.indent_size * DialogicUtil.get_editor_scale()
+
+		draw_line(Vector2(line_start, height), Vector2(size.x*0.9, height), get_theme_color("accent_color", "Editor"), line_width*.3)
 
 #endregion
 

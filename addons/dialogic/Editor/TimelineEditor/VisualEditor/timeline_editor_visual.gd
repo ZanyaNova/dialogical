@@ -957,8 +957,11 @@ func indent_events() -> void:
 	var current_contain_events := []
 
 	for block in event_list:
-		if (not "resource" in block):
+		if not block is DialogicTimelineEntry:
 			continue
+
+		# The innermost open branch; for an end marker that is still its own branch, popped below.
+		block.parent_block = current_contain_events[-1][0] if current_contain_events else null
 
 		if (not currently_hidden) and block.resource.can_contain_events and block.end_node and block.collapsed:
 			currently_hidden = true

@@ -1,18 +1,14 @@
 @tool
-extends Control
+class_name DialogicBranchEndBlock
+extends DialogicTimelineEntry
 ## A scene shown at the end of events that contain other events
 
-var resource: DialogicEndBranchEvent
-
 # References
-var parent_node: Control = null
+var parent_node: DialogicEventBlock = null
 var end_control: Control = null
 
 # Indent
 var indent_size := 22
-var current_indent_level := 1
-
-var selected := false
 
 func _ready() -> void:
 	if get_parent() is SubViewport:
@@ -34,10 +30,6 @@ func visual_deselect() -> void:
 	if !parent_node:return
 	selected = false
 	modulate = parent_node.resource.event_color.lerp(get_theme_color("font_color", "Editor"), 0.3)
-
-
-func is_selected() -> bool:
-	return selected
 
 
 ## Called by the visual timeline editor

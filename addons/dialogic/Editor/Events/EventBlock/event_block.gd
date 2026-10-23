@@ -1,15 +1,15 @@
 @tool
-extends MarginContainer
+class_name DialogicEventBlock
+extends DialogicTimelineEntry
 
 ## Scene that represents an event in the visual timeline editor.
 
 signal content_changed()
 
 ## REFERENCES
-var resource: DialogicEvent
 var editor_reference
 # for choice and condition
-var end_node: Node = null:
+var end_node: DialogicBranchEndBlock = null:
 	get:
 		return end_node
 	set(node):
@@ -18,7 +18,6 @@ var end_node: Node = null:
 
 
 ## FLAGS
-var selected := false
 # Whether the body is visible
 var expanded := true
 var body_was_build := false
@@ -33,7 +32,6 @@ const indent_size := 22
 ## STATE
 # List that stores visibility conditions
 var field_list := []
-var current_indent_level := 1
 var contained_events := []
 
 
@@ -132,10 +130,6 @@ func visual_deselect() -> void:
 	selected = false
 	%IconPanel.self_modulate = resource.event_color.lerp(Color.DARK_SLATE_GRAY, 0.1)
 	%IconTexture.modulate = get_theme_color("font_color", "Label")
-
-
-func is_selected() -> bool:
-	return selected
 
 
 func set_warning(text:String= "") -> void:
