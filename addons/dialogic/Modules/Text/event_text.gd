@@ -40,6 +40,12 @@ var character_identifier: String:
 var regex := RegEx.create_from_string(r'\s*((")?(?<name>(?(2)[^"\n]*|[^(: \n]*))(?(2)"|)(\W*(?<portrait>\(.*\)))?\s*(?<!\\):)?(?<text>(.|\n)*)')
 var split_regex := RegEx.create_from_string(r"((\[n\]|\[n\+\])?((?!(\[n\]|\[n\+\]))(.|\n))+)")
 
+## Typed in spoken text, a pause: the line waits for input, then continues in the same box, as
+## [n+] does. Inside [tags] and <random/words> it keeps its usual meaning.
+const PAUSE_MARK := "/"
+## Opacity of a pause mark in the editor, relative to the text around it.
+const PAUSE_MARK_OPACITY := 0.35
+
 enum States {REVEALING, IDLE, DONE}
 var state := States.IDLE
 signal advance
@@ -109,7 +115,7 @@ func _execute() -> void:
 	_connect_signals()
 
 	var character_name_text := dialogic.Text.get_character_name_parsed(character)
-	var final_text: String = get_property_translated('text')
+	var final_text: String = expand_pause_marks(get_property_translated('text'))
 	if ProjectSettings.get_setting('dialogic/text/split_at_new_lines', false):
 		match ProjectSettings.get_setting('dialogic/text/split_at_new_lines_as', 0):
 			0:
@@ -205,6 +211,40 @@ func _execute() -> void:
 
 
 	finish()
+
+
+## Columns of the PAUSE_MARKs in text: those outside [tags] and <random/words>.
+static func get_pause_mark_columns(text: String) -> PackedInt32Array:
+	var columns := PackedInt32Array()
+	var depth := 0
+	for i in text.length():
+		var c := text[i]
+		if c == "[" or c == "<":
+			depth += 1
+		elif (c == "]" or c == ">") and depth > 0:
+			depth -= 1
+		elif c == PAUSE_MARK and depth == 0:
+			columns.append(i)
+	return columns
+
+
+## text with each PAUSE_MARK as [n+]. Spaces around a mark become one, and empty beats (a mark at
+## the start or end, or two in a row) are dropped rather than waiting on nothing.
+static func expand_pause_marks(text: String) -> String:
+	var columns := get_pause_mark_columns(text)
+	if columns.is_empty():
+		return text
+	var beats := PackedStringArray()
+	var start := 0
+	for column in columns:
+		beats.append(text.substr(start, column - start).strip_edges())
+		start = column + 1
+	beats.append(text.substr(start).strip_edges())
+	var kept := PackedStringArray()
+	for beat in beats:
+		if not beat.is_empty():
+			kept.append(beat)
+	return "[n+] ".join(kept)
 
 
 func _mark_as_read(character_name_text: String, final_text: String) -> void:
@@ -561,6 +601,13 @@ func _get_syntax_highlighting(Highlighter:SyntaxHighlighter, dict:Dictionary, li
 			dict[eff.get_start()] = {"color":text_effect_color.lerp(prev_color, 0.4)}
 			dict[eff.get_end()] = {"color":prev_color}
 		dict = Highlighter.color_region(dict, Highlighter.variable_color, line, '{', '}', result.get_start('text'))
+
+		## Dim pause marks, so they read as beats rather than text
+		for column in get_pause_mark_columns(result.get_string('text')):
+			var at := result.get_start('text') + column
+			var prev_color: Color = Highlighter.dict_get_color_at_column(dict, at)
+			dict[at] = {"color": Color(prev_color, prev_color.a * PAUSE_MARK_OPACITY)}
+			dict[at + 1] = {"color": prev_color}
 
 	return dict
 
