@@ -8,11 +8,10 @@ extends HBoxContainer
 signal fold_toggled(folded: bool)
 
 const SUMMARY_SEPARATOR := " / "
-## Injected by the owning event block; the pill's opacity follows the line opacity setting.
+## Injected by the owning event block; the pill's opacity is the line opacity setting.
 var settings := DialogicVisualEditorSettings.new()
 
 var _color := Color.WHITE
-var _selected := false
 # Duplicated in _ready() so each pill can take its own group's color.
 var _style: StyleBoxFlat
 
@@ -38,12 +37,6 @@ func refresh(color: Color, count_text: String, folded: bool, summaries: PackedSt
 	size_flags_horizontal = SIZE_FILL if folded else SIZE_SHRINK_BEGIN
 
 
-## The pill brightens while its whole group is selected, as the hierarchy lines do.
-func set_selected(is_selected: bool) -> void:
-	_selected = is_selected
-	_update_pill_color()
-
-
 ## Where the group's hierarchy line leaves the pill: under the fold arrow, at the pill's bottom.
 func get_line_origin() -> Vector2:
 	var pill_rect: Rect2 = %Pill.get_global_rect()
@@ -51,8 +44,9 @@ func get_line_origin() -> Vector2:
 
 
 func _update_pill_color() -> void:
-	# Never more opaque than its line, so a run of choices doesn't shout.
-	_style.bg_color = Color(_color, _color.a * DialogicTimelineArea.get_group_line_alpha(settings, _selected))
+	# Fixed at the line opacity setting, selected or not: a block reads far brighter than a line of
+	# the same alpha, so a run of choices stays quiet.
+	_style.bg_color = Color(_color, _color.a * settings.line_opacity)
 	# The count and summary are neither dialogue nor a name, so they dim like other text.
 	%CountLabel.modulate.a = settings.other_text_opacity
 	%SummaryLabel.modulate.a = settings.other_text_opacity

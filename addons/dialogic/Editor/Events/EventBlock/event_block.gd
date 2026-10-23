@@ -162,18 +162,12 @@ func visual_select() -> void:
 	selected = true
 	_apply_row_state()
 	_apply_icon_style()
-	# Deleted blocks can leave a stale starter until the next indent_events().
-	if is_instance_valid(group_starter):
-		group_starter.update_group_selection()
 
 
 func visual_deselect() -> void:
 	selected = false
 	_apply_row_state()
 	_apply_icon_style()
-	# Deleted blocks can leave a stale starter until the next indent_events().
-	if is_instance_valid(group_starter):
-		group_starter.update_group_selection()
 
 
 ## Set by DialogicTimelineArea, which tracks the mouse over every row's whole rect.
@@ -200,17 +194,16 @@ func _apply_row_state() -> void:
 
 
 ## The icon on a block of the event's color, or, without icon backgrounds, the icon in that color.
+## An icon drawn in its own colors keeps them (DialogicUtil.get_event_icon_tint()).
 func _apply_icon_style() -> void:
 	var color := resource.event_color if selected else resource.event_color.lerp(Color.DARK_SLATE_GRAY, 0.1)
 	if not settings.icon_backgrounds:
 		%IconPanel.self_modulate = Color.TRANSPARENT
-		%IconTexture.modulate = color
+		%IconTexture.modulate = DialogicUtil.get_event_icon_tint(resource, color)
 		return
 	%IconPanel.self_modulate = color
-	if selected:
-		%IconTexture.modulate = get_theme_color("icon_saturation", "Editor")
-	else:
-		%IconTexture.modulate = get_theme_color("font_color", "Label")
+	var icon_color := get_theme_color("icon_saturation", "Editor") if selected else get_theme_color("font_color", "Label")
+	%IconTexture.modulate = DialogicUtil.get_event_icon_tint(resource, icon_color)
 
 
 func _apply_settings() -> void:
@@ -250,10 +243,6 @@ func is_group_selected() -> bool:
 	return group_members.all(func(member: DialogicEventBlock) -> bool: return member.selected)
 
 
-func update_group_selection() -> void:
-	%GroupBar.set_selected(is_group_selected())
-
-
 func is_group_bar_hovered() -> bool:
 	return %GroupBar.visible and %GroupBar.get_global_rect().has_point(get_global_mouse_position())
 
@@ -270,7 +259,6 @@ func update_group_bar() -> void:
 		summaries.append(member.resource._get_group_summary())
 	var count_text := "%ss · %d" % [resource.event_name, group_members.size()]
 	%GroupBar.refresh(resource.event_color, count_text, group_folded, summaries)
-	update_group_selection()
 
 
 ## Global x where the row's visible content starts (its icon) and ends (its rightmost visible

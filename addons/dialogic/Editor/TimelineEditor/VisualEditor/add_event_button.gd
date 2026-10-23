@@ -89,7 +89,7 @@ func _apply_icon_block_style() -> void:
 		hover_style.bg_color.a = 0.2
 	add_theme_stylebox_override("hover", hover_style)
 	add_theme_stylebox_override("pressed", hover_style)
-	%IconTexture.modulate = Color.WHITE if settings.icon_backgrounds else resource.event_color
+	%IconTexture.modulate = DialogicUtil.get_event_icon_tint(resource, Color.WHITE if settings.icon_backgrounds else resource.event_color)
 
 
 func _on_settings_changed() -> void:

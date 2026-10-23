@@ -10,8 +10,10 @@ var current_editor_mode := EditorMode.VISUAL
 var play_timeline_button: Button = null
 ## The timeline's identifier, moved into the Dialogic toolbar left of play_timeline_button.
 @onready var timeline_title: Label = %TimelineName
-## Mode switch, settings and shortcuts; _show_editor_mode() moves it into the active mode's slot.
+## Settings and shortcuts; _show_editor_mode() moves it into the active mode's slot.
 var mode_bar: DialogicTimelineModeBar = null
+## Switches between the visual and text editors, in the toolbar right of play_timeline_button.
+var mode_switch: DialogicTimelineModeSwitch = null
 
 
 ## Overwrite. Register to the editor manager in here.
@@ -46,6 +48,10 @@ func _register() -> void:
 		self,
 		editors_manager.ButtonPlacement.TOOLBAR_MAIN)
 	play_timeline_button.pressed.connect(play_timeline)
+	editors_manager.toolbar.add_control(mode_switch)
+	# Like the title, the switch shows only beside this editor.
+	visibility_changed.connect(func() -> void: mode_switch.visible = visible)
+	mode_switch.visible = visible
 
 	#play_timeline_button.tooltip_text = "Play the current timeline (CTRL+F5)"
 	#if OS.get_name() == "macOS":
@@ -160,6 +166,7 @@ func _show_editor_mode() -> void:
 		mode_bar.get_parent().remove_child(mode_bar)
 	slot.add_child(mode_bar)
 	mode_bar.show_mode(is_visual)
+	mode_switch.show_mode(is_visual)
 
 
 ## The title shows only beside this editor, like the toolbar buttons, and marks unsaved changes.
@@ -233,8 +240,9 @@ func _ready() -> void:
 
 	$NoTimelineScreen.add_theme_stylebox_override("panel", get_theme_stylebox("Background", "EditorStyles"))
 
+	mode_switch = DialogicTimelineModeSwitch.new_from_scene()
+	mode_switch.pressed.connect(toggle_editor_mode)
 	mode_bar = DialogicTimelineModeBar.new_from_scene()
-	mode_bar.mode_switch_requested.connect(toggle_editor_mode)
 	mode_bar.settings_requested.connect(%VisualEditor.toggle_settings_panel)
 	mode_bar.shortcuts_requested.connect(%ShortcutsPanel.open)
 	_show_editor_mode()

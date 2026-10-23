@@ -18,19 +18,41 @@ const FIELD_PADDING_X := 7.0
 ## Corner radius of event entry fields and dropdowns, in unscaled pixels.
 const FIELD_CORNER_RADIUS := 6
 
+## Lowest saturation at which an opaque icon pixel counts as colored rather than white or gray.
+const ICON_COLOR_SATURATION := 0.25
+## Share of an icon's opaque pixels that must be colored for the icon to keep its own colors.
+const ICON_COLOR_SHARE := 0.05
+## Lowest alpha at which an icon pixel counts as opaque. Faint pixels carry no reliable color.
+const ICON_OPAQUE_ALPHA := 0.5
+## Side an icon is shrunk to before counting colored pixels, in pixels.
+const ICON_COLOR_SAMPLE_SIZE := 48
+
 # Normalized event icons by source file: one image pass per icon per editor session.
-static var _event_icons: Dictionary[String, Texture2D] = {}
+static var _event_icons: Dictionary[String, NormalizedIcon] = {}
+
+
+class NormalizedIcon:
+	var texture: Texture2D
+	## Drawn in its own colors, so it is never tinted.
+	var colored := false
+
+	func _init(icon_texture: Texture2D, is_colored: bool) -> void:
+		texture = icon_texture
+		colored = is_colored
 
 
 ## event's icon cropped to its visible pixels and re-padded by EVENT_ICON_PADDING, so every icon
 ## fills its box alike however much margin it was drawn with. Icons without a file pass through.
 static func get_event_icon(event: DialogicEvent) -> Texture2D:
-	var icon: Texture2D = event._get_icon()
-	if icon == null or icon.resource_path.is_empty():
-		return icon
-	if not _event_icons.has(icon.resource_path):
-		_event_icons[icon.resource_path] = _pad_to_content(icon)
-	return _event_icons[icon.resource_path]
+	var normalized := _get_normalized_icon(event)
+	return normalized.texture if normalized else event._get_icon()
+
+
+## tint for event's icon, or white when the icon is drawn in its own colors (ICON_COLOR_SHARE).
+## White and gray icons, at any opacity, take tint.
+static func get_event_icon_tint(event: DialogicEvent, tint: Color) -> Color:
+	var normalized := _get_normalized_icon(event)
+	return Color.WHITE if normalized and normalized.colored else tint
 
 
 ## Makes button a quiet "+ icon" button that adds event's kind: its icon at the timeline's icon
@@ -45,20 +67,47 @@ static func style_add_event_button(button: DialogicFlatButton, event: DialogicEv
 	button.tint = event.event_color
 
 
-static func _pad_to_content(icon: Texture2D) -> Texture2D:
+static func _get_normalized_icon(event: DialogicEvent) -> NormalizedIcon:
+	var icon: Texture2D = event._get_icon()
+	if icon == null or icon.resource_path.is_empty():
+		return null
+	if not _event_icons.has(icon.resource_path):
+		_event_icons[icon.resource_path] = _normalize_icon(icon)
+	return _event_icons[icon.resource_path]
+
+
+static func _normalize_icon(icon: Texture2D) -> NormalizedIcon:
 	var image := _get_icon_image(icon)
 	if image == null:
-		return icon
+		return NormalizedIcon.new(icon, false)
 	if image.is_compressed():
 		image.decompress()
 	image.convert(Image.FORMAT_RGBA8)
 	var used := image.get_used_rect()
 	if used.size.x == 0 or used.size.y == 0:
-		return icon
+		return NormalizedIcon.new(icon, false)
 	var side := ceili(maxi(used.size.x, used.size.y) / (1.0 - 2.0 * EVENT_ICON_PADDING))
 	var padded := Image.create_empty(side, side, false, Image.FORMAT_RGBA8)
 	padded.blit_rect(image, used, (Vector2i(side, side) - used.size) / 2)
-	return ImageTexture.create_from_image(padded)
+	return NormalizedIcon.new(ImageTexture.create_from_image(padded), _is_colored(padded))
+
+
+## Whether at least ICON_COLOR_SHARE of image's opaque pixels are saturated. Saturation ignores
+## alpha, so a half-transparent white stroke counts as white.
+static func _is_colored(image: Image) -> bool:
+	var sample: Image = image.duplicate()
+	sample.resize(ICON_COLOR_SAMPLE_SIZE, ICON_COLOR_SAMPLE_SIZE, Image.INTERPOLATE_NEAREST)
+	var opaque := 0
+	var colored := 0
+	for y in sample.get_height():
+		for x in sample.get_width():
+			var pixel := sample.get_pixel(x, y)
+			if pixel.a < ICON_OPAQUE_ALPHA:
+				continue
+			opaque += 1
+			if pixel.s >= ICON_COLOR_SATURATION:
+				colored += 1
+	return opaque > 0 and colored >= opaque * ICON_COLOR_SHARE
 
 
 ## An SVG is rasterized afresh at EVENT_ICON_RESOLUTION, since its import is often a few dozen

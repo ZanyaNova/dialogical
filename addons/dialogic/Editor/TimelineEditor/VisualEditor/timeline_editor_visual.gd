@@ -20,6 +20,10 @@ const PALETTE_COLLAPSED_OFFSET_SETTING := "dialogic/editor/event_palette_offset_
 const PALETTE_EXPANDED_OFFSET_SETTING := "dialogic/editor/event_palette_offset_expanded"
 ## Split offset of the expanded palette before it was ever dragged, in unscaled pixels.
 const PALETTE_EXPANDED_DEFAULT_OFFSET := 150.0
+## Space between the palette's edge and its event buttons, in unscaled pixels.
+const PALETTE_MARGIN := 8.0
+## Gap between palette event buttons, across and down, and between sections, in unscaled pixels.
+const PALETTE_SEPARATION := 6.0
 ## Whether the settings panel is open, per user.
 const SETTINGS_PANEL_OPEN_SETTING := "dialogic/editor/visual_settings_panel_open"
 ## Seconds the settings panel takes to slide in from the left or back out.
@@ -207,6 +211,10 @@ func _ready() -> void:
 
 	event_node = load("res://addons/dialogic/Editor/Events/EventBlock/event_block.tscn")
 	%StickyHeaders.setup(%TimelineArea, %Timeline, event_node, settings)
+	var palette_margin := int(PALETTE_MARGIN * DialogicUtil.get_editor_scale())
+	for side: String in ["left", "top", "right", "bottom"]:
+		%PaletteMargin.add_theme_constant_override("margin_" + side, palette_margin)
+	%EventContainer.add_theme_constant_override("separation", int(PALETTE_SEPARATION * DialogicUtil.get_editor_scale()))
 	%EventPalette.draw.connect(_draw_palette_background)
 	%TimelineArea.sticky_headers = %StickyHeaders
 	%TimelineArea.set_settings(settings)
@@ -290,7 +298,12 @@ func load_event_buttons() -> void:
 			section.add_child(section_header)
 
 			var button_container := FlowContainer.new()
+			button_container.alignment = FlowContainer.ALIGNMENT_CENTER
+			var separation := int(PALETTE_SEPARATION * DialogicUtil.get_editor_scale())
+			button_container.add_theme_constant_override("h_separation", separation)
+			button_container.add_theme_constant_override("v_separation", separation)
 			section.add_child(button_container)
+			section.add_theme_constant_override("separation", separation)
 
 			sections[event_resource.event_category] = button_container
 			%EventContainer.add_child(section, true)
@@ -1263,13 +1276,16 @@ func _set_settings_panel_open(open: bool, animate: bool) -> void:
 		_settings_tween.tween_callback(%SettingsDrawer.hide)
 
 
-## Gives the palette the editor base color the sticky rows sit on.
+## Gives the palette the editor base color the sticky rows sit on, with rounded corners.
 func _draw_palette_background() -> void:
-	%EventPalette.draw_rect(Rect2(Vector2.ZERO, %EventPalette.size), %EventPalette.get_theme_color("base_color", "Editor"))
+	var background := StyleBoxFlat.new()
+	background.bg_color = %EventPalette.get_theme_color("base_color", "Editor")
+	background.set_corner_radius_all(int(DialogicUtil.FIELD_CORNER_RADIUS * DialogicUtil.get_editor_scale()))
+	%EventPalette.draw_style_box(background, Rect2(Vector2.ZERO, %EventPalette.size))
 
 
-## Collapsed, each event is its icon on a block of its color, named by its tooltip. Expanded adds
-## names and section titles.
+## Collapsed, each event is its icon on a block of its color, named by its tooltip, evenly spaced
+## across sections. Expanded adds names and section titles.
 func _apply_palette_collapsed() -> void:
 	%PaletteToggle.icon = get_theme_icon("Forward" if palette_collapsed else "Back", "EditorIcons")
 	%PaletteToggle.tooltip_text = "Show event names" if palette_collapsed else "Hide event names"
@@ -1280,7 +1296,7 @@ func _apply_palette_collapsed() -> void:
 			if con.get_child_count() == 0:
 				continue
 			if con.get_child(0) is Label:
-				con.get_child(0).visible = not palette_collapsed
+				con.visible = not palette_collapsed
 			elif con.get_child(0) is Button:
 				for button in con.get_children():
 					button.toggle_name(not palette_collapsed)

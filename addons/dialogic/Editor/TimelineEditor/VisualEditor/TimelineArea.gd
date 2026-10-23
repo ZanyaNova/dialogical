@@ -428,7 +428,7 @@ func _line_color(event_color: Color, selected: bool) -> Color:
 	return event_color if selected else Color(event_color, event_color.a * settings.line_opacity)
 
 
-## Opacity of a group's line, and of its pill, which matches it.
+## Opacity of a group's line.
 static func get_group_line_alpha(visual_settings: DialogicVisualEditorSettings, group_selected: bool) -> float:
 	if group_selected:
 		return SELECTED_GROUP_LINE_ALPHA
