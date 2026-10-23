@@ -1,41 +1,57 @@
 @tool
 class_name DialogicGroupBar
-extends PanelContainer
+extends HBoxContainer
 
-## Header above a run of grouped events (Choices): their count and a fold toggle.
-## Folded, it stands in for the whole run and lists each member's summary.
+## Header above a run of grouped events (Choices): their count and a fold toggle in a pill.
+## Folded, it stands in for the whole run and lists each member's summary beside the pill.
 
 signal fold_toggled(folded: bool)
 
 const SUMMARY_SEPARATOR := " / "
+## Pill opacity while the group isn't selected; matches the hierarchy lines in TimelineArea.
+const UNSELECTED_ALPHA := DialogicTimelineArea.UNSELECTED_LINE_ALPHA
 
-# Duplicated in _ready() so each bar can take its own group's color.
+var _color := Color.WHITE
+var _selected := false
+# Duplicated in _ready() so each pill can take its own group's color.
 var _style: StyleBoxFlat
 
 
 func _ready() -> void:
 	if get_parent() is SubViewport:
 		return
-	_style = get_theme_stylebox("panel").duplicate()
-	add_theme_stylebox_override("panel", _style)
+	_style = %Pill.get_theme_stylebox("panel").duplicate()
+	%Pill.add_theme_stylebox_override("panel", _style)
+	%SummaryLabel.add_theme_color_override("font_color", get_theme_color("font_placeholder_color", "Editor"))
 	%FoldButton.toggled.connect(_on_fold_button_toggled)
 
 
 func refresh(color: Color, count_text: String, folded: bool, summaries: PackedStringArray) -> void:
-	_style.bg_color = color
+	_color = color
+	_update_pill_color()
 	%CountLabel.text = count_text
 	%FoldButton.set_pressed_no_signal(folded)
 	%FoldButton.icon = get_theme_icon("CodeFoldedRightArrow" if folded else "CodeFoldDownArrow", "EditorIcons")
 	%SummaryLabel.visible = folded
 	%SummaryLabel.text = SUMMARY_SEPARATOR.join(summaries)
-	# Folded, the bar fills the row so the summary has room before it truncates.
+	# Folded, the row fills the width so the summary has room before it truncates.
 	size_flags_horizontal = SIZE_FILL if folded else SIZE_SHRINK_BEGIN
 
 
-## Outlines the bar while it is the only visible part of a selected group.
+## The pill goes fully opaque while its whole group is selected, as the hierarchy lines do.
 func set_selected(is_selected: bool) -> void:
-	_style.border_color = get_theme_color("accent_color", "Editor")
-	_style.set_border_width_all(2 if is_selected else 0)
+	_selected = is_selected
+	_update_pill_color()
+
+
+## Where the group's hierarchy line leaves the pill: under the fold arrow, at the pill's bottom.
+func get_line_origin() -> Vector2:
+	var pill_rect: Rect2 = %Pill.get_global_rect()
+	return Vector2(%FoldButton.get_global_rect().get_center().x, pill_rect.end.y)
+
+
+func _update_pill_color() -> void:
+	_style.bg_color = Color(_color, _color.a if _selected else _color.a * UNSELECTED_ALPHA)
 
 
 func _on_fold_button_toggled(folded: bool) -> void:

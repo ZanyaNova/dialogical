@@ -13,6 +13,19 @@ const AUTO_SCROLL_MARGIN := 48.0
 ## Scroll speed with the mouse at or past the edge, in unscaled pixels per second.
 const AUTO_SCROLL_MAX_SPEED := 1200.0
 
+## Thickness of the hierarchy lines linking headers to their contents, in unscaled pixels.
+const LINE_WIDTH := 3.0
+## Opacity of a hierarchy line (and group bar pill) while its event isn't selected.
+const UNSELECTED_LINE_ALPHA := 0.25
+## Radius of the bend where a hierarchy line turns into its end stroke, in unscaled pixels.
+const CORNER_RADIUS := 6.0
+## Segments per bend and per end cap; more is smoother.
+const CORNER_SEGMENTS := 6
+## Length of the stroke a branch line ends with along its end marker, in unscaled pixels.
+const BRANCH_STROKE_LENGTH := 100.0
+## Thickness of the line marking where a dragged event will drop, in unscaled pixels.
+const DROP_LINE_WIDTH := 1.5
+
 
 ## The entry a drop point is over, and which half of it.
 class DropHit:
@@ -158,111 +171,47 @@ func _auto_scroll(delta: float, mouse: Vector2) -> void:
 ################################################################################
 
 func _draw() -> void:
-	var line_width := 5 * DialogicUtil.get_editor_scale()
-	var horizontal_line_length := 100 * DialogicUtil.get_editor_scale()
-	var color_multiplier := Color(1,1,1,0.25)
-	var selected_color_multiplier := Color(1,1,1,1)
+	var _scale := DialogicUtil.get_editor_scale()
+	var line_width := LINE_WIDTH * _scale
+	var horizontal_line_length := BRANCH_STROKE_LENGTH * _scale
 
 	## Draw Event Lines
 	for idx in range($Timeline.get_child_count()):
-		var block: Control = $Timeline.get_child(idx)
+		var block := $Timeline.get_child(idx) as DialogicEventBlock
 
-		if not "resource" in block:
+		if block == null or not block.visible:
 			continue
 
-		if not block.visible:
-			continue
+		if block.is_group_starter() and not block.is_group_folded():
+			_draw_group_line(block, line_width)
 
 		# A folded group shows only its bar; its lines would hang off a hidden icon.
-		if block is DialogicEventBlock and block.is_group_folded():
-			continue
-
-		if block.resource is DialogicEndBranchEvent:
+		if block.is_group_folded():
 			continue
 
 		if not (block.has_any_enabled_body_content or block.resource.can_contain_events):
 			continue
 
-		var icon_panel_height: int = block.get_node("%IconPanel").size.y
-		var rect_position: Vector2 = block.get_node("%IconPanel").global_position+Vector2(0,1)*block.get_node("%IconPanel").size+Vector2(0,-4)
-		var color: Color = block.resource.event_color
-
-		if block.is_selected() or block.end_node and block.end_node.is_selected():
-			color *= selected_color_multiplier
-		else:
-			color *= color_multiplier
+		var icon_panel: Control = block.get_node("%IconPanel")
+		# The line tucks a little under the icon, so its square origin never shows.
+		var origin := icon_panel.global_position - global_position \
+				+ Vector2(line_width * 1.5, icon_panel.size.y - 4)
+		var selected: bool = block.is_selected() or block.end_node and block.end_node.is_selected()
+		var color := _line_color(block.resource.event_color, selected)
 
 		if block.expanded and not block.resource.can_contain_events:
-			draw_rect(Rect2(rect_position-global_position+Vector2(line_width, 0), Vector2(line_width, block.size.y-block.get_node('%IconPanel').size.y)), color)
+			var body_bottom := block.global_position.y + block.size.y - line_width / 2 - global_position.y
+			_draw_hierarchy_line(origin, body_bottom, 0.0, line_width, color)
 
 		## If the indentation has not changed, nothing else happens
 		if idx >= $Timeline.get_child_count()-1 or block.current_indent_level >= $Timeline.get_child(idx+1).current_indent_level:
 			continue
 
 		## Draw connection between opening and end branch events
-		if block.resource.can_contain_events:
-			var end_node: Node = block.end_node
-
-			if end_node != null:
-				var v_length: float = end_node.global_position.y+end_node.size.y/2-rect_position.y
-				#var rect_size := Vector2(line_width, )
-				var offset := Vector2(line_width, 0)
-
-				# Draw vertical line
-				draw_rect(Rect2(rect_position-global_position+offset, Vector2(line_width, v_length)), color)
-				# Draw horizonal line (on END BRANCH event)
-				draw_rect(Rect2(
-							rect_position.x+line_width-global_position.x+offset.x,
-							rect_position.y+v_length-line_width-global_position.y,
-							horizontal_line_length-offset.x,
-							line_width),
-							color)
-
-		if block.resource.wants_to_group:
-			var group_color: Color = block.resource.event_color*color_multiplier*0.7
-			var group_starter := true
-			if idx != 0:
-				var block_above := $Timeline.get_child(idx-1)
-				if block_above.resource.event_name == block.resource.event_name and block_above.current_indent_level == block.current_indent_level:
-					group_starter = false
-				if block_above.resource is DialogicEndBranchEvent and block_above.parent_node.resource.event_name == block.resource.event_name:
-					group_starter = false
-
-			## Draw small horizontal line on any event in group
-			draw_rect(Rect2(
-					rect_position.x-global_position.x-line_width,
-					rect_position.y-global_position.y-icon_panel_height/2.0,
-					line_width,
-					line_width),
-					group_color)
-
-			if group_starter:
-				## Find the last event in the group (or that events END BRANCH)
-				var target_indent: int = block.current_indent_level-1
-				var sub_idx := idx
-				var group_end_idx := idx
-				while sub_idx < $Timeline.get_child_count()-1:
-					sub_idx += 1
-					if $Timeline.get_child(sub_idx).current_indent_level == target_indent:
-						group_end_idx = sub_idx-1
-						break
-					if sub_idx + 1 == $Timeline.get_child_count():
-						group_end_idx = sub_idx
-						break
-
-				var end_node := $Timeline.get_child(group_end_idx)
-
-				var offset := Vector2(-2*line_width, -icon_panel_height/2.0)
-				var v_length: float = end_node.global_position.y - rect_position.y + icon_panel_height
-
-				## Draw vertical line
-				draw_rect(Rect2(
-							rect_position.x - global_position.x + offset.x,
-							rect_position.y - global_position.y + offset.y,
-							line_width,
-							v_length),
-							group_color)
-
+		if block.resource.can_contain_events and block.end_node != null:
+			var end_node := block.end_node
+			var bottom_y := end_node.global_position.y + end_node.size.y / 2 - line_width / 2 - global_position.y
+			_draw_hierarchy_line(origin, bottom_y, horizontal_line_length, line_width, color)
 
 	## Draw line that indicates the dragging position
 	if dragging and get_global_rect().has_point(get_global_mouse_position()):
@@ -283,7 +232,55 @@ func _draw() -> void:
 				+ indent_level * DialogicEventBlock.indent_size * DialogicUtil.get_editor_scale()
 
 		var line_end: float = %Timeline.global_position.x + %Timeline.size.x - global_position.x
-		draw_line(Vector2(line_start, height), Vector2(line_end, height), get_theme_color("accent_color", "Editor"), line_width*.3)
+		draw_line(Vector2(line_start, height), Vector2(line_end, height), get_theme_color("accent_color", "Editor"), DROP_LINE_WIDTH * _scale)
+
+
+func _line_color(event_color: Color, selected: bool) -> Color:
+	return event_color if selected else Color(event_color, event_color.a * UNSELECTED_LINE_ALPHA)
+
+
+## The line from a group bar down past its last member's end marker, cutting in under the run.
+func _draw_group_line(starter: DialogicEventBlock, line_width: float) -> void:
+	var group_end := starter.get_group_end()
+	var origin: Vector2 = starter.get_node("%GroupBar").get_line_origin() - global_position
+	var bottom_y := group_end.global_position.y + group_end.size.y - line_width - global_position.y
+	# Cut in to where the members' own lines run.
+	var member_icon: Control = starter.get_node("%IconPanel")
+	var cut_in := member_icon.global_position.x + line_width * 1.5 - global_position.x - origin.x
+	var color := _line_color(starter.resource.event_color, starter.is_group_selected())
+	_draw_hierarchy_line(origin, bottom_y, cut_in, line_width, color)
+
+
+## Draws a hierarchy line straight down from origin, its square end hidden under the header it
+## leaves, rounding into a horizontal stroke of h_length at bottom_y. With h_length 0 it just ends.
+## One polyline, so translucent lines don't darken where pieces would overlap.
+func _draw_hierarchy_line(origin: Vector2, bottom_y: float, h_length: float, width: float, color: Color) -> void:
+	if bottom_y <= origin.y:
+		return
+	var points := PackedVector2Array([origin])
+	var radius := minf(CORNER_RADIUS * DialogicUtil.get_editor_scale(), minf(bottom_y - origin.y, h_length))
+	if radius <= 0.0:
+		points.append(Vector2(origin.x, bottom_y))
+		draw_polyline(points, color, width, true)
+		_draw_round_cap(points[-1], Vector2.DOWN, width, color)
+		return
+	# Quarter circle from heading down (angle PI, left of center) to heading right (PI/2, below it).
+	var center := Vector2(origin.x + radius, bottom_y - radius)
+	for i in range(CORNER_SEGMENTS + 1):
+		var angle := PI - (PI / 2.0) * i / CORNER_SEGMENTS
+		points.append(center + Vector2.from_angle(angle) * radius)
+	points.append(Vector2(origin.x + h_length, bottom_y))
+	draw_polyline(points, color, width, true)
+	_draw_round_cap(points[-1], Vector2.RIGHT, width, color)
+
+
+## A half disc past a line's end, so it covers no part of the line itself.
+func _draw_round_cap(end: Vector2, direction: Vector2, width: float, color: Color) -> void:
+	var points := PackedVector2Array()
+	for i in range(CORNER_SEGMENTS + 1):
+		var angle := direction.angle() - PI / 2.0 + PI * i / CORNER_SEGMENTS
+		points.append(end + Vector2.from_angle(angle) * width / 2.0)
+	draw_colored_polygon(points, color)
 
 #endregion
 

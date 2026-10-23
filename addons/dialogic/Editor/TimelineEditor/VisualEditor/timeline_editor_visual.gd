@@ -1007,7 +1007,8 @@ func indent_events() -> void:
 		block.parent_block = current_contain_events[-1][0] if current_contain_events else null
 
 		if hidden_until:
-			block.visible = block != hidden_until or not hide_last
+			# Everything inside stays hidden, nested branches and groups included.
+			block.visible = block == hidden_until and not hide_last
 			if block == hidden_until:
 				hidden_until = null
 		else:

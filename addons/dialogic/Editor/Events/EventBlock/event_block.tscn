@@ -41,31 +41,36 @@ size_flags_horizontal = 3
 mouse_filter = 2
 theme_override_constants/separation = 2
 
-[node name="GroupBar" type="PanelContainer" parent="Layout"]
+[node name="GroupBar" type="HBoxContainer" parent="Layout"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 size_flags_horizontal = 0
 mouse_filter = 2
-theme_override_styles/panel = SubResource("StyleBoxFlat_groupbar")
 script = ExtResource("7_groupbar")
 
-[node name="HBox" type="HBoxContainer" parent="Layout/GroupBar"]
+[node name="Pill" type="PanelContainer" parent="Layout/GroupBar"]
+unique_name_in_owner = true
+layout_mode = 2
+mouse_filter = 2
+theme_override_styles/panel = SubResource("StyleBoxFlat_groupbar")
+
+[node name="PillContent" type="HBoxContainer" parent="Layout/GroupBar/Pill"]
 layout_mode = 2
 mouse_filter = 2
 
-[node name="FoldButton" type="Button" parent="Layout/GroupBar/HBox"]
+[node name="FoldButton" type="Button" parent="Layout/GroupBar/Pill/PillContent"]
 unique_name_in_owner = true
 layout_mode = 2
 tooltip_text = "Fold/Unfold Group"
 toggle_mode = true
 flat = true
 
-[node name="CountLabel" type="Label" parent="Layout/GroupBar/HBox"]
+[node name="CountLabel" type="Label" parent="Layout/GroupBar/Pill/PillContent"]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="SummaryLabel" type="Label" parent="Layout/GroupBar/HBox"]
+[node name="SummaryLabel" type="Label" parent="Layout/GroupBar"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
@@ -73,7 +78,17 @@ size_flags_horizontal = 3
 clip_text = true
 text_overrun_behavior = 3
 
-[node name="PanelContainer" type="PanelContainer" parent="Layout" unique_id=1573085599]
+[node name="PanelIndent" type="MarginContainer" parent="Layout"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+theme_override_constants/margin_left = 0
+theme_override_constants/margin_top = 0
+theme_override_constants/margin_right = 0
+theme_override_constants/margin_bottom = 0
+
+[node name="PanelContainer" type="PanelContainer" parent="Layout/PanelIndent" unique_id=1573085599]
 unique_name_in_owner = true
 self_modulate = Color(0, 0, 0, 1)
 layout_mode = 2
@@ -82,19 +97,19 @@ size_flags_vertical = 3
 mouse_filter = 2
 theme_override_styles/panel = ExtResource("2_axj84")
 
-[node name="VBox" type="VBoxContainer" parent="Layout/PanelContainer" unique_id=1513215857]
+[node name="VBox" type="VBoxContainer" parent="Layout/PanelIndent/PanelContainer" unique_id=1513215857]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="Header" type="HBoxContainer" parent="Layout/PanelContainer/VBox" unique_id=430202985]
+[node name="Header" type="HBoxContainer" parent="Layout/PanelIndent/PanelContainer/VBox" unique_id=430202985]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="IconPanel" type="Panel" parent="Layout/PanelContainer/VBox/Header" unique_id=1917445070]
+[node name="IconPanel" type="Panel" parent="Layout/PanelIndent/PanelContainer/VBox/Header" unique_id=1917445070]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 4
@@ -103,7 +118,7 @@ mouse_filter = 1
 mouse_default_cursor_shape = 6
 theme_override_styles/panel = SubResource("StyleBoxFlat_otutu")
 
-[node name="IconTexture" type="TextureRect" parent="Layout/PanelContainer/VBox/Header/IconPanel" unique_id=329739635]
+[node name="IconTexture" type="TextureRect" parent="Layout/PanelIndent/PanelContainer/VBox/Header/IconPanel" unique_id=329739635]
 unique_name_in_owner = true
 layout_mode = 1
 anchors_preset = 15
@@ -117,7 +132,7 @@ texture = ExtResource("6")
 expand_mode = 1
 stretch_mode = 5
 
-[node name="Warning" type="TextureRect" parent="Layout/PanelContainer/VBox/Header/IconPanel" unique_id=610199099]
+[node name="Warning" type="TextureRect" parent="Layout/PanelIndent/PanelContainer/VBox/Header/IconPanel" unique_id=610199099]
 unique_name_in_owner = true
 visible = false
 layout_mode = 0
@@ -127,11 +142,11 @@ offset_right = 12.1
 offset_bottom = 6.6
 stretch_mode = 5
 
-[node name="HeaderContent" type="HBoxContainer" parent="Layout/PanelContainer/VBox/Header" unique_id=450894660]
+[node name="HeaderContent" type="HBoxContainer" parent="Layout/PanelIndent/PanelContainer/VBox/Header" unique_id=450894660]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="ToggleBodyVisibilityButton" type="Button" parent="Layout/PanelContainer/VBox/Header" unique_id=1546027131]
+[node name="ToggleBodyVisibilityButton" type="Button" parent="Layout/PanelIndent/PanelContainer/VBox/Header" unique_id=1546027131]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(20, 0)
 layout_mode = 2
@@ -145,7 +160,7 @@ theme_override_styles/focus = SubResource("StyleBoxEmpty_ee4ub")
 toggle_mode = true
 flat = true
 
-[node name="ToggleChildrenVisibilityButton" type="Button" parent="Layout/PanelContainer/VBox/Header" unique_id=2142489134]
+[node name="ToggleChildrenVisibilityButton" type="Button" parent="Layout/PanelIndent/PanelContainer/VBox/Header" unique_id=2142489134]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
@@ -154,13 +169,13 @@ tooltip_text = "Collapse Contained Events"
 toggle_mode = true
 flat = true
 
-[node name="Body" type="MarginContainer" parent="Layout/PanelContainer/VBox" unique_id=447556959]
+[node name="Body" type="MarginContainer" parent="Layout/PanelIndent/PanelContainer/VBox" unique_id=447556959]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/margin_left = 4
 
-[node name="BodyContent" type="VBoxContainer" parent="Layout/PanelContainer/VBox/Body" unique_id=1278785126]
+[node name="BodyContent" type="VBoxContainer" parent="Layout/PanelIndent/PanelContainer/VBox/Body" unique_id=1278785126]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -168,4 +183,4 @@ size_flags_vertical = 3
 mouse_filter = 2
 
 [connection signal="gui_input" from="." to="." method="_on_EventNode_gui_input"]
-[connection signal="toggled" from="Layout/PanelContainer/VBox/Header/ToggleBodyVisibilityButton" to="." method="_on_ToggleBodyVisibility_toggled"]
+[connection signal="toggled" from="Layout/PanelIndent/PanelContainer/VBox/Header/ToggleBodyVisibilityButton" to="." method="_on_ToggleBodyVisibility_toggled"]

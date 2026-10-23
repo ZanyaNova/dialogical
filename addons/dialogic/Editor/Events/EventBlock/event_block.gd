@@ -133,7 +133,9 @@ func visual_select() -> void:
 	selected = true
 	%IconPanel.self_modulate = resource.event_color
 	%IconTexture.modulate = get_theme_color("icon_saturation", "Editor")
-	%GroupBar.set_selected(true)
+	# Deleted blocks can leave a stale starter until the next indent_events().
+	if is_instance_valid(group_starter):
+		group_starter.update_group_selection()
 
 
 func visual_deselect() -> void:
@@ -141,7 +143,9 @@ func visual_deselect() -> void:
 	selected = false
 	%IconPanel.self_modulate = resource.event_color.lerp(Color.DARK_SLATE_GRAY, 0.1)
 	%IconTexture.modulate = get_theme_color("font_color", "Label")
-	%GroupBar.set_selected(false)
+	# Deleted blocks can leave a stale starter until the next indent_events().
+	if is_instance_valid(group_starter):
+		group_starter.update_group_selection()
 
 
 func is_group_starter() -> bool:
@@ -159,6 +163,15 @@ func get_group_end() -> DialogicTimelineEntry:
 	return last.end_node if last.end_node else last
 
 
+## On a group starter: whether every member is selected, as after clicking the group bar.
+func is_group_selected() -> bool:
+	return group_members.all(func(member: DialogicEventBlock) -> bool: return member.selected)
+
+
+func update_group_selection() -> void:
+	%GroupBar.set_selected(is_group_selected())
+
+
 func is_group_bar_hovered() -> bool:
 	return %GroupBar.visible and %GroupBar.get_global_rect().has_point(get_global_mouse_position())
 
@@ -166,7 +179,7 @@ func is_group_bar_hovered() -> bool:
 ## Shows the group bar on a starter and hides this event's own panel while the run is folded.
 func update_group_bar() -> void:
 	%GroupBar.visible = is_group_starter()
-	%PanelContainer.visible = not is_group_folded()
+	%PanelIndent.visible = not is_group_folded()
 	update_contain_ui()
 	if not is_group_starter():
 		return
@@ -175,6 +188,7 @@ func update_group_bar() -> void:
 		summaries.append(member.resource._get_group_summary())
 	var count_text := "%ss · %d" % [resource.event_name, group_members.size()]
 	%GroupBar.refresh(resource.event_color, count_text, group_folded, summaries)
+	update_group_selection()
 
 
 func set_warning(text:String= "") -> void:
@@ -186,7 +200,11 @@ func set_warning(text:String= "") -> void:
 
 
 func set_indent(indent: int) -> void:
-	add_theme_constant_override("margin_left", indent_size * indent * DialogicUtil.get_editor_scale())
+	# A group starter's bar sits one level left of the run, like a branch header over its contents.
+	var bar_indent := 1 if is_group_starter() and indent > 0 else 0
+	var _scale := DialogicUtil.get_editor_scale()
+	add_theme_constant_override("margin_left", indent_size * (indent - bar_indent) * _scale)
+	%PanelIndent.add_theme_constant_override("margin_left", indent_size * bar_indent * _scale)
 	current_indent_level = indent
 	post_indent_update()
 
