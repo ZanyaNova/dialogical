@@ -56,10 +56,15 @@ func _process(_delta:float) -> void:
 		return
 
 	for child in %Timeline.get_children():
+		# Collapsed children keep stale rects that overlap the visible blocks below.
+		if not child.visible:
+			continue
 		if (child.global_position.y < get_global_mouse_position().y) and \
 			(child.global_position.y+child.size.y > get_global_mouse_position().y):
 
-			if get_global_mouse_position().y > child.global_position.y+(child.size.y/2.0):
+			# The slot below a collapsed header is inside its hidden contents, so the whole header drops above it.
+			var is_collapsed_branch: bool = child.resource.can_contain_events and child.collapsed
+			if get_global_mouse_position().y > child.global_position.y+(child.size.y/2.0) and not is_collapsed_branch:
 				drag_to_position = child.get_index()+1
 				queue_redraw()
 				return

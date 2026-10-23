@@ -29,6 +29,10 @@ var _initialized := false
 ################################################################################
 var selected_items: Array = []
 var drag_allowed := false
+## Where the left button went down on a block; a drag starts only once the mouse
+## moves DRAG_THRESHOLD away, so a click with hand jitter never moves an event.
+var drag_press_position := Vector2.ZERO
+const DRAG_THRESHOLD := 8.0
 
 
 #region CREATE/SAVE/LOAD
@@ -347,6 +351,7 @@ func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
 				select_item(item)
 
 			drag_allowed = true
+			drag_press_position = get_global_mouse_position()
 
 		if event.is_released() and not %TimelineArea.dragging and not Input.is_key_pressed(KEY_SHIFT):
 			if len(selected_items) > 1 and item in selected_items and not Input.is_key_pressed(KEY_CTRL):
@@ -355,7 +360,8 @@ func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
 
 	if len(selected_items) > 0 and event is InputEventMouseMotion:
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			if not %TimelineArea.dragging and not get_viewport().gui_is_dragging() and drag_allowed:
+			var past_threshold := get_global_mouse_position().distance_to(drag_press_position) > DRAG_THRESHOLD * DialogicUtil.get_editor_scale()
+			if not %TimelineArea.dragging and not get_viewport().gui_is_dragging() and drag_allowed and past_threshold:
 				sort_selection()
 				%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, selected_items)
 
