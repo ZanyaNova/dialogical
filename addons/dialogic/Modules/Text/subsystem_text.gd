@@ -13,6 +13,7 @@ extends DialogicSubsystem
 ## `character` | [type DialogicCharacter]  | The character that says this text. [br]
 ## `portrait`  | [type String] | The name of the portrait the character will use. [br]
 ## `append`    | [type bool]   | Whether the text will be appended to the previous text. [br]
+## `bubble_style` | [type int] | The line's [member DialogicTextEvent.bubble_style]. [br]
 @warning_ignore("unused_signal") # This is emitted by the text event.
 signal about_to_show_text(info:Dictionary)
 ## Emitted when a text event (or a new text section) starts displaying.
@@ -61,6 +62,8 @@ signal meta_clicked(meta:Variant)
 @export var reveal_skippable := {"enabled":false, "temp_enabled":false}
 @export var text_sub_index := -1
 @export var active_textbox := ""
+## The current line's [member DialogicTextEvent.bubble_style], kept in the state so a load restores it.
+@export var bubble_style := 0
 
 # used to color names without searching for all characters each time
 var character_colors := {}
@@ -111,6 +114,7 @@ func _clear_state(_clear_flag:=DialogicGameHandler.ClearFlags.FULL_CLEAR) -> voi
 	dialog_text_parsed = ""
 	speaker_identifier = ""
 	active_textbox = ""
+	bubble_style = 0
 
 	textbox_reset_visibility("")
 	update_dialog_text("", true)

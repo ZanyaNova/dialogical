@@ -19,6 +19,9 @@ extends DialogicEvent
 ## If a character is set, this setting can change the portrait of that character.
 ## If a runtime-character is created, the portrait can instead be a color (hex or color name).
 @export var portrait := ""
+## How a bubble layout draws this line: 0 Speech, 1 Thought, 2 Yell, matching zanya_game_core's
+## QuipData.BubbleStyleType. Saved as [bubble=thought] before the colon, only when not Speech.
+@export var bubble_style := 0
 
 ### Helpers
 
@@ -37,7 +40,7 @@ var character_identifier: String:
 			portrait = ""
 			ui_update_needed.emit()
 
-var regex := RegEx.create_from_string(r'\s*((")?(?<name>(?(2)[^"\n]*|[^(: \n]*))(?(2)"|)(\W*(?<portrait>\(.*\)))?\s*(?<!\\):)?(?<text>(.|\n)*)')
+var regex := RegEx.create_from_string(r'\s*((")?(?<name>(?(2)[^"\n]*|[^(: \n]*))(?(2)"|)(\W*(?<portrait>\(.*\)))?(\s*\[bubble=(?<bubble>\w+)\])?\s*(?<!\\):)?(?<text>(.|\n)*)')
 var split_regex := RegEx.create_from_string(r"((\[n\]|\[n\+\])?((?!(\[n\]|\[n\+\]))(.|\n))+)")
 
 ## Typed in spoken text, a pause: the line waits for input, then continues in the same box, as
@@ -45,6 +48,8 @@ var split_regex := RegEx.create_from_string(r"((\[n\]|\[n\+\])?((?!(\[n\]|\[n\+\
 const PAUSE_MARK := "/"
 ## Opacity of a pause mark in the editor, relative to the text around it.
 const PAUSE_MARK_OPACITY := 0.35
+## bubble_style's names in timeline text, indexed by value.
+const BUBBLE_STYLE_NAMES: PackedStringArray = ["speech", "thought", "yell"]
 
 enum States {REVEALING, IDLE, DONE}
 var state := States.IDLE
@@ -158,7 +163,8 @@ func _execute() -> void:
 			if final_text.is_empty():
 				continue
 
-			dialogic.Text.about_to_show_text.emit({"text":final_text, "character":character, "portrait":portrait, "append": is_append})
+			dialogic.Text.bubble_style = bubble_style
+			dialogic.Text.about_to_show_text.emit({"text":final_text, "character":character, "portrait":portrait, "append": is_append, "bubble_style": bubble_style})
 
 			await dialogic.Text.textbox_handle_auto_visibility(final_text)
 
@@ -166,7 +172,7 @@ func _execute() -> void:
 			_try_play_current_line_voice()
 			final_text = dialogic.Text.update_dialog_text(final_text, false, is_append)
 
-			dialogic.Text.text_started.emit({"text":final_text, "character":character, "portrait":portrait, "append": is_append})
+			dialogic.Text.text_started.emit({"text":final_text, "character":character, "portrait":portrait, "append": is_append, "bubble_style": bubble_style})
 
 			_mark_as_read(character_name_text, final_text)
 
@@ -347,6 +353,9 @@ func to_text() -> String:
 	if result.is_empty():
 		result = "<Empty Text Event>"
 
+	var bubble := ""
+	if bubble_style != 0:
+		bubble = " [bubble=" + BUBBLE_STYLE_NAMES[bubble_style] + "]"
 	if character or character_identifier:
 		var name := character_identifier
 		if character:
@@ -354,9 +363,11 @@ func to_text() -> String:
 		if name.count(" ") > 0:
 			name = '"' + name + '"'
 		if not portrait.is_empty():
-			result =  name+" ("+portrait+"): "+result
+			result =  name+" ("+portrait+")"+bubble+": "+result
 		else:
-			result = name+": "+result
+			result = name+bubble+": "+result
+	elif not bubble.is_empty():
+		result = "_"+bubble+": "+result
 	for event in DialogicResourceUtil.get_event_cache():
 		if not event is DialogicTextEvent and event.is_valid_event(result):
 			result = '\\'+result
@@ -374,6 +385,14 @@ func from_text(string:String) -> void:
 
 	if result.get_string('portrait'):
 		portrait = result.get_string('portrait').strip_edges().trim_prefix('(').trim_suffix(')')
+
+	bubble_style = 0
+	var bubble_name := result.get_string('bubble').to_lower()
+	if not bubble_name.is_empty():
+		bubble_style = BUBBLE_STYLE_NAMES.find(bubble_name)
+		if bubble_style == -1:
+			push_error("[Dialogic] Unknown bubble style '%s' in text event; use one of %s." % [bubble_name, ", ".join(BUBBLE_STYLE_NAMES)])
+			bubble_style = 0
 
 	if result and not result.get_string('name').is_empty():
 		var name := result.get_string('name').strip_edges()
@@ -469,6 +488,12 @@ func build_event_editor() -> void:
 			'icon' 				: load("res://addons/dialogic/Editor/Images/Resources/portrait.svg"),
 			'collapse_when_empty': true,},
 			'should_show_portrait_selector()')
+	add_header_edit('bubble_style', ValueType.FIXED_OPTIONS,
+			{'options': [
+				{'label': 'Says', 'value': 0},
+				{'label': 'Thinks', 'value': 1},
+				{'label': 'Yells', 'value': 2},
+			]}, 'character != null or not character_identifier.is_empty()')
 	add_body_edit('text', ValueType.MULTILINE_TEXT, {'autofocus':true, 'inline_when_fits':true, 'dialogue':true})
 
 
@@ -578,6 +603,9 @@ func _get_syntax_highlighting(Highlighter:SyntaxHighlighter, dict:Dictionary, li
 		if result.get_string('portrait'):
 			dict[result.get_start('portrait')] = {"color":Highlighter.character_portrait_color}
 			dict[result.get_end('portrait')] = {"color":Highlighter.normal_color}
+		if result.get_string('bubble'):
+			dict[result.get_start('bubble')] = {"color":Highlighter.character_portrait_color}
+			dict[result.get_end('bubble')] = {"color":Highlighter.normal_color}
 	if result.get_string('text'):
 
 		## Color the random selection modifier
