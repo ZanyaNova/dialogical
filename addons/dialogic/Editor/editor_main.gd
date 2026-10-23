@@ -1,6 +1,9 @@
 @tool
 extends Control
 
+## Corner radius of event entry fields and dropdowns, before editor scaling.
+const FIELD_CORNER_RADIUS := 6
+
 ## Editor root node. Most editor functionality is handled by EditorsManager node!
 
 var plugin_reference: EditorPlugin = null
@@ -149,32 +152,31 @@ func update_theme_additions() -> void:
 	new_theme.set_stylebox("panel", "DialogicSidebarTree", stylebox)
 
 	new_theme.set_type_variation("DialogicEventEdit", "Control")
+	# The underline only shows on focus. Margins are explicit and symmetric on every state
+	# so text stays vertically centred and focusing doesn't shift the layout.
+	var edit_scale := DialogicUtil.get_editor_scale()
 	var edit_panel := StyleBoxFlat.new()
 	edit_panel.draw_center = true
 	edit_panel.bg_color = get_theme_color("accent_color", "Editor")
 	edit_panel.bg_color.a = 0.05
-	edit_panel.border_width_bottom = 2
-	edit_panel.border_color = get_theme_color("accent_color", "Editor").lerp(
-		get_theme_color("dark_color_2", "Editor"), 0.4
-	)
-	edit_panel.content_margin_left = 5
-	edit_panel.content_margin_right = 5
-	edit_panel.set_corner_radius_all(1)
+	edit_panel.content_margin_left = 5 * edit_scale
+	edit_panel.content_margin_right = 5 * edit_scale
+	edit_panel.content_margin_top = 2 * edit_scale
+	edit_panel.content_margin_bottom = 2 * edit_scale
+	edit_panel.set_corner_radius_all(int(FIELD_CORNER_RADIUS * edit_scale))
 	new_theme.set_stylebox("panel", "DialogicEventEdit", edit_panel)
 	new_theme.set_stylebox("normal", "DialogicEventEdit", edit_panel)
 
 	var focus_edit := edit_panel.duplicate()
+	focus_edit.border_width_bottom = int(2 * edit_scale)
 	focus_edit.border_color = get_theme_color("property_color_z", "Editor")
 	focus_edit.draw_center = false
 	new_theme.set_stylebox("focus", "DialogicEventEdit", focus_edit)
 
 	var hover_edit := edit_panel.duplicate()
-	hover_edit.border_color = get_theme_color("warning_color", "Editor")
-
+	hover_edit.bg_color.a = 0.1
 	new_theme.set_stylebox("hover", "DialogicEventEdit", hover_edit)
-	var disabled_edit := edit_panel.duplicate()
-	disabled_edit.border_color = get_theme_color("property_color", "Editor")
-	new_theme.set_stylebox("disabled", "DialogicEventEdit", disabled_edit)
+	new_theme.set_stylebox("disabled", "DialogicEventEdit", edit_panel)
 
 	new_theme.set_type_variation("DialogicHintText", "Label")
 	new_theme.set_color("font_color", "DialogicHintText", get_theme_color("readonly_color", "Editor"))
