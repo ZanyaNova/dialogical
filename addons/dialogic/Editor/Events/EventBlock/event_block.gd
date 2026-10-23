@@ -500,13 +500,19 @@ func _on_collapse_toggled(toggled:bool) -> void:
 	# A sticky copy's button is handled by DialogicStickyHeaders, which collapses the real branch.
 	if mirror_of:
 		return
-	collapsed = toggled
+	restore_collapsed(toggled)
 	var timeline_editor: Node = find_parent("VisualEditor")
 	if (timeline_editor != null):
 		# @todo select item and clear selection is marked as "private" in TimelineEditor.gd
 		# consider to make it "public" or add a public helper function
 		timeline_editor.indent_events()
-	%ToggleChildrenVisibilityButton.icon = get_theme_icon("ExpandTree", "EditorIcons") if toggled else get_theme_icon("CollapseTree", "EditorIcons")
+
+
+## Sets collapsed and the button to match without laying out; the caller runs indent_events().
+func restore_collapsed(value: bool) -> void:
+	collapsed = value
+	%ToggleChildrenVisibilityButton.set_pressed_no_signal(value)
+	%ToggleChildrenVisibilityButton.icon = get_theme_icon("ExpandTree" if value else "CollapseTree", "EditorIcons")
 
 
 func _on_group_fold_toggled(folded: bool) -> void:

@@ -12,6 +12,8 @@ var event_node
 ## Whether the event palette shows only icons. Saved per user under PALETTE_COLLAPSED_SETTING.
 var palette_collapsed := true
 const PALETTE_COLLAPSED_SETTING := "dialogic/editor/event_palette_collapsed"
+## Per-user collapsed branches and folded groups, by timeline path. See _save_fold_state().
+const FOLD_STATE_SETTING := "dialogic/editor/timeline_fold_state"
 ## Width of the expanded event palette, in unscaled pixels.
 const PALETTE_EXPANDED_WIDTH := 200.0
 
@@ -165,6 +167,7 @@ func _on_batch_loaded() -> void:
 	timeline_loaded.emit()
 
 	opener_events_stack = []
+	_restore_fold_state()
 	indent_events()
 	update_content_list()
 	_building_timeline = false
@@ -995,6 +998,7 @@ func indent_events() -> void:
 		return
 
 	_assign_groups(event_list)
+	_save_fold_state(event_list)
 
 	# Entries are hidden up to hidden_until: a collapsed branch keeps its end marker visible,
 	# a folded group hides through its end.
@@ -1059,6 +1063,47 @@ func indent_events() -> void:
 	await get_tree().process_frame
 	%TimelineArea.queue_redraw()
 	%StickyHeaders.refresh()
+
+
+## Remembers which branches are collapsed and which groups folded, per user and per timeline,
+## by event index. Skipped while loading, when the timeline is still partial. An index that no
+## longer fits after an outside edit only restores a wrong fold, so restoring checks the type.
+func _save_fold_state(event_list: Array) -> void:
+	if _building_timeline or not timeline_editor.current_resource:
+		return
+	var collapsed_indexes: Array[int] = []
+	var folded_indexes: Array[int] = []
+	for entry in event_list:
+		var block := entry as DialogicEventBlock
+		if block and block.end_node and block.collapsed:
+			collapsed_indexes.append(block.get_index())
+		if block and block.is_group_folded():
+			folded_indexes.append(block.get_index())
+	var state := {"collapsed": collapsed_indexes, "folded": folded_indexes}
+	var states: Dictionary = DialogicUtil.get_editor_setting(FOLD_STATE_SETTING, {})
+	var path: String = timeline_editor.current_resource.resource_path
+	if states.get(path, {"collapsed": [], "folded": []}) == state:
+		return
+	if collapsed_indexes.is_empty() and folded_indexes.is_empty():
+		states.erase(path)
+	else:
+		states[path] = state
+	DialogicUtil.set_editor_setting(FOLD_STATE_SETTING, states)
+
+
+## Re-applies the saved folds once the whole timeline is built; indent_events() lays them out.
+func _restore_fold_state() -> void:
+	var states: Dictionary = DialogicUtil.get_editor_setting(FOLD_STATE_SETTING, {})
+	var state: Dictionary = states.get(timeline_editor.current_resource.resource_path, {})
+	var count := %Timeline.get_child_count()
+	for index: int in state.get("collapsed", []):
+		var block := %Timeline.get_child(index) as DialogicEventBlock if index < count else null
+		if block and block.end_node:
+			block.restore_collapsed(true)
+	for index: int in state.get("folded", []):
+		var block := %Timeline.get_child(index) as DialogicEventBlock if index < count else null
+		if block and block.is_group_starter():
+			block.group_folded = true
 
 
 ## Links each run of grouping events (Choices) to its first event. A run continues while the
