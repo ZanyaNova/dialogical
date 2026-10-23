@@ -23,45 +23,68 @@ theme_override_constants/margin_right = 5
 theme_override_constants/margin_bottom = 5
 script = ExtResource("1_8smxc")
 
-[node name="View" type="HSplitContainer" parent="." unique_id=1893392013]
+[node name="Body" type="HBoxContainer" parent="."]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 theme = ExtResource("2_x0fhp")
+
+[node name="SettingsDrawer" type="Control" parent="Body"]
+unique_name_in_owner = true
+visible = false
+clip_contents = true
+layout_mode = 2
+
+[node name="SettingsPanel" parent="Body/SettingsDrawer" instance=ExtResource("6_settings")]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 11
+anchor_left = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -364.0
+grow_horizontal = 0
+grow_vertical = 2
+
+[node name="View" type="HSplitContainer" parent="Body" unique_id=1893392013]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
 theme_override_constants/separation = 16
 
-[node name="EventPalette" type="VBoxContainer" parent="View"]
+[node name="EventPalette" type="VBoxContainer" parent="Body/View"]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="PaletteToggle" type="Button" parent="View/EventPalette"]
+[node name="PaletteToggle" type="Button" parent="Body/View/EventPalette"]
 unique_name_in_owner = true
 layout_mode = 2
 script = ExtResource("7_flat")
 icon_alignment = 1
 
-[node name="PaletteScroll" type="ScrollContainer" parent="View/EventPalette" unique_id=269152096]
+[node name="PaletteScroll" type="ScrollContainer" parent="Body/View/EventPalette" unique_id=269152096]
 layout_mode = 2
 size_flags_vertical = 3
 horizontal_scroll_mode = 0
 
-[node name="EventContainer" type="VBoxContainer" parent="View/EventPalette/PaletteScroll" unique_id=151696986]
+[node name="EventContainer" type="VBoxContainer" parent="Body/View/EventPalette/PaletteScroll" unique_id=151696986]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="TimelineRow" type="HBoxContainer" parent="View"]
+[node name="TimelineRow" type="HBoxContainer" parent="Body/View"]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="TimelinePane" type="Control" parent="View/TimelineRow"]
+[node name="TimelinePane" type="Control" parent="Body/View/TimelineRow"]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="TimelineArea" type="ScrollContainer" parent="View/TimelineRow/TimelinePane" unique_id=1257416940]
+[node name="TimelineArea" type="ScrollContainer" parent="Body/View/TimelineRow/TimelinePane" unique_id=1257416940]
 unique_name_in_owner = true
 layout_mode = 1
 anchors_preset = 15
@@ -74,18 +97,18 @@ size_flags_vertical = 3
 theme_override_styles/panel = SubResource("StyleBoxEmpty_phyjj")
 script = ExtResource("3_sap1x")
 
-[node name="Timeline" type="VBoxContainer" parent="View/TimelineRow/TimelinePane/TimelineArea" unique_id=1887371894]
+[node name="Timeline" type="VBoxContainer" parent="Body/View/TimelineRow/TimelinePane/TimelineArea" unique_id=1887371894]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="EventPopupMenu" type="PopupMenu" parent="View/TimelineRow/TimelinePane/TimelineArea" unique_id=1937370098]
+[node name="EventPopupMenu" type="PopupMenu" parent="Body/View/TimelineRow/TimelinePane/TimelineArea" unique_id=1937370098]
 unique_name_in_owner = true
 size = Vector2i(165, 124)
 script = ExtResource("4_ugiq6")
 
-[node name="StickyHeaders" type="VBoxContainer" parent="View/TimelineRow/TimelinePane"]
+[node name="StickyHeaders" type="VBoxContainer" parent="Body/View/TimelineRow/TimelinePane"]
 unique_name_in_owner = true
 layout_mode = 1
 anchors_preset = 10
@@ -94,12 +117,7 @@ grow_horizontal = 2
 theme_override_constants/separation = 2
 script = ExtResource("5_sticky")
 
-[node name="SettingsPanel" parent="View/TimelineRow" instance=ExtResource("6_settings")]
-unique_name_in_owner = true
-visible = false
-layout_mode = 2
-
-[connection signal="drag_completed" from="View/TimelineRow/TimelinePane/TimelineArea" to="." method="_on_timeline_area_drag_completed"]
-[connection signal="id_pressed" from="View/TimelineRow/TimelinePane/TimelineArea/EventPopupMenu" to="." method="_on_event_popup_menu_id_pressed"]
-[connection signal="pressed" from="View/EventPalette/PaletteToggle" to="." method="_on_palette_toggle_pressed"]
-[connection signal="dragged" from="View" to="." method="_on_palette_dragged"]
+[connection signal="drag_completed" from="Body/View/TimelineRow/TimelinePane/TimelineArea" to="." method="_on_timeline_area_drag_completed"]
+[connection signal="id_pressed" from="Body/View/TimelineRow/TimelinePane/TimelineArea/EventPopupMenu" to="." method="_on_event_popup_menu_id_pressed"]
+[connection signal="pressed" from="Body/View/EventPalette/PaletteToggle" to="." method="_on_palette_toggle_pressed"]
+[connection signal="dragged" from="Body/View" to="." method="_on_palette_dragged"]

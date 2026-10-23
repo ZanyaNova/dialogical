@@ -22,6 +22,14 @@ const PALETTE_EXPANDED_OFFSET_SETTING := "dialogic/editor/event_palette_offset_e
 const PALETTE_EXPANDED_DEFAULT_OFFSET := 150.0
 ## Whether the settings panel is open, per user.
 const SETTINGS_PANEL_OPEN_SETTING := "dialogic/editor/visual_settings_panel_open"
+## Seconds the settings panel takes to slide in from the left or back out.
+const SETTINGS_SLIDE_DURATION := 0.15
+## Whether the settings panel is open or opening; it stays visible while it slides closed.
+var settings_panel_open := false
+var _settings_tween: Tween
+## Where the timeline editor puts its mode bar in visual mode: the palette's bottom, outside its
+## scroll so the bar stays put while event buttons scroll.
+@onready var mode_bar_slot: VBoxContainer = %EventPalette
 ## The user's look of this editor, injected into the timeline area, sticky rows, blocks, palette
 ## buttons and settings panel.
 var settings := DialogicVisualEditorSettings.load_saved()
@@ -203,7 +211,7 @@ func _ready() -> void:
 	%TimelineArea.sticky_headers = %StickyHeaders
 	%TimelineArea.set_settings(settings)
 	%SettingsPanel.setup(settings)
-	%SettingsPanel.visible = DialogicUtil.get_editor_setting(SETTINGS_PANEL_OPEN_SETTING, false)
+	_set_settings_panel_open(DialogicUtil.get_editor_setting(SETTINGS_PANEL_OPEN_SETTING, false), false)
 	get_viewport().gui_focus_changed.connect(_on_gui_focus_changed)
 	%StickyHeaders.drag_requested.connect(_on_sticky_drag_requested)
 
@@ -1229,8 +1237,30 @@ func _on_palette_toggle_pressed() -> void:
 
 
 func toggle_settings_panel() -> void:
-	%SettingsPanel.visible = not %SettingsPanel.visible
-	DialogicUtil.set_editor_setting(SETTINGS_PANEL_OPEN_SETTING, %SettingsPanel.visible)
+	_set_settings_panel_open(not settings_panel_open, true)
+	DialogicUtil.set_editor_setting(SETTINGS_PANEL_OPEN_SETTING, settings_panel_open)
+
+
+## Slides %SettingsPanel in from the left by growing the clipping %SettingsDrawer, which pushes the
+## palette and timeline right. The panel keeps its full width, pinned to the drawer's right edge.
+func _set_settings_panel_open(open: bool, animate: bool) -> void:
+	settings_panel_open = open
+	var panel_width: float = %SettingsPanel.get_combined_minimum_size().x
+	%SettingsPanel.offset_left = -panel_width
+	var target_width := panel_width if open else 0.0
+	if _settings_tween:
+		_settings_tween.kill()
+	if open:
+		%SettingsDrawer.show()
+	if not animate:
+		%SettingsDrawer.custom_minimum_size.x = target_width
+		%SettingsDrawer.visible = open
+		return
+	_settings_tween = create_tween()
+	_settings_tween.tween_property(%SettingsDrawer, "custom_minimum_size:x", target_width, SETTINGS_SLIDE_DURATION)
+	if not open:
+		# Hidden at zero width, so the row's separation doesn't leave a gap.
+		_settings_tween.tween_callback(%SettingsDrawer.hide)
 
 
 ## Gives the palette the editor base color the sticky rows sit on.
@@ -1243,7 +1273,7 @@ func _draw_palette_background() -> void:
 func _apply_palette_collapsed() -> void:
 	%PaletteToggle.icon = get_theme_icon("Forward" if palette_collapsed else "Back", "EditorIcons")
 	%PaletteToggle.tooltip_text = "Show event names" if palette_collapsed else "Hide event names"
-	$View.split_offset = DialogicUtil.get_editor_setting(_get_palette_offset_setting(),
+	%View.split_offset = DialogicUtil.get_editor_setting(_get_palette_offset_setting(),
 			0.0 if palette_collapsed else PALETTE_EXPANDED_DEFAULT_OFFSET * DialogicUtil.get_editor_scale())
 	for section in %EventContainer.get_children():
 		for con in section.get_children():
