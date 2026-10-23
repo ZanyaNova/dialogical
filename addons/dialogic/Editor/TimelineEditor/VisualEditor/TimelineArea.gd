@@ -25,6 +25,9 @@ const UNSELECTED_GROUP_LINE_ALPHA := 0.25
 ## UNSELECTED_GROUP_LINE_ALPHA at the setting's default of 0.4.
 const UNSELECTED_GROUP_LINE_FRACTION := UNSELECTED_GROUP_LINE_ALPHA / 0.4
 const SELECTED_GROUP_LINE_ALPHA := 0.6
+## Gap between an end marker's buttons and the branch line running on past them, in unscaled
+## pixels.
+const BRANCH_CONTINUATION_GAP := 8.0
 ## Length of the stroke a branch line ends with along its end marker, in unscaled pixels.
 const BRANCH_STROKE_LENGTH := 100.0
 ## Thickness of the line marking where a dragged event will drop, in unscaled pixels.
@@ -393,6 +396,11 @@ func _draw() -> void:
 			var end_node := block.end_node
 			var bottom_y := end_node.global_position.y + end_node.size.y / 2 - line_width / 2 - global_position.y
 			DialogicHierarchyLine.draw(self, origin, bottom_y, horizontal_line_length, line_width, color)
+			# Past the marker's buttons the line runs on to the right edge, so the end of a branch
+			# reads across the whole timeline.
+			var continue_x := end_node.get_content_end_x() - global_position.x + BRANCH_CONTINUATION_GAP * _scale
+			if continue_x < size.x:
+				draw_line(Vector2(continue_x, bottom_y), Vector2(size.x, bottom_y), color, line_width, true)
 
 	## Draw line that indicates the dragging position
 	if dragging and not _drop_on_sticky_row and get_global_rect().has_point(get_global_mouse_position()):
@@ -420,13 +428,20 @@ func _line_color(event_color: Color, selected: bool) -> Color:
 	return event_color if selected else Color(event_color, event_color.a * settings.line_opacity)
 
 
+## Opacity of a group's line, and of its pill, which matches it.
+static func get_group_line_alpha(visual_settings: DialogicVisualEditorSettings, group_selected: bool) -> float:
+	if group_selected:
+		return SELECTED_GROUP_LINE_ALPHA
+	return visual_settings.line_opacity * UNSELECTED_GROUP_LINE_FRACTION
+
+
 ## The line from a group bar down past its last member's end marker, ending in a branch stroke.
 func _draw_group_line(starter: DialogicEventBlock, line_width: float) -> void:
 	var group_end := starter.get_group_end()
 	var origin: Vector2 = starter.get_node("%GroupBar").get_line_origin() - global_position
 	var bottom_y := group_end.global_position.y + group_end.size.y - line_width - global_position.y
 	var event_color := starter.resource.event_color
-	var alpha := SELECTED_GROUP_LINE_ALPHA if starter.is_group_selected() else settings.line_opacity * UNSELECTED_GROUP_LINE_FRACTION
+	var alpha := get_group_line_alpha(settings, starter.is_group_selected())
 	var color := Color(event_color, event_color.a * alpha)
 	DialogicHierarchyLine.draw(self, origin, bottom_y, BRANCH_STROKE_LENGTH * DialogicUtil.get_editor_scale(), line_width, color)
 

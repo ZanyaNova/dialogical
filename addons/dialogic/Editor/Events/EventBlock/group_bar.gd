@@ -8,8 +8,8 @@ extends HBoxContainer
 signal fold_toggled(folded: bool)
 
 const SUMMARY_SEPARATOR := " / "
-## Pill opacity while the group isn't selected; matches the group line in TimelineArea.
-const UNSELECTED_ALPHA := DialogicTimelineArea.UNSELECTED_GROUP_LINE_ALPHA
+## Injected by the owning event block; the pill's opacity follows the line opacity setting.
+var settings := DialogicVisualEditorSettings.new()
 
 var _color := Color.WHITE
 var _selected := false
@@ -38,7 +38,7 @@ func refresh(color: Color, count_text: String, folded: bool, summaries: PackedSt
 	size_flags_horizontal = SIZE_FILL if folded else SIZE_SHRINK_BEGIN
 
 
-## The pill goes fully opaque while its whole group is selected, as the hierarchy lines do.
+## The pill brightens while its whole group is selected, as the hierarchy lines do.
 func set_selected(is_selected: bool) -> void:
 	_selected = is_selected
 	_update_pill_color()
@@ -51,7 +51,8 @@ func get_line_origin() -> Vector2:
 
 
 func _update_pill_color() -> void:
-	_style.bg_color = Color(_color, _color.a if _selected else _color.a * UNSELECTED_ALPHA)
+	# Never more opaque than its line, so a run of choices doesn't shout.
+	_style.bg_color = Color(_color, _color.a * DialogicTimelineArea.get_group_line_alpha(settings, _selected))
 
 
 func _on_fold_button_toggled(folded: bool) -> void:

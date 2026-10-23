@@ -85,7 +85,6 @@ func initialize_ui() -> void:
 
 	%PanelContainer.self_modulate = get_theme_color("accent_color", "Editor")
 	_row_style = load(ROW_STYLE).duplicate()
-	_row_color = _row_style.bg_color
 	%PanelContainer.add_theme_stylebox_override("panel", _row_style)
 	settings.changed.connect(_apply_settings)
 	# A row wider than the window keeps its size as the window does, but its lines' room changes.
@@ -126,6 +125,7 @@ func initialize_ui() -> void:
 	%ToggleChildrenVisibilityButton.icon = get_theme_icon("ExpandTree", "EditorIcons")
 	%ToggleChildrenVisibilityButton.hide()
 
+	%GroupBar.settings = settings
 	%GroupBar.fold_toggled.connect(_on_group_fold_toggled)
 
 	%Body.add_theme_constant_override("margin_left", icon_size * _scale)
@@ -155,8 +155,6 @@ func initialize_logic() -> void:
 const ROW_STYLE := "res://addons/dialogic/Editor/Events/styles/selected_styleboxflat.tres"
 
 var _row_style: StyleBoxFlat
-# ROW_STYLE's own color, which the selected and resting highlights use; hover takes the event's.
-var _row_color: Color
 var _hovered := false
 
 
@@ -190,15 +188,14 @@ func set_hovered(hovered: bool) -> void:
 func _apply_row_state() -> void:
 	var highlight := settings.row_highlight_unfocused
 	var content := settings.row_content_unfocused
-	var color := _row_color
 	if selected:
 		highlight = settings.row_highlight_focused
 		content = settings.row_content_focused
 	elif _hovered:
 		highlight = settings.row_highlight_hover
 		content = settings.row_content_hover
-		color = resource.event_color
-	_row_style.bg_color = Color(color, highlight)
+	# Every state is a tint of the event's own color, so a row reads as its event.
+	_row_style.bg_color = Color(resource.event_color, highlight)
 	%VBox.modulate.a = content
 
 
@@ -222,6 +219,8 @@ func _apply_settings() -> void:
 	_apply_field_style()
 	_apply_header_justify()
 	_layout_lines()
+	if is_group_starter():
+		update_group_bar()
 
 
 func _layout_lines() -> void:
@@ -482,7 +481,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			placed = _body_text_holder
 		location.add_child(placed)
 		var is_dialogue: bool = p.get('display_info', {}).get('dialogue', false)
-		_style_field(editor_node, is_dialogue)
+		_style_field(editor_node, is_dialogue, p.get('display_info', {}).get('speaker', false))
 		if is_dialogue and p.location == 0:
 			_header_dialogue_field = editor_node
 		if placed == _body_text_holder:
@@ -633,13 +632,19 @@ func _on_resource_ui_update_needed() -> void:
 const DIALOGUE_TINT_OPACITY := 0.12
 
 var _dialogue_fields: Array[Control] = []
+var _speaker_fields: Array[Control] = []
 var _dimmed_fields: Array[Control] = []
 
 
-## Dialogue fields (display_info "dialogue") get a tint of the event's color behind them;
-## everything else is dimmed; see _apply_field_style(). node must be in the tree to read its theme.
-func _style_field(node: Control, is_dialogue: bool) -> void:
+## Dialogue fields (display_info "dialogue") get a tint of the event's color behind them; speaker
+## fields ("speaker") keep their own opacity; everything else is dimmed; see _apply_field_style().
+## node must be in the tree to read its theme.
+func _style_field(node: Control, is_dialogue: bool, is_speaker := false) -> void:
 	if node == null:
+		return
+	if is_speaker:
+		_speaker_fields.append(node)
+		_apply_field_style()
 		return
 	if not is_dialogue:
 		_dimmed_fields.append(node)
@@ -664,10 +669,12 @@ func _style_field(node: Control, is_dialogue: bool) -> void:
 	_apply_field_style()
 
 
-## The font settings: dialogue and non-dialogue opacity, and bold dialogue.
+## The font settings: dialogue, speaker and non-dialogue opacity, and bold dialogue.
 func _apply_field_style() -> void:
 	for node in _dimmed_fields:
 		node.modulate.a = settings.non_dialogue_opacity
+	for node in _speaker_fields:
+		node.modulate.a = settings.speaker_opacity
 	for node in _dialogue_fields:
 		node.modulate.a = settings.dialogue_opacity
 		if settings.bold_dialogue:
@@ -752,12 +759,12 @@ func _create_inline_text(p: Dictionary) -> void:
 
 ## Moves the line between header and body to match the room it has, then syncs both views.
 func _update_inline_text() -> void:
-	if not _inline_slot.is_inside_tree() or _inline_slot.size.x <= 0.0:
+	if not _inline_slot.is_inside_tree() or _get_header_room() <= 0.0:
 		return
 	var text := _get_inline_value()
-	var room := minf(_get_line_room(_inline_slot), _get_line_max_width()) \
+	var room := minf(_get_header_room(), _get_line_max_width()) \
 			- (0.0 if text_inline else INLINE_HYSTERESIS * DialogicUtil.get_editor_scale())
-	var fits :=not "\n" in text and _get_inline_width(text) <= room
+	var fits := not "\n" in text and _get_inline_width(text) <= room
 	if fits != text_inline:
 		var caret := _get_text_caret()
 		text_inline = fits
@@ -775,30 +782,61 @@ func _update_inline_text() -> void:
 	_inline_preview.visible = not text_inline and not expanded
 	_inline_preview.text = text.replace("\n", " ")
 	%Body.visible = expanded and has_any_enabled_body_content
+	if _body_text_holder and not text_inline:
+		_layout_body_text()
 	_layout_inline()
 
 
-## Sizes the one-line editor to its text, never wider than the slot, at the slot's right edge
-## when _hugs_right(). The collapsed preview fills the slot, aligned the same way.
+## Room the line has in the header. Hugging the right, the slot shrinks to the line and the header
+## fields pack against it, so the room is the slot plus what the fields don't need.
+func _get_header_room() -> float:
+	if not _hugs_right():
+		return _get_line_room(_inline_slot)
+	return _inline_slot.size.x + maxf(%HeaderContent.size.x - %HeaderContent.get_combined_minimum_size().x, 0.0)
+
+
+## Sizes what the slot shows to its text, at most the room and the max width. Hugging the right,
+## the slot itself takes that width, so the speaker sits right before the line; a line in the body
+## keeps its box's width here too, so the name ends where the box, raised into this row, begins.
 func _layout_inline() -> void:
-	var room := Vector2(_get_line_room(_inline_slot), _inline_slot.size.y)
+	var hug := _hugs_right()
+	var room := minf(_get_header_room(), _get_line_max_width())
+	%HeaderContent.alignment = BoxContainer.ALIGNMENT_END if hug else BoxContainer.ALIGNMENT_BEGIN
+	%HeaderContent.size_flags_horizontal = SIZE_EXPAND_FILL if hug else SIZE_FILL
+	_inline_slot.size_flags_horizontal = SIZE_SHRINK_END if hug else SIZE_EXPAND_FILL
 	_inline_slot.custom_minimum_size.y = _inline_edit.get_combined_minimum_size().y
+
 	var shown := _inline_edit.text if not _inline_edit.text.is_empty() else _inline_edit.placeholder_text
 	# The edit can't be narrower than its minimum, which can pass a very short line.
-	var width := minf(maxf(_get_inline_width(shown), _inline_edit.get_combined_minimum_size().x),
-			minf(room.x, _get_line_max_width()))
-	_inline_edit.size = Vector2(width, room.y)
-	_inline_edit.position = Vector2(room.x - width if _hugs_right() else 0.0, 0.0)
-	_inline_preview.position = Vector2.ZERO
-	_inline_preview.size = room
-	_inline_preview.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if _hugs_right() else HORIZONTAL_ALIGNMENT_LEFT
+	var width := minf(maxf(_get_inline_width(shown), _inline_edit.get_combined_minimum_size().x), room)
+	if not text_inline:
+		var body_field := _get_body_text_field()
+		if expanded and body_field:
+			width = body_field.size.x
+		else:
+			width = minf(_get_inline_width(_inline_preview.text), room)
+	var slot_width := width if hug else 0.0
+	if not is_equal_approx(_inline_slot.custom_minimum_size.x, slot_width):
+		_inline_slot.custom_minimum_size.x = slot_width
+
+	var height := _inline_slot.size.y
+	var start := _inline_slot.size.x - width if hug else 0.0
+	_inline_edit.size = Vector2(width, height)
+	_inline_edit.position = Vector2(start, 0.0)
+	_inline_preview.size = Vector2(width if hug else _get_line_room(_inline_slot), height)
+	_inline_preview.position = Vector2(start, 0.0)
+	_inline_preview.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if hug else HORIZONTAL_ALIGNMENT_LEFT
 
 
-## Sizes the line's body editor to its longest line, never wider than its holder, whose width is
-## the row's; it wraps beyond that. At the holder's right edge when _hugs_right().
+## Sizes the line's body editor to its longest line, at most its room and the max width, and wraps
+## beyond that. Hugging the right it sits at the right edge, no wider than the header's free room,
+## and rises into the header row beside the speaker instead of starting below it.
 func _layout_body_text() -> void:
 	var field := _get_body_text_field()
+	var hug := _hugs_right()
 	var room := _get_line_room(_body_text_holder)
+	if hug and _inline_slot:
+		room = minf(room, _get_header_room())
 	var font := field.get_theme_font("font")
 	var font_size := field.get_theme_font_size("font_size")
 	var longest := 0.0
@@ -807,10 +845,17 @@ func _layout_body_text() -> void:
 	var padding := field.get_theme_stylebox("normal").get_minimum_size().x + BODY_TEXT_SLACK * DialogicUtil.get_editor_scale()
 	var width := minf(longest + padding, minf(room, _get_line_max_width()))
 	field.size.x = width
-	field.position = Vector2(room - width if _hugs_right() else 0.0, 0.0)
+	field.position = Vector2(_body_text_holder.size.x - width if hug else 0.0, 0.0)
 	# Its height fits the wrapped text only once its width is set.
 	field.size.y = field.get_combined_minimum_size().y
 	_body_text_holder.custom_minimum_size.y = field.size.y
+
+	var header_height: float = %Header.size.y + %VBox.get_theme_constant("separation")
+	var rises: bool = hug and _inline_slot != null and not text_inline and field.is_visible_in_tree() \
+			and field.size.y >= %Header.size.y
+	%Body.add_theme_constant_override("margin_top", -int(header_height) if rises else 0)
+	if _inline_slot:
+		_layout_inline()
 
 
 ## Width a line starting at holder's left may take: the holder's, cut at the timeline's visible

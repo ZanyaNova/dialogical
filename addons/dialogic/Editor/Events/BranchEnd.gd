@@ -51,6 +51,15 @@ func set_indent(indent: int) -> void:
 	queue_redraw()
 
 
+## Global x where the marker's visible controls end; its branch line continues past them.
+func get_content_end_x() -> float:
+	var end := global_position.x
+	for child in get_children():
+		if child is Control and child.visible:
+			end = maxf(end, child.get_global_rect().end.x)
+	return end
+
+
 ## Called by the visual timeline editor if something was edited on the parent event block
 func parent_node_changed() -> void:
 	if parent_node and end_control and end_control.has_method('refresh'):
