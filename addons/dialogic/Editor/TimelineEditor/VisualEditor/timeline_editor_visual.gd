@@ -43,6 +43,8 @@ var settings := DialogicVisualEditorSettings.load_saved()
 signal selection_updated
 signal batch_loaded
 signal timeline_loaded
+## The filter's match count changed, after set_filter() or an edit while filtered.
+signal filter_matches_changed(count: int)
 
 
 ################## TIMELINE LOADING ############################################
@@ -1009,6 +1011,9 @@ func move_events_by_indexes(index_dict:Dictionary) -> void:
 
 
 func offset_blocks_by_index(blocks:Array, offset:int):
+	if is_filtering():
+		push_warning("Dialogic: events can't be moved while the timeline is filtered. Close the filter bar first.")
+		return
 	var do_indexes := {}
 	var undo_indexes := {}
 
@@ -1114,6 +1119,7 @@ func indent_events() -> void:
 			block.set_indent.call_deferred(0)
 		indent += delayed_indent
 
+	_apply_filter(event_list)
 
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -1506,6 +1512,84 @@ func get_previous_character(double_previous := false) -> DialogicCharacter:
 	return character
 
 #endregion
+
+#region FILTER
+################################################################################
+
+# Lowercased; empty shows the whole timeline.
+var _filter_query := ""
+var _filter_matches: Array[DialogicEventBlock] = []
+var _filter_match_index := -1
+
+
+func is_filtering() -> bool:
+	return not _filter_query.is_empty()
+
+
+## Shows only events whose name or text form contains query, case-insensitive, plus the branches
+## and group starters around them as dimmed context. Folds are left alone, so clearing restores
+## them. Reordering is locked while filtered: a drop between hidden rows has no clear meaning.
+func set_filter(query: String) -> void:
+	_filter_query = query.strip_edges().to_lower()
+	_filter_match_index = -1
+	%TimelineArea.reorder_locked = is_filtering()
+	indent_events()
+
+
+## Selects and scrolls to the next filter match, wrapping around; backwards for the previous.
+func select_next_filter_match(backwards: bool) -> void:
+	if _filter_matches.is_empty():
+		return
+	if _filter_match_index < 0:
+		_filter_match_index = _filter_matches.size() - 1 if backwards else 0
+	else:
+		_filter_match_index = wrapi(_filter_match_index + (-1 if backwards else 1), 0, _filter_matches.size())
+	var block := _filter_matches[_filter_match_index]
+	if not is_instance_valid(block):
+		return
+	select_item(block, false)
+	%TimelineArea.ensure_control_visible(block)
+
+
+## Called last by indent_events(), over the visibility folds gave each entry.
+func _apply_filter(event_list: Array) -> void:
+	_filter_matches.clear()
+	if not is_filtering():
+		for entry in event_list:
+			if entry is DialogicEventBlock:
+				entry.set_filter_context(false)
+		return
+	# Every shown block, true for a match, false for context.
+	var shown: Dictionary[DialogicEventBlock, bool] = {}
+	for entry in event_list:
+		var block := entry as DialogicEventBlock
+		if block == null or not _matches_filter(block.resource):
+			continue
+		_filter_matches.append(block)
+		shown[block] = true
+		var context: DialogicEventBlock = block
+		while context:
+			if not shown.has(context):
+				shown[context] = false
+			# A later group member is drawn under its starter's pill.
+			if context.group_starter and not shown.has(context.group_starter):
+				shown[context.group_starter] = false
+			context = context.parent_block
+	for entry in event_list:
+		var block := entry as DialogicEventBlock
+		if block:
+			block.visible = shown.has(block)
+			block.set_filter_context(block.visible and not shown[block])
+		elif entry is DialogicBranchEndBlock:
+			entry.visible = shown.has(entry.parent_node)
+	filter_matches_changed.emit(_filter_matches.size())
+
+
+func _matches_filter(event: DialogicEvent) -> bool:
+	return _filter_query in event.event_name.to_lower() or _filter_query in event.to_text().to_lower()
+
+#endregion
+
 
 #region SEARCH
 ################################################################################

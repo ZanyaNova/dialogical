@@ -101,8 +101,11 @@ static func build_bars(timeline: Container, map_width: float, map_scale: float) 
 		var color := Color(event_color, event_color.a * _alpha(block))
 		bars.append(Bar.new(Rect2(padding + span.x * to_map, y, width, height), color))
 		# Rows hidden under a collapsed branch or folded group are marked by a line along the bar's
-		# bottom from its indent to the map's edge. A collapsed body hides no rows, so no line.
-		if block.is_group_folded() or block.end_node != null and block.collapsed:
+		# bottom from its indent to the map's edge. A collapsed body hides no rows, so no line; nor
+		# does a branch whose rows a filter shows anyway.
+		var next_index := block.get_index() + 1
+		var hides_next: bool = next_index < timeline.get_child_count() and not timeline.get_child(next_index).visible
+		if hides_next and (block.is_group_folded() or block.end_node != null and block.collapsed):
 			var line := maxf(COLLAPSED_LINE_HEIGHT * _scale, 1.0)
 			var x := padding + maxf(block.current_indent_level, 0) * DialogicEventBlock.indent_size * _scale * to_map
 			bars.append(Bar.new(Rect2(x, y + height - line, map_width - x, line), color))

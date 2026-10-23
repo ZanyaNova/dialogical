@@ -111,7 +111,11 @@ func _input(event: InputEvent) -> void:
 		if event.keycode == KEY_F and event.pressed:
 			if Input.is_key_pressed(KEY_CTRL):
 				if is_ancestor_of(get_viewport().gui_get_focus_owner()):
-					search_timeline()
+					# The visual editor filters; the text editor keeps find.
+					if current_editor_mode == EditorMode.VISUAL:
+						%FilterBar.open()
+					else:
+						search_timeline()
 
 		if event.keycode == KEY_R and event.pressed:
 			if Input.is_key_pressed(KEY_CTRL):
@@ -155,6 +159,8 @@ func toggle_editor_mode() -> void:
 ## mode, a column of the palette's width beside the text editor in text mode.
 func _show_editor_mode() -> void:
 	var is_visual := current_editor_mode == EditorMode.VISUAL
+	if not is_visual and %FilterBar.visible:
+		%FilterBar.close()
 	if not is_visual and %VisualEditor.visible:
 		# Read before hiding: a hidden palette has no width.
 		%TextModeBarSlot.custom_minimum_size.x = %VisualEditor.mode_bar_slot.size.x
@@ -242,6 +248,10 @@ func _ready() -> void:
 
 	mode_switch = DialogicTimelineModeSwitch.new_from_scene()
 	mode_switch.pressed.connect(toggle_editor_mode)
+	%FilterBar.query_changed.connect(%VisualEditor.set_filter)
+	%FilterBar.next_requested.connect(%VisualEditor.select_next_filter_match)
+	%FilterBar.closed.connect(%VisualEditor.set_filter.bind(""))
+	%VisualEditor.filter_matches_changed.connect(%FilterBar.set_match_count)
 	mode_bar = DialogicTimelineModeBar.new_from_scene()
 	mode_bar.settings_requested.connect(%VisualEditor.toggle_settings_panel)
 	mode_bar.shortcuts_requested.connect(%ShortcutsPanel.open)

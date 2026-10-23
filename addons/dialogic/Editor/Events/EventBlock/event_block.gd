@@ -156,6 +156,9 @@ const ROW_STYLE := "res://addons/dialogic/Editor/Events/styles/selected_stylebox
 
 var _row_style: StyleBoxFlat
 var _hovered := false
+## Opacity of a row shown only as context for a filter match, while not hovered or selected.
+const FILTER_CONTEXT_OPACITY := 0.4
+var _filter_context := false
 
 
 func visual_select() -> void:
@@ -178,8 +181,18 @@ func set_hovered(hovered: bool) -> void:
 	_apply_row_state()
 
 
+## Set by the visual editor's filter: this row is shown only around a match, so it dims.
+func set_filter_context(is_context: bool) -> void:
+	if is_context == _filter_context:
+		return
+	_filter_context = is_context
+	_apply_row_state()
+
+
 ## Background highlight and content opacity of the row's state: selected, hovered, or resting.
+## A filter context row dims as a whole until hovered or selected.
 func _apply_row_state() -> void:
+	modulate.a = FILTER_CONTEXT_OPACITY if _filter_context and not (selected or _hovered) else 1.0
 	var highlight := settings.row_highlight_unfocused
 	var content := settings.row_content_unfocused
 	if selected:

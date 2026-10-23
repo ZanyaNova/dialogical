@@ -173,6 +173,11 @@ static func is_past_drag_threshold(press_position: Vector2, mouse_position: Vect
 	return press_position.distance_to(mouse_position) > DRAG_THRESHOLD * DialogicUtil.get_editor_scale()
 
 
+## Set while the visual editor is filtered. A drag still starts (a palette press always begins one),
+## but finds no drop target, and releasing over the timeline warns instead of dropping.
+var reorder_locked := false
+
+
 func start_dragging(type:DragTypes, data:Variant) -> void:
 	dragging = true
 	drag_type = type
@@ -191,7 +196,7 @@ func _input(event:InputEvent) -> void:
 
 
 func _process(delta:float) -> void:
-	if !dragging:
+	if !dragging or reorder_locked:
 		return
 
 	if _scroll_anchor:
@@ -234,6 +239,8 @@ func finish_dragging() -> void:
 	if sticky_headers:
 		sticky_headers.show_drop_line(NAN)
 	var dropped := drag_to_position_updated and get_global_rect().has_point(get_global_mouse_position())
+	if reorder_locked and get_global_rect().has_point(get_global_mouse_position()):
+		push_warning("Dialogic: events can't be dragged while the timeline is filtered. Close the filter bar first.")
 	# Innermost first; indexes don't change until the drop is applied.
 	for i in range(_drag_opened.size() - 1, -1, -1):
 		if not dropped or not _drag_opened[i].holds_drop(drag_to_position):
