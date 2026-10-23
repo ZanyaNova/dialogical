@@ -162,6 +162,12 @@ func _get_end_branch_control() -> Control:
 	return null
 
 
+## To be overridden. Only called if [member wants_to_group] is `true`.
+## Short text naming this event in its folded group bar, e.g. a choice's text.
+func _get_group_summary() -> String:
+	return event_name
+
+
 ## To be overridden. Return `true` if this event should be executed even if a previous branch has been executed.
 ## E.g. IF events returns true, but ELIF and ELSE do not. The first choice of a question does this, while the others don't.
 func _is_branch_starter() -> bool:

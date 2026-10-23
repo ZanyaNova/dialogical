@@ -61,6 +61,10 @@ func _init() -> void:
 # return a control node that should show on the END BRANCH node
 func _get_end_branch_control() -> Control:
 	return load(get_script().resource_path.get_base_dir().path_join('ui_choice_end.tscn')).instantiate()
+
+
+func _get_group_summary() -> String:
+	return text.strip_edges()
 #endregion
 
 

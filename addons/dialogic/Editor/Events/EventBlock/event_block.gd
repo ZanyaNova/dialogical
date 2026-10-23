@@ -25,6 +25,14 @@ var has_any_enabled_body_content := false
 # Whether contained events (e.g. in choices) are visible
 var collapsed := false
 
+## GROUPING (events with wants_to_group, e.g. Choices). Written by indent_events().
+## The first event of this event's run, or null if it doesn't group.
+var group_starter: DialogicEventBlock = null
+## On a group starter: every event in its run, in timeline order.
+var group_members: Array[DialogicEventBlock] = []
+## On a group starter: whether the run is folded into its group bar.
+var group_folded := false
+
 ## CONSTANTS
 const icon_size := 28
 const indent_size := 22
@@ -95,6 +103,8 @@ func initialize_ui() -> void:
 	%ToggleChildrenVisibilityButton.icon = get_theme_icon("ExpandTree", "EditorIcons")
 	%ToggleChildrenVisibilityButton.hide()
 
+	%GroupBar.fold_toggled.connect(_on_group_fold_toggled)
+
 	%Body.add_theme_constant_override("margin_left", icon_size * _scale)
 
 	visual_deselect()
@@ -123,6 +133,7 @@ func visual_select() -> void:
 	selected = true
 	%IconPanel.self_modulate = resource.event_color
 	%IconTexture.modulate = get_theme_color("icon_saturation", "Editor")
+	%GroupBar.set_selected(true)
 
 
 func visual_deselect() -> void:
@@ -130,6 +141,40 @@ func visual_deselect() -> void:
 	selected = false
 	%IconPanel.self_modulate = resource.event_color.lerp(Color.DARK_SLATE_GRAY, 0.1)
 	%IconTexture.modulate = get_theme_color("font_color", "Label")
+	%GroupBar.set_selected(false)
+
+
+func is_group_starter() -> bool:
+	return group_starter == self
+
+
+## A folded group starter shows only its group bar, standing in for the whole run.
+func is_group_folded() -> bool:
+	return is_group_starter() and group_folded
+
+
+## The last entry of this starter's run: the final member's end marker.
+func get_group_end() -> DialogicTimelineEntry:
+	var last := group_members[-1]
+	return last.end_node if last.end_node else last
+
+
+func is_group_bar_hovered() -> bool:
+	return %GroupBar.visible and %GroupBar.get_global_rect().has_point(get_global_mouse_position())
+
+
+## Shows the group bar on a starter and hides this event's own panel while the run is folded.
+func update_group_bar() -> void:
+	%GroupBar.visible = is_group_starter()
+	%PanelContainer.visible = not is_group_folded()
+	update_contain_ui()
+	if not is_group_starter():
+		return
+	var summaries := PackedStringArray()
+	for member in group_members:
+		summaries.append(member.resource._get_group_summary())
+	var count_text := "%ss · %d" % [resource.event_name, group_members.size()]
+	%GroupBar.refresh(resource.event_color, count_text, group_folded, summaries)
 
 
 func set_warning(text:String= "") -> void:
@@ -152,13 +197,17 @@ func post_indent_update() -> void:
 
 
 func update_contain_ui():
-	if end_node and ((contained_events and collapsed) or (not contained_events and not collapsed)):
+	if is_group_folded():
+		add_theme_constant_override("margin_bottom", 0)
+	elif end_node and ((contained_events and collapsed) or (not contained_events and not collapsed)):
 		add_theme_constant_override("margin_bottom", 30)
 	else:
 		add_theme_constant_override("margin_bottom", 0)
 
 
 func _draw() -> void:
+	if is_group_folded():
+		return
 	if selected and end_node and not contained_events and not collapsed:
 		draw_string(
 			get_theme_default_font(),
@@ -433,6 +482,14 @@ func _on_collapse_toggled(toggled:bool) -> void:
 		# consider to make it "public" or add a public helper function
 		timeline_editor.indent_events()
 	%ToggleChildrenVisibilityButton.icon = get_theme_icon("ExpandTree", "EditorIcons") if toggled else get_theme_icon("CollapseTree", "EditorIcons")
+
+
+func _on_group_fold_toggled(folded: bool) -> void:
+	group_folded = folded
+	var timeline_editor: Node = find_parent("VisualEditor")
+	if timeline_editor != null:
+		timeline_editor.indent_events()
+	queue_redraw()
 
 
 

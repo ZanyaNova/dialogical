@@ -341,8 +341,11 @@ func update_content_list() -> void:
 
 # SIGNAL handles input on the events mainly for selection and moving events
 func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
+	var on_group_bar: bool = item is DialogicEventBlock and item.is_group_bar_hovered()
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.is_pressed():
+		if event.is_pressed() and on_group_bar:
+			_select_group(item)
+		elif event.is_pressed():
 			if len(selected_items) > 1 and item in selected_items and !Input.is_key_pressed(KEY_CTRL):
 				pass
 			elif not _is_item_selected(item) and not len(selected_items) > 1:
@@ -350,10 +353,12 @@ func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
 			elif len(selected_items) > 1 or Input.is_key_pressed(KEY_CTRL):
 				select_item(item)
 
+		if event.is_pressed():
 			drag_allowed = true
 			drag_press_position = get_global_mouse_position()
 
-		if event.is_released() and not %TimelineArea.dragging and not Input.is_key_pressed(KEY_SHIFT):
+		# A release on the group bar keeps the whole group selected.
+		if event.is_released() and not on_group_bar and not %TimelineArea.dragging and not Input.is_key_pressed(KEY_SHIFT):
 			if len(selected_items) > 1 and item in selected_items and not Input.is_key_pressed(KEY_CTRL):
 				deselect_all_items()
 				select_item(item)
@@ -760,6 +765,18 @@ func select_all_items() -> void:
 func deselect_all_items() -> void:
 	selected_items = []
 	visual_update_selection()
+
+
+## Selects every event in starter's run, so dragging the group bar moves the group.
+## Ctrl adds the run to the current selection.
+func _select_group(starter: DialogicEventBlock) -> void:
+	if not Input.is_key_pressed(KEY_CTRL):
+		selected_items = []
+	for member in starter.group_members:
+		if not member in selected_items:
+			selected_items.append(member)
+	sort_selection()
+	visual_update_selection()
 #endregion
 
 
@@ -819,6 +836,11 @@ func get_block_below(block:Node) -> Node:
 
 func move_blocks_to_index(moved:Array, index:int):
 	var blocks := _with_branch_contents(moved)
+	# A contiguous run (e.g. a group) dropped inside itself would tear it apart.
+	var first_index: int = blocks[0].get_index()
+	var last_index: int = blocks[-1].get_index()
+	if last_index - first_index + 1 == blocks.size() and index > first_index and index <= last_index:
+		return
 	# the amount of events that were BEFORE the new index (thus shifting the index)
 	var index_shift := 0
 	for event in blocks:
@@ -879,13 +901,18 @@ func move_blocks_to_index(moved:Array, index:int):
 	TimelineUndoRedo.commit_action()
 
 
-## blocks plus everything between each branch header and its end marker, in timeline order,
-## so moving a header carries its section along.
+## blocks plus everything each one stands for, in timeline order: a branch header carries its
+## section through its end marker, a folded group starter carries its whole run.
 func _with_branch_contents(blocks:Array) -> Array:
 	var result := blocks.duplicate()
 	for event in blocks:
-		if event is DialogicEventBlock and event.end_node:
-			for idx in range(event.get_index() + 1, event.end_node.get_index() + 1):
+		var last: DialogicTimelineEntry = null
+		if event is DialogicEventBlock and event.is_group_folded():
+			last = event.get_group_end()
+		elif event is DialogicEventBlock and event.end_node:
+			last = event.end_node
+		if last:
+			for idx in range(event.get_index() + 1, last.get_index() + 1):
 				var contained := %Timeline.get_child(idx)
 				if not contained in result:
 					result.append(contained)
@@ -960,9 +987,12 @@ func indent_events() -> void:
 	if event_list.size() < 2:
 		return
 
-	var currently_hidden := false
-	var hidden_count := 0
-	var hidden_until: Control = null
+	_assign_groups(event_list)
+
+	# Entries are hidden up to hidden_until: a collapsed branch keeps its end marker visible,
+	# a folded group hides through its end.
+	var hidden_until: DialogicTimelineEntry = null
+	var hide_last := false
 
 	# will be applied to the indent after the current event
 	var delayed_indent: int = 0
@@ -976,16 +1006,20 @@ func indent_events() -> void:
 		# The innermost open branch; for an end marker that is still its own branch, popped below.
 		block.parent_block = current_contain_events[-1][0] if current_contain_events else null
 
-		if (not currently_hidden) and block.resource.can_contain_events and block.end_node and block.collapsed:
-			currently_hidden = true
-			hidden_until = block.end_node
-		elif currently_hidden and block == hidden_until:
-			currently_hidden = false
-			hidden_until = null
-		elif currently_hidden:
-			block.hide()
+		if hidden_until:
+			block.visible = block != hidden_until or not hide_last
+			if block == hidden_until:
+				hidden_until = null
 		else:
 			block.show()
+			if block is DialogicEventBlock and block.is_group_folded():
+				hidden_until = block.get_group_end()
+				hide_last = true
+			elif block is DialogicEventBlock and block.end_node and block.collapsed:
+				hidden_until = block.end_node
+				hide_last = false
+		if block is DialogicEventBlock:
+			block.update_group_bar()
 
 
 		delayed_indent = 0
@@ -1016,6 +1050,32 @@ func indent_events() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	%TimelineArea.queue_redraw()
+
+
+## Links each run of grouping events (Choices) to its first event. A run continues while the
+## next event of the same kind starts right after the previous member's end marker.
+func _assign_groups(event_list: Array) -> void:
+	var starter: DialogicEventBlock = null
+	var previous: DialogicTimelineEntry = null
+	for entry in event_list:
+		if entry is DialogicEventBlock:
+			var block: DialogicEventBlock = entry
+			var was_starter := block.is_group_starter()
+			block.group_starter = null
+			block.group_members.clear()
+			if block.resource.wants_to_group:
+				var last: DialogicEventBlock = starter.group_members[-1] if starter else null
+				var continues := last != null and previous == last.end_node \
+						and last.resource.event_name == block.resource.event_name
+				if not continues:
+					starter = block
+				block.group_starter = starter
+				starter.group_members.append(block)
+			# A fold belongs to the run it was set on; a block that stops starting one drops it.
+			if not (block.is_group_starter() and was_starter):
+				block.group_folded = false
+		if entry is DialogicTimelineEntry:
+			previous = entry
 
 
 #region SPECIAL BLOCK OPERATIONS

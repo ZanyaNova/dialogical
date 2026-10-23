@@ -121,8 +121,11 @@ func get_drop_hit(global_pos: Vector2) -> DropHit:
 
 ## The %Timeline index a drop on entry inserts at: above it for the upper half, below it for
 ## the lower. A collapsed branch hides what is below its header, so the whole header drops above.
+## A folded group stands in for its run, so its lower half drops after the run.
 static func get_drop_index(entry: DialogicTimelineEntry, lower_half: bool) -> int:
 	var block := entry as DialogicEventBlock
+	if block != null and block.is_group_folded():
+		return block.get_group_end().get_index() + 1 if lower_half else block.get_index()
 	var is_collapsed_branch := block != null and block.end_node != null and block.collapsed
 	if lower_half and not is_collapsed_branch:
 		return entry.get_index() + 1
@@ -168,6 +171,10 @@ func _draw() -> void:
 			continue
 
 		if not block.visible:
+			continue
+
+		# A folded group shows only its bar; its lines would hang off a hidden icon.
+		if block is DialogicEventBlock and block.is_group_folded():
 			continue
 
 		if block.resource is DialogicEndBranchEvent:
