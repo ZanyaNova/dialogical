@@ -12,6 +12,8 @@ var editor_reference
 var mirror_of: DialogicEventBlock = null
 ## Injected by whoever creates the block, before it enters the tree; previews keep the defaults.
 var settings := DialogicVisualEditorSettings.new()
+## Injected by the visual editor; a line's room ends at its visible right edge. Null in previews.
+var timeline_area: DialogicTimelineArea = null
 # for choice and condition
 var end_node: DialogicBranchEndBlock = null:
 	get:
@@ -83,10 +85,12 @@ func initialize_ui() -> void:
 
 	%PanelContainer.self_modulate = get_theme_color("accent_color", "Editor")
 	_row_style = load(ROW_STYLE).duplicate()
+	_row_color = _row_style.bg_color
 	%PanelContainer.add_theme_stylebox_override("panel", _row_style)
-	mouse_entered.connect(_set_hovered.bind(true))
-	mouse_exited.connect(_set_hovered.bind(false))
 	settings.changed.connect(_apply_settings)
+	# A row wider than the window keeps its size as the window does, but its lines' room changes.
+	if timeline_area:
+		timeline_area.resized.connect(_layout_lines)
 
 	# Warning Icon
 	%Warning.texture = get_theme_icon("NodeWarning", "EditorIcons")
@@ -151,6 +155,8 @@ func initialize_logic() -> void:
 const ROW_STYLE := "res://addons/dialogic/Editor/Events/styles/selected_styleboxflat.tres"
 
 var _row_style: StyleBoxFlat
+# ROW_STYLE's own color, which the selected and resting highlights use; hover takes the event's.
+var _row_color: Color
 var _hovered := false
 
 
@@ -172,7 +178,10 @@ func visual_deselect() -> void:
 		group_starter.update_group_selection()
 
 
-func _set_hovered(hovered: bool) -> void:
+## Set by DialogicTimelineArea, which tracks the mouse over every row's whole rect.
+func set_hovered(hovered: bool) -> void:
+	if hovered == _hovered:
+		return
 	_hovered = hovered
 	_apply_row_state()
 
@@ -181,13 +190,15 @@ func _set_hovered(hovered: bool) -> void:
 func _apply_row_state() -> void:
 	var highlight := settings.row_highlight_unfocused
 	var content := settings.row_content_unfocused
+	var color := _row_color
 	if selected:
 		highlight = settings.row_highlight_focused
 		content = settings.row_content_focused
 	elif _hovered:
 		highlight = settings.row_highlight_hover
 		content = settings.row_content_hover
-	_row_style.bg_color.a = highlight
+		color = resource.event_color
+	_row_style.bg_color = Color(color, highlight)
 	%VBox.modulate.a = content
 
 
@@ -210,6 +221,10 @@ func _apply_settings() -> void:
 	_apply_icon_style()
 	_apply_field_style()
 	_apply_header_justify()
+	_layout_lines()
+
+
+func _layout_lines() -> void:
 	if _inline_slot:
 		_update_inline_text()
 	if _body_text_holder:
@@ -740,8 +755,9 @@ func _update_inline_text() -> void:
 	if not _inline_slot.is_inside_tree() or _inline_slot.size.x <= 0.0:
 		return
 	var text := _get_inline_value()
-	var room := _inline_slot.size.x - (0.0 if text_inline else INLINE_HYSTERESIS * DialogicUtil.get_editor_scale())
-	var fits := not "\n" in text and _get_inline_width(text) <= room
+	var room := minf(_get_line_room(_inline_slot), _get_line_max_width()) \
+			- (0.0 if text_inline else INLINE_HYSTERESIS * DialogicUtil.get_editor_scale())
+	var fits :=not "\n" in text and _get_inline_width(text) <= room
 	if fits != text_inline:
 		var caret := _get_text_caret()
 		text_inline = fits
@@ -765,11 +781,12 @@ func _update_inline_text() -> void:
 ## Sizes the one-line editor to its text, never wider than the slot, at the slot's right edge
 ## when _hugs_right(). The collapsed preview fills the slot, aligned the same way.
 func _layout_inline() -> void:
-	var room := _inline_slot.size
+	var room := Vector2(_get_line_room(_inline_slot), _inline_slot.size.y)
 	_inline_slot.custom_minimum_size.y = _inline_edit.get_combined_minimum_size().y
 	var shown := _inline_edit.text if not _inline_edit.text.is_empty() else _inline_edit.placeholder_text
 	# The edit can't be narrower than its minimum, which can pass a very short line.
-	var width := minf(maxf(_get_inline_width(shown), _inline_edit.get_combined_minimum_size().x), room.x)
+	var width := minf(maxf(_get_inline_width(shown), _inline_edit.get_combined_minimum_size().x),
+			minf(room.x, _get_line_max_width()))
 	_inline_edit.size = Vector2(width, room.y)
 	_inline_edit.position = Vector2(room.x - width if _hugs_right() else 0.0, 0.0)
 	_inline_preview.position = Vector2.ZERO
@@ -781,19 +798,33 @@ func _layout_inline() -> void:
 ## the row's; it wraps beyond that. At the holder's right edge when _hugs_right().
 func _layout_body_text() -> void:
 	var field := _get_body_text_field()
-	var room := _body_text_holder.size.x
+	var room := _get_line_room(_body_text_holder)
 	var font := field.get_theme_font("font")
 	var font_size := field.get_theme_font_size("font_size")
 	var longest := 0.0
 	for line in field.text.split("\n"):
 		longest = maxf(longest, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
 	var padding := field.get_theme_stylebox("normal").get_minimum_size().x + BODY_TEXT_SLACK * DialogicUtil.get_editor_scale()
-	var width := minf(longest + padding, room)
+	var width := minf(longest + padding, minf(room, _get_line_max_width()))
 	field.size.x = width
 	field.position = Vector2(room - width if _hugs_right() else 0.0, 0.0)
 	# Its height fits the wrapped text only once its width is set.
 	field.size.y = field.get_combined_minimum_size().y
 	_body_text_holder.custom_minimum_size.y = field.size.y
+
+
+## Width a line starting at holder's left may take: the holder's, cut at the timeline's visible
+## right edge, so a row too wide for the window (a long field elsewhere) can't push lines off it.
+func _get_line_room(holder: Control) -> float:
+	var room := holder.size.x
+	if timeline_area:
+		room = minf(room, timeline_area.get_global_rect().end.x - holder.global_position.x)
+	return maxf(room, 0.0)
+
+
+## Widest a line grows before it wraps, from DialogicVisualEditorSettings.dialogue_max_width.
+func _get_line_max_width() -> float:
+	return settings.dialogue_max_width * DialogicUtil.get_editor_scale()
 
 
 func _get_inline_value() -> String:

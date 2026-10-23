@@ -473,6 +473,7 @@ func add_event_node(event_resource:DialogicEvent, at_index:int = -1, auto_select
 	var block: DialogicEventBlock = event_node.instantiate()
 	block.resource = event_resource
 	block.settings = settings
+	block.timeline_area = %TimelineArea
 	event_resource.editor_node = block
 	event_resource._enter_visual_editor(timeline_editor)
 	block.content_changed.connect(something_changed)

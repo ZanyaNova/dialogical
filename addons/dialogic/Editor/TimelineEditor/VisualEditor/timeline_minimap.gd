@@ -28,6 +28,8 @@ const SELECTED_ALPHA := 1.0
 const END_MARKER_ALPHA := 0.5
 const END_MARKER_HEIGHT := 0.4
 const END_MARKER_WIDTH := 0.25
+## Thickness of the line marking a collapsed branch or folded group, in unscaled pixels.
+const COLLAPSED_LINE_HEIGHT := 1.0
 ## Opacity of the viewport box at rest, and while hovered or dragged.
 const VIEWPORT_ALPHA := 0.08
 const VIEWPORT_ACTIVE_ALPHA := 0.16
@@ -96,7 +98,14 @@ static func build_bars(timeline: Container, map_width: float, map_scale: float) 
 		var span := block.get_content_span() - Vector2.ONE * timeline.global_position.x
 		var width := maxf((span.y - span.x) * to_map, MIN_BAR_WIDTH * _scale)
 		var event_color := block.resource.event_color
-		bars.append(Bar.new(Rect2(padding + span.x * to_map, y, width, height), Color(event_color, event_color.a * _alpha(block))))
+		var color := Color(event_color, event_color.a * _alpha(block))
+		bars.append(Bar.new(Rect2(padding + span.x * to_map, y, width, height), color))
+		# Rows hidden under a collapsed branch or folded group are marked by a line along the bar's
+		# bottom from its indent to the map's edge. A collapsed body hides no rows, so no line.
+		if block.is_group_folded() or block.end_node != null and block.collapsed:
+			var line := maxf(COLLAPSED_LINE_HEIGHT * _scale, 1.0)
+			var x := padding + maxf(block.current_indent_level, 0) * DialogicEventBlock.indent_size * _scale * to_map
+			bars.append(Bar.new(Rect2(x, y + height - line, map_width - x, line), color))
 	return bars
 
 

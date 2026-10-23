@@ -108,6 +108,8 @@ var _drag_opened: Array[DragOpenedSection] = []
 # Layout catches up a frame later, when the scroll is corrected to put the entry back.
 var _scroll_anchor: DialogicTimelineEntry = null
 var _scroll_anchor_y := 0.0
+# The row under the mouse; see _update_hover().
+var _hovered_block: DialogicEventBlock = null
 
 
 signal drag_completed(type, index, data)
@@ -121,6 +123,7 @@ func _ready() -> void:
 	resized.connect(add_extra_scroll_area_to_timeline)
 	%Timeline.child_entered_tree.connect(add_extra_scroll_area_to_timeline)
 	_add_minimap()
+	get_v_scroll_bar().value_changed.connect(_update_hover.unbind(1))
 
 	# This prevents the view to turn black if you are editing this scene in Godot
 	if find_parent("EditorView"):
@@ -143,6 +146,23 @@ func _apply_settings() -> void:
 	queue_redraw()
 
 
+## Highlights the row whose whole rect holds the mouse. Tracked here from every mouse motion,
+## since a row's own mouse_entered/exited lose the mouse to fields and popups inside it. Over
+## the sticky rows or outside the timeline nothing is hovered.
+func _update_hover() -> void:
+	var hit := get_drop_hit(get_global_mouse_position())
+	var block: DialogicEventBlock = null
+	if hit != null and not hit.from_sticky_row:
+		block = hit.entry as DialogicEventBlock
+	if block == _hovered_block:
+		return
+	if is_instance_valid(_hovered_block):
+		_hovered_block.set_hovered(false)
+	_hovered_block = block
+	if block:
+		block.set_hovered(true)
+
+
 #region EVENT DRAGGING
 ################################################################################
 
@@ -158,6 +178,8 @@ func start_dragging(type:DragTypes, data:Variant) -> void:
 
 
 func _input(event:InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		_update_hover()
 	if !dragging:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:

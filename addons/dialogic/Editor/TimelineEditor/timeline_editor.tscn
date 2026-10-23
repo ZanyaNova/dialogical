@@ -107,6 +107,12 @@ layout_mode = 2
 size_flags_horizontal = 8
 tooltip_text = "Shortcuts"
 
+[node name="VisualSettings" type="Button" parent="VBox/HBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 8
+tooltip_text = "Visual editor settings"
+
 [node name="VisualEditor" parent="VBox" unique_id=180379404 instance=ExtResource("2_qs7vc")]
 unique_name_in_owner = true
 layout_mode = 2
