@@ -15,8 +15,12 @@ const AUTO_SCROLL_MAX_SPEED := 1200.0
 
 ## Thickness of the hierarchy lines linking headers to their contents, in unscaled pixels.
 const LINE_WIDTH := 3.0
-## Opacity of a hierarchy line (and group bar pill) while its event isn't selected.
-const UNSELECTED_LINE_ALPHA := 0.25
+## Opacity of a hierarchy line while its event isn't selected.
+const UNSELECTED_LINE_ALPHA := 0.4
+## Group lines stay fainter than their members' lines in both states, so a choice's own line
+## reads apart from its group's. The unselected value also tints the group bar pill.
+const UNSELECTED_GROUP_LINE_ALPHA := 0.25
+const SELECTED_GROUP_LINE_ALPHA := 0.6
 ## Radius of the bend where a hierarchy line turns into its end stroke, in unscaled pixels.
 const CORNER_RADIUS := 6.0
 ## Segments per bend and per end cap; more is smoother.
@@ -239,16 +243,15 @@ func _line_color(event_color: Color, selected: bool) -> Color:
 	return event_color if selected else Color(event_color, event_color.a * UNSELECTED_LINE_ALPHA)
 
 
-## The line from a group bar down past its last member's end marker, cutting in under the run.
+## The line from a group bar down past its last member's end marker, ending in a branch stroke.
 func _draw_group_line(starter: DialogicEventBlock, line_width: float) -> void:
 	var group_end := starter.get_group_end()
 	var origin: Vector2 = starter.get_node("%GroupBar").get_line_origin() - global_position
 	var bottom_y := group_end.global_position.y + group_end.size.y - line_width - global_position.y
-	# Cut in to where the members' own lines run.
-	var member_icon: Control = starter.get_node("%IconPanel")
-	var cut_in := member_icon.global_position.x + line_width * 1.5 - global_position.x - origin.x
-	var color := _line_color(starter.resource.event_color, starter.is_group_selected())
-	_draw_hierarchy_line(origin, bottom_y, cut_in, line_width, color)
+	var event_color := starter.resource.event_color
+	var alpha := SELECTED_GROUP_LINE_ALPHA if starter.is_group_selected() else UNSELECTED_GROUP_LINE_ALPHA
+	var color := Color(event_color, event_color.a * alpha)
+	_draw_hierarchy_line(origin, bottom_y, BRANCH_STROKE_LENGTH * DialogicUtil.get_editor_scale(), line_width, color)
 
 
 ## Draws a hierarchy line straight down from origin, its square end hidden under the header it

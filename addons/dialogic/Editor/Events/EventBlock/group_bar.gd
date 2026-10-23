@@ -8,8 +8,8 @@ extends HBoxContainer
 signal fold_toggled(folded: bool)
 
 const SUMMARY_SEPARATOR := " / "
-## Pill opacity while the group isn't selected; matches the hierarchy lines in TimelineArea.
-const UNSELECTED_ALPHA := DialogicTimelineArea.UNSELECTED_LINE_ALPHA
+## Pill opacity while the group isn't selected; matches the group line in TimelineArea.
+const UNSELECTED_ALPHA := DialogicTimelineArea.UNSELECTED_GROUP_LINE_ALPHA
 
 var _color := Color.WHITE
 var _selected := false
