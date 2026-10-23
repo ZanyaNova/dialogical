@@ -373,7 +373,7 @@ func _draw() -> void:
 		if block == null or not block.visible:
 			continue
 
-		if block.is_group_starter() and not block.is_group_folded():
+		if settings.group_lines and block.is_group_starter() and not block.is_group_folded():
 			_draw_group_line(block, line_width)
 
 		# A folded group shows only its bar; its lines would hang off a hidden icon.
