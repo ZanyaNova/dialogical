@@ -1,6 +1,7 @@
 [gd_scene format=3 uid="uid://7mvxuaulctcq"]
 
 [ext_resource type="Script" uid="uid://buepm260xnmaa" path="res://addons/dialogic/Editor/Events/Fields/field_file.gd" id="1_0grcf"]
+[ext_resource type="Script" path="res://addons/dialogic/Editor/Common/flat_button.gd" id="flat_button"]
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_tr837"]
 
@@ -46,17 +47,17 @@ theme_override_constants/separation = -10
 [node name="OpenButton" type="Button" parent="BG/HBox/HBox" unique_id=299777292]
 unique_name_in_owner = true
 layout_mode = 2
-flat = true
+script = ExtResource("flat_button")
 
 [node name="EditButton" type="Button" parent="BG/HBox/HBox" unique_id=442117528]
 unique_name_in_owner = true
 layout_mode = 2
-flat = true
+script = ExtResource("flat_button")
 
 [node name="ClearButton" type="Button" parent="BG/HBox/HBox" unique_id=2016745833]
 unique_name_in_owner = true
 layout_mode = 2
-flat = true
+script = ExtResource("flat_button")
 
 [node name="FocusStyle" type="Panel" parent="." unique_id=969978486]
 visible = false

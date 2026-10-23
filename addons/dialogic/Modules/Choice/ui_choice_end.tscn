@@ -1,6 +1,7 @@
 [gd_scene format=3 uid="uid://cn0wbb2lk0s22"]
 
 [ext_resource type="Script" uid="uid://d28x7h2ufh3dd" path="res://addons/dialogic/Modules/Choice/ui_choice_end.gd" id="1_7qd85"]
+[ext_resource type="Script" path="res://addons/dialogic/Editor/Common/flat_button.gd" id="flat_button"]
 
 [node name="Choice_End" type="HBoxContainer" unique_id=2095981025]
 anchors_preset = 15
@@ -13,9 +14,9 @@ script = ExtResource("1_7qd85")
 
 [node name="AddChoice" type="Button" parent="." unique_id=444970161]
 layout_mode = 2
-theme_type_variation = &"FlatButton"
 tooltip_text = "Add choice"
 text = "+"
+script = ExtResource("flat_button")
 
 [node name="Label" type="Label" parent="." unique_id=110625294]
 visible = false

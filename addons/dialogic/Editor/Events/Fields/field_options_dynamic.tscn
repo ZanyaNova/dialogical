@@ -1,6 +1,7 @@
 [gd_scene load_steps=7 format=3 uid="uid://dpwhshre1n4t6"]
 
 [ext_resource type="Script" uid="uid://cowk63wwk126v" path="res://addons/dialogic/Editor/Events/Fields/field_options_dynamic.gd" id="1_b07gq"]
+[ext_resource type="Script" path="res://addons/dialogic/Editor/Common/flat_button.gd" id="flat_button"]
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_tmt5n"]
 
@@ -117,7 +118,7 @@ focus_mode = 0
 toggle_mode = true
 shortcut_in_tooltip = false
 icon = SubResource("ImageTexture_g63da")
-flat = true
+script = ExtResource("flat_button")
 
 [node name="Focus" type="Panel" parent="PanelContainer"]
 unique_name_in_owner = true

@@ -7,11 +7,8 @@ extends DialogicVisualEditorField
 ################################################################################
 
 func _ready() -> void:
-	add_theme_color_override("icon_normal_color", get_theme_color("disabled_font_color", "Editor"))
-	add_theme_color_override("icon_hover_color", get_theme_color("warning_color", "Editor"))
-	add_theme_color_override("icon_pressed_color", get_theme_color("icon_saturation", "Editor"))
-	add_theme_color_override("icon_hover_pressed_color", get_theme_color("warning_color", "Editor"))
-	add_theme_color_override("icon_focus_color", get_theme_color("disabled_font_color", "Editor"))
+	# The root must stay a DialogicVisualEditorField, so it takes the flat look rather than the class.
+	DialogicFlatButton.apply_style((self as Control) as Button)
 	self.toggled.connect(_on_value_changed)
 
 

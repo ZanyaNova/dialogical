@@ -5,7 +5,6 @@
 [node name="Field_Audio_Preview" type="Button"]
 offset_right = 8.0
 offset_bottom = 8.0
-flat = true
 script = ExtResource("1_7wm54")
 
 [node name="AudioStreamPlayer" type="AudioStreamPlayer" parent="."]

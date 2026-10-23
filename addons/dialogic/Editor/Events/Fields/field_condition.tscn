@@ -6,6 +6,7 @@
 [ext_resource type="PackedScene" uid="uid://kdpp3mibml33" path="res://addons/dialogic/Editor/Events/Fields/field_number.tscn" id="4_6q3a6"]
 [ext_resource type="PackedScene" uid="uid://dm5hxmhyyxgq" path="res://addons/dialogic/Editor/Events/Fields/field_bool_check.tscn" id="5_1x02a"]
 [ext_resource type="PackedScene" uid="uid://dpwhshre1n4t6" path="res://addons/dialogic/Editor/Events/Fields/field_options_dynamic.tscn" id="6_5a2xd"]
+[ext_resource type="Script" path="res://addons/dialogic/Editor/Common/flat_button.gd" id="flat_button"]
 
 [sub_resource type="Image" id="Image_dmt4s"]
 data = {
@@ -95,6 +96,7 @@ layout_mode = 2
 tooltip_text = "Use complex expression"
 toggle_mode = true
 icon = SubResource("ImageTexture_81s3d")
+script = ExtResource("flat_button")
 
 [connection signal="value_changed" from="SimpleEditor/Value1Variable" to="." method="_on_value_1_variable_value_changed"]
 [connection signal="text_changed" from="ComplexEditor" to="." method="_on_complex_editor_text_changed"]

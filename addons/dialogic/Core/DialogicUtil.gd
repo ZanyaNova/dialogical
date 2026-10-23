@@ -14,8 +14,6 @@ const EVENT_ICON_RESOLUTION := 128
 const EVENT_ICON_SIZE := 28
 ## Corner radius of event entry fields and dropdowns, in unscaled pixels.
 const FIELD_CORNER_RADIUS := 6
-## Opacity of an add-event button until hovered.
-const ADD_BUTTON_IDLE_OPACITY := 0.5
 
 # Normalized event icons by source file: one image pass per icon per editor session.
 static var _event_icons: Dictionary[String, Texture2D] = {}
@@ -33,20 +31,15 @@ static func get_event_icon(event: DialogicEvent) -> Texture2D:
 
 
 ## Makes button a quiet "+ icon" button that adds event's kind: its icon at the timeline's icon
-## size, in its color, dimmed until hovered.
-static func style_add_event_button(button: Button, event: DialogicEvent) -> void:
+## size, with a hover background in the event's color.
+static func style_add_event_button(button: DialogicFlatButton, event: DialogicEvent) -> void:
 	var icon_side := EVENT_ICON_SIZE * get_editor_scale()
 	button.text = "+"
 	button.icon = get_event_icon(event)
 	button.expand_icon = true
 	button.custom_minimum_size.y = icon_side
 	button.add_theme_constant_override("icon_max_width", int(icon_side))
-	var idle := Color(event.event_color, ADD_BUTTON_IDLE_OPACITY)
-	for state: String in ["normal", "pressed", "focus"]:
-		button.add_theme_color_override("font_%s_color" % state, idle)
-		button.add_theme_color_override("icon_%s_color" % state, idle)
-	button.add_theme_color_override("font_hover_color", event.event_color)
-	button.add_theme_color_override("icon_hover_color", event.event_color)
+	button.tint = event.event_color
 
 
 static func _pad_to_content(icon: Texture2D) -> Texture2D:

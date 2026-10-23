@@ -6,6 +6,8 @@ var file_path: String
 
 
 func _ready() -> void:
+	# The root must stay a DialogicVisualEditorField, so it takes the flat look rather than the class.
+	DialogicFlatButton.apply_style((self as Control) as Button)
 	self.pressed.connect(_on_pressed)
 	%AudioStreamPlayer.finished.connect(_on_finished)
 

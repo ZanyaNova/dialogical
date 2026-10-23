@@ -2,6 +2,7 @@
 
 [ext_resource type="Script" uid="uid://b41laec1d54io" path="res://addons/dialogic/Editor/Events/Fields/dictionary_part.gd" id="2_q88pg"]
 [ext_resource type="PackedScene" uid="uid://dl08ubinx6ugu" path="res://addons/dialogic/Editor/Events/Fields/field_flex_value.tscn" id="3_p082d"]
+[ext_resource type="Script" path="res://addons/dialogic/Editor/Common/flat_button.gd" id="flat_button"]
 
 [sub_resource type="Image" id="Image_teqf1"]
 data = {
@@ -47,7 +48,7 @@ unique_name_in_owner = true
 layout_mode = 2
 tooltip_text = "Remove"
 icon = SubResource("ImageTexture_cpbga")
-flat = true
+script = ExtResource("flat_button")
 
 [connection signal="text_changed" from="HBox/Key" to="." method="_on_key_text_changed"]
 [connection signal="value_changed" from="HBox/FlexValue" to="." method="_on_flex_value_value_changed"]
