@@ -86,6 +86,8 @@ class DragOpenedSection:
 
 ## Set by the visual editor; null in previews, which have no sticky rows.
 var sticky_headers: DialogicStickyHeaders = null
+## Stands in for the vertical scroll bar; null in previews.
+var minimap: DialogicTimelineMinimap = null
 
 var drag_type: DragTypes = DragTypes.NOTHING
 var drag_data: Variant
@@ -119,6 +121,7 @@ func _ready() -> void:
 
 	resized.connect(add_extra_scroll_area_to_timeline)
 	%Timeline.child_entered_tree.connect(add_extra_scroll_area_to_timeline)
+	_add_minimap()
 
 	# This prevents the view to turn black if you are editing this scene in Godot
 	if find_parent("EditorView"):
@@ -421,6 +424,24 @@ func _draw_round_cap(end: Vector2, direction: Vector2, width: float, color: Colo
 		var angle := direction.angle() - PI / 2.0 + PI * i / CORNER_SEGMENTS
 		points.append(end + Vector2.from_angle(angle) * width / 2.0)
 	draw_colored_polygon(points, color)
+
+#endregion
+
+
+#region MINIMAP
+################################################################################
+
+## Puts the minimap where the vertical scroll bar was, beside this area. The wheel still scrolls.
+func _add_minimap() -> void:
+	vertical_scroll_mode = SCROLL_MODE_SHOW_NEVER
+	var width := DialogicTimelineMinimap.WIDTH * DialogicUtil.get_editor_scale()
+	minimap = DialogicTimelineMinimap.new()
+	minimap.name = "Minimap"
+	minimap.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	minimap.offset_left = -width
+	get_parent().add_child.call_deferred(minimap)
+	minimap.setup(self, %Timeline)
+	offset_right = -width
 
 #endregion
 
