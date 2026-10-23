@@ -199,6 +199,7 @@ func _ready() -> void:
 
 	event_node = load("res://addons/dialogic/Editor/Events/EventBlock/event_block.tscn")
 	%StickyHeaders.setup(%TimelineArea, %Timeline, event_node, settings)
+	%EventPalette.draw.connect(_draw_palette_background)
 	%TimelineArea.sticky_headers = %StickyHeaders
 	%TimelineArea.set_settings(settings)
 	%SettingsPanel.setup(settings)
@@ -1230,6 +1231,11 @@ func _on_palette_toggle_pressed() -> void:
 func toggle_settings_panel() -> void:
 	%SettingsPanel.visible = not %SettingsPanel.visible
 	DialogicUtil.set_editor_setting(SETTINGS_PANEL_OPEN_SETTING, %SettingsPanel.visible)
+
+
+## Gives the palette the editor base color the sticky rows sit on.
+func _draw_palette_background() -> void:
+	%EventPalette.draw_rect(Rect2(Vector2.ZERO, %EventPalette.size), %EventPalette.get_theme_color("base_color", "Editor"))
 
 
 ## Collapsed, each event is its icon on a block of its color, named by its tooltip. Expanded adds

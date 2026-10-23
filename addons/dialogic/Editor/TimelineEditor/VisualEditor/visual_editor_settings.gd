@@ -72,6 +72,8 @@ static var DEFINITIONS: Array[Definition] = [
 			"Spoken lines and choice text use the editor's bold font."),
 	Definition.new(&"dialogue_opacity", "Dialogue opacity", FONT,
 			"Opacity of spoken lines and choice text.", Kind.FLOAT),
+	Definition.new(&"speaker_opacity", "Speaker name opacity", FONT,
+			"Opacity of the speaker's name on dialogue lines.", Kind.FLOAT),
 	Definition.new(&"non_dialogue_opacity", "Non-dialogue opacity", FONT,
 			"Opacity of every other field and label, so spoken lines stand out.", Kind.FLOAT),
 ]
@@ -80,35 +82,38 @@ var minimap := true:
 	set(value): minimap = value; _changed()
 var dialogue_right_justified := true:
 	set(value): dialogue_right_justified = value; _changed()
-var choices_right_justified := false:
+var choices_right_justified := true:
 	set(value): choices_right_justified = value; _changed()
 ## In unscaled pixels.
-var dialogue_max_width := 600.0:
+var dialogue_max_width := 700.0:
 	set(value): dialogue_max_width = value; _changed()
 ## In unscaled pixels.
-var row_spacing := 4.0:
+var row_spacing := 6.0:
 	set(value): row_spacing = value; _changed()
-var line_opacity := 0.4:
+var line_opacity := 0.14:
 	set(value): line_opacity = value; _changed()
-var icon_backgrounds := true:
+var icon_backgrounds := false:
 	set(value): icon_backgrounds = value; _changed()
-var row_highlight_unfocused := 0.0:
+var row_highlight_unfocused := 0.02:
 	set(value): row_highlight_unfocused = value; _changed()
 var row_highlight_hover := 0.105:
 	set(value): row_highlight_hover = value; _changed()
 var row_highlight_focused := 0.21:
 	set(value): row_highlight_focused = value; _changed()
-var row_content_unfocused := 1.0:
+var row_content_unfocused := 0.8:
 	set(value): row_content_unfocused = value; _changed()
 var row_content_hover := 1.0:
 	set(value): row_content_hover = value; _changed()
 var row_content_focused := 1.0:
 	set(value): row_content_focused = value; _changed()
-var bold_dialogue := false:
+var bold_dialogue := true:
 	set(value): bold_dialogue = value; _changed()
 var dialogue_opacity := 1.0:
 	set(value): dialogue_opacity = value; _changed()
-var non_dialogue_opacity := 0.75:
+## Opacity of the speaker's name on dialogue lines.
+var speaker_opacity := 1.0:
+	set(value): speaker_opacity = value; _changed()
+var non_dialogue_opacity := 0.73:
 	set(value): non_dialogue_opacity = value; _changed()
 
 var _save_queued := false

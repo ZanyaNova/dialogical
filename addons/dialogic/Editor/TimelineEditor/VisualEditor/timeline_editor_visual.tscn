@@ -7,6 +7,8 @@
 [ext_resource type="Script" path="res://addons/dialogic/Editor/TimelineEditor/VisualEditor/sticky_headers.gd" id="5_sticky"]
 [ext_resource type="PackedScene" path="res://addons/dialogic/Editor/TimelineEditor/VisualEditor/visual_editor_settings_panel.tscn" id="6_settings"]
 
+[ext_resource type="Script" path="res://addons/dialogic/Editor/Common/flat_button.gd" id="7_flat"]
+
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_phyjj"]
 content_margin_top = 10.0
 
@@ -35,8 +37,8 @@ layout_mode = 2
 [node name="PaletteToggle" type="Button" parent="View/EventPalette"]
 unique_name_in_owner = true
 layout_mode = 2
-size_flags_horizontal = 0
-flat = true
+script = ExtResource("7_flat")
+icon_alignment = 1
 
 [node name="PaletteScroll" type="ScrollContainer" parent="View/EventPalette" unique_id=269152096]
 layout_mode = 2

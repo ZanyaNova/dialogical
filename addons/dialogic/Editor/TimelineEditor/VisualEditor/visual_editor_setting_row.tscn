@@ -17,7 +17,6 @@ autowrap_mode = 3
 [node name="Controls" type="HBoxContainer" parent="."]
 layout_mode = 2
 size_flags_horizontal = 3
-size_flags_stretch_ratio = 2.0
 
 [node name="Switch" type="CheckButton" parent="Controls"]
 unique_name_in_owner = true
@@ -33,3 +32,4 @@ size_flags_vertical = 4
 [node name="Number" type="SpinBox" parent="Controls"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_vertical = 4
