@@ -14,7 +14,8 @@ script = ExtResource("1_7qd85")
 [node name="AddChoice" type="Button" parent="." unique_id=444970161]
 layout_mode = 2
 theme_type_variation = &"FlatButton"
-text = "Add Choice"
+tooltip_text = "Add choice"
+text = "+"
 
 [node name="Label" type="Label" parent="." unique_id=110625294]
 visible = false
