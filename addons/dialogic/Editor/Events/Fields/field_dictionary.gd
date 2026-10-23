@@ -7,10 +7,13 @@ const DictionaryValue = "res://addons/dialogic/Editor/Events/Fields/dictionary_p
 
 func _ready() -> void:
 	%Add.icon = get_theme_icon("Add", "EditorIcons")
+	if event_resource:
+		%List.line_color = event_resource.event_color
+		%Add.tint = event_resource.event_color
 
 
 func _set_value(value:Variant) -> void:
-	for child in get_children():
+	for child in %Items.get_children():
 		if child != %Add:
 			child.queue_free()
 
@@ -30,11 +33,11 @@ func _set_value(value:Variant) -> void:
 
 	for index in dict.size():
 		var x: Node = load(DictionaryValue).instantiate()
-		add_child(x)
+		%Items.add_child(x)
 		x.set_value(values[index])
 		x.set_key(keys[index])
 		x.value_changed.connect(recalculate_values)
-		move_child(%Add, -1)
+		%Items.move_child(%Add, -1)
 
 
 func _on_value_changed(value:Variant) -> void:
@@ -43,7 +46,7 @@ func _on_value_changed(value:Variant) -> void:
 
 func recalculate_values() -> void:
 	var dict := {}
-	for child in get_children():
+	for child in %Items.get_children():
 		if child != %Add and !child.is_queued_for_deletion():
 			dict[child.get_key()] = child.get_value()
 	_on_value_changed(dict)
@@ -51,10 +54,10 @@ func recalculate_values() -> void:
 
 func _on_AddButton_pressed() -> void:
 	var x: Control = load(DictionaryValue).instantiate()
-	add_child(x)
+	%Items.add_child(x)
 	x.set_key("")
 	x.set_value("")
 	x.value_changed.connect(recalculate_values)
 	x.focus_key()
 	recalculate_values()
-	move_child(%Add, -1)
+	%Items.move_child(%Add, -1)
