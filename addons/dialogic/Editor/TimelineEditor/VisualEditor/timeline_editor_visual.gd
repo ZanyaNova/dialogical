@@ -817,7 +817,8 @@ func get_block_below(block:Node) -> Node:
 ################################################################################
 
 
-func move_blocks_to_index(blocks:Array, index:int):
+func move_blocks_to_index(moved:Array, index:int):
+	var blocks := _with_branch_contents(moved)
 	# the amount of events that were BEFORE the new index (thus shifting the index)
 	var index_shift := 0
 	for event in blocks:
@@ -825,12 +826,10 @@ func move_blocks_to_index(blocks:Array, index:int):
 			if !event.parent_node in blocks:
 				if index <= event.parent_node.get_index():
 					return
-		if "end_node" in event and event.end_node:
-			if !event.end_node in blocks:
-				if event.end_node.get_index() == event.get_index()+1:
-					blocks.append(event.end_node)
-				else:
-					return
+		elif event is DialogicEventBlock and event.end_node:
+			# A branch can't be dropped inside its own contents.
+			if index > event.get_index() and index <= event.end_node.get_index():
+				return
 		index_shift += int(event.get_index() < index)
 
 	var do_indexes := {}
@@ -878,6 +877,20 @@ func move_blocks_to_index(blocks:Array, index:int):
 	TimelineUndoRedo.add_do_method(move_events_by_indexes.bind(do_indexes))
 	TimelineUndoRedo.add_undo_method(move_events_by_indexes.bind(undo_indexes))
 	TimelineUndoRedo.commit_action()
+
+
+## blocks plus everything between each branch header and its end marker, in timeline order,
+## so moving a header carries its section along.
+func _with_branch_contents(blocks:Array) -> Array:
+	var result := blocks.duplicate()
+	for event in blocks:
+		if event is DialogicEventBlock and event.end_node:
+			for idx in range(event.get_index() + 1, event.end_node.get_index() + 1):
+				var contained := %Timeline.get_child(idx)
+				if not contained in result:
+					result.append(contained)
+	result.sort_custom(custom_sort_selection)
+	return result
 
 
 func move_events_by_indexes(index_dict:Dictionary) -> void:

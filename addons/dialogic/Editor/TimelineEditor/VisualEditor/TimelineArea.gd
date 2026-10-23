@@ -275,7 +275,8 @@ func _draw() -> void:
 		var line_start: float = %Timeline.global_position.x - global_position.x \
 				+ indent_level * DialogicEventBlock.indent_size * DialogicUtil.get_editor_scale()
 
-		draw_line(Vector2(line_start, height), Vector2(size.x*0.9, height), get_theme_color("accent_color", "Editor"), line_width*.3)
+		var line_end: float = %Timeline.global_position.x + %Timeline.size.x - global_position.x
+		draw_line(Vector2(line_start, height), Vector2(line_end, height), get_theme_color("accent_color", "Editor"), line_width*.3)
 
 #endregion
 
