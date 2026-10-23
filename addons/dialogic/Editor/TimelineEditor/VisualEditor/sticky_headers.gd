@@ -75,8 +75,10 @@ func setup(timeline_area: DialogicTimelineArea, timeline: VBoxContainer, event_b
 func refresh() -> void:
 	if _timeline_area == null or _has_focused_row():
 		return
+	# Rows span the timeline's content: the scroll area less its scroll bar, whatever sits beside it.
 	var scroll_bar := _timeline_area.get_v_scroll_bar()
-	offset_right = -scroll_bar.size.x if scroll_bar.visible else 0.0
+	offset_right = _timeline_area.get_rect().end.x - get_parent_control().size.x \
+			- (scroll_bar.size.x if scroll_bar.visible else 0.0)
 	# The rows cover what is under them, so the context is that of the first entry below them.
 	# One retry settles it: the new rows' height decides which entry that is.
 	for _pass in 2:
