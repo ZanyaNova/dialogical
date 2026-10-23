@@ -1163,9 +1163,10 @@ func _restore_fold_state() -> void:
 
 
 ## Links each run of grouping events (Choices) to its first event. A run continues while the
-## next event of the same kind starts right after the previous member's end marker.
+## next event of the same kind starts right after the previous member's end marker. Runs nest (a
+## choice inside a choice), so each open run is found by its last member's end marker.
 func _assign_groups(event_list: Array) -> void:
-	var starter: DialogicEventBlock = null
+	var run_by_end: Dictionary[DialogicBranchEndBlock, DialogicEventBlock] = {}
 	var previous: DialogicTimelineEntry = null
 	for entry in event_list:
 		if entry is DialogicEventBlock:
@@ -1174,13 +1175,13 @@ func _assign_groups(event_list: Array) -> void:
 			block.group_starter = null
 			block.group_members.clear()
 			if block.resource.wants_to_group:
-				var last: DialogicEventBlock = starter.group_members[-1] if starter else null
-				var continues := last != null and previous == last.end_node \
-						and last.resource.event_name == block.resource.event_name
-				if not continues:
+				var starter: DialogicEventBlock = run_by_end.get(previous as DialogicBranchEndBlock)
+				if starter == null or starter.resource.event_name != block.resource.event_name:
 					starter = block
 				block.group_starter = starter
 				starter.group_members.append(block)
+				if block.end_node:
+					run_by_end[block.end_node] = starter
 			# A fold belongs to the run it was set on; a block that stops starting one drops it.
 			if not (block.is_group_starter() and was_starter):
 				block.group_folded = false
