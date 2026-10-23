@@ -10,6 +10,10 @@ extends VBoxContainer
 
 ## Most rows shown; the innermost context is kept.
 const MAX_ROWS := 4
+## Height of the shadow fading out below the rows, in unscaled pixels.
+const SHADOW_HEIGHT := 6.0
+## Shadow opacity where it meets the rows; it fades to 0 at the bottom.
+const SHADOW_OPACITY := 0.15
 ## Thickness of the drop line drawn over the rows, in unscaled pixels.
 const DROP_LINE_WIDTH := DialogicTimelineArea.DROP_LINE_WIDTH
 
@@ -149,9 +153,18 @@ func reveal(block: DialogicEventBlock, is_group_bar: bool) -> void:
 
 
 func _draw() -> void:
+	if _rows.is_empty():
+		return
 	# Rows lie over the timeline, which must not show through them.
-	if not _rows.is_empty():
-		draw_rect(Rect2(Vector2.ZERO, Vector2(size.x, get_stack_height())), get_theme_color("base_color", "Editor"))
+	var height := get_stack_height()
+	draw_rect(Rect2(Vector2.ZERO, Vector2(size.x, height)), get_theme_color("base_color", "Editor"))
+	# The shadow hangs below the control's rect, so it never takes clicks or drops.
+	var shadow_bottom := height + SHADOW_HEIGHT * DialogicUtil.get_editor_scale()
+	var top_color := Color(0, 0, 0, SHADOW_OPACITY)
+	var bottom_color := Color(0, 0, 0, 0)
+	draw_polygon(
+		PackedVector2Array([Vector2(0, height), Vector2(size.x, height), Vector2(size.x, shadow_bottom), Vector2(0, shadow_bottom)]),
+		PackedColorArray([top_color, top_color, bottom_color, bottom_color]))
 
 
 func _gui_input(event: InputEvent) -> void:
