@@ -20,10 +20,24 @@ enum ElseActions {HIDE=0, DISABLE=1, DEFAULT=2}
 ## A dictionary that can be filled with arbitrary information
 ## This can then be interpreted by a custom choice layer
 @export var extra_data := {}
+## UID of a RequirementSet that must pass, alongside [condition], for this choice to be active.
+## A failing requirement takes [else_action] like a false condition.
+@export var requirement_uid := "":
+	set(value):
+		requirement_uid = DialogicGameEventBase.normalize_to_uid(value, "DialogicChoiceEvent")
+		requirement_display_name = _get_requirement_label()
+		ui_update_needed.emit()
 
 
 ## UI helper
 var _has_condition := false
+var _has_requirement := false:
+	set(value):
+		_has_requirement = value
+		if not value:
+			requirement_uid = ""
+## File name of the picked RequirementSet, for the opener field. Not serialized.
+var requirement_display_name := ""
 
 #endregion
 
@@ -40,6 +54,28 @@ func _execute() -> void:
 
 func _is_branch_starter() -> bool:
 	return dialogic.Choices.is_question(dialogic.current_timeline_events.find(self))
+
+
+## Whether the RequirementSet, if any, passes in the current dialogue session.
+## A UID that no longer resolves to a RequirementSet is an authoring error and fails.
+func is_requirement_met() -> bool:
+	if requirement_uid.is_empty():
+		return true
+	var path := DialogicGameEventBase.uid_to_path(requirement_uid)
+	var requirement_set := load(path) as RequirementSet if not path.is_empty() else null
+	if requirement_set == null:
+		push_error("Choice '%s': requirement %s is not a RequirementSet" % [
+				text, ZUtils.format_uid_display(requirement_uid, ZUtils.get_file_name_from_path(path))])
+		return false
+	var context := DialogueSession.new_event_context()
+	return context != null and requirement_set.evaluate(context)
+
+
+func _get_requirement_label() -> String:
+	if requirement_uid.is_empty():
+		return ""
+	var path := DialogicGameEventBase.uid_to_path(requirement_uid)
+	return ZUtils.get_file_name_from_path(path) if not path.is_empty() else "(missing!)"
 
 #endregion
 
@@ -107,7 +143,9 @@ func from_text(string:String) -> void:
 		var shortcode := parse_shortcode_parameters(result.get_string('shortcode'))
 		shortcode.erase("else")
 		shortcode.erase("alt_text")
+		shortcode.erase("requirement")
 		extra_data = shortcode.duplicate()
+	_has_requirement = not requirement_uid.is_empty()
 
 
 func get_shortcode_parameters() -> Dictionary:
@@ -118,6 +156,7 @@ func get_shortcode_parameters() -> Dictionary:
 										"Hide"		:{'value':ElseActions.HIDE,'text_alt':['hide'] },
 										"Disable"	:{'value':ElseActions.DISABLE,'text_alt':['disable']}}},
 		"alt_text"		: {"property": "disabled_text", 	"default": ""},
+		"requirement"	: {"property": "requirement_uid", 	"default": ""},
 		"extra_data"	: {"property": "extra_data", 		"default": {}, "custom_stored":true},
 		}
 
@@ -155,6 +194,17 @@ func build_event_editor() -> void:
 	add_body_edit("_has_condition", ValueType.BOOL_BUTTON, {"editor_icon":["Add", "EditorIcons"], "tooltip":"Add Condition"}, "not _has_condition")
 	add_body_edit("condition", ValueType.CONDITION, {}, "_has_condition")
 	add_body_edit("_has_condition", ValueType.BOOL_BUTTON, {"editor_icon":["Remove", "EditorIcons"], "tooltip":"Remove Condition"}, "_has_condition")
+	add_body_line_break()
+	add_body_edit("", ValueType.LABEL, {"text":"Requirement:"})
+	add_body_edit("_has_requirement", ValueType.BOOL_BUTTON, {"editor_icon":["Add", "EditorIcons"], "tooltip":"Add RequirementSet"}, "not _has_requirement")
+	add_body_edit("requirement_uid", ValueType.FILE, {
+			"file_filter": "*.tres",
+			"placeholder": "Pick a RequirementSet .tres"}, "_has_requirement")
+	add_body_edit("requirement_display_name", ValueType.CUSTOM, {
+			"path": "res://addons/zanya_game_core/dialogue/dialogic/field_resource_opener.tscn"},
+			"not requirement_uid.is_empty()")
+	add_body_edit("_has_requirement", ValueType.BOOL_BUTTON, {"editor_icon":["Remove", "EditorIcons"], "tooltip":"Remove RequirementSet"}, "_has_requirement")
+	add_body_line_break()
 	add_body_edit("else_action", ValueType.FIXED_OPTIONS, {'left_text':'Else:',
 		'options': [
 			{
@@ -169,7 +219,7 @@ func build_event_editor() -> void:
 				'label': 'Disable',
 				'value': ElseActions.DISABLE,
 			}
-		]}, '_has_condition')
+		]}, '_has_condition or _has_requirement')
 	add_body_edit("disabled_text", ValueType.SINGLELINE_TEXT, {
 			'left_text':'Disabled text:',
 			'placeholder':'(Empty for same)'}, 'allow_alt_text()')
@@ -178,7 +228,7 @@ func build_event_editor() -> void:
 
 
 func allow_alt_text() -> bool:
-	return _has_condition and (
+	return (_has_condition or _has_requirement) and (
 		else_action == ElseActions.DISABLE or
 		(else_action == ElseActions.DEFAULT and
 		ProjectSettings.get_setting("dialogic/choices/def_false_behaviour", 0) == 1))

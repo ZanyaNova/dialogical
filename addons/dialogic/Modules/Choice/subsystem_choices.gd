@@ -102,10 +102,11 @@ func get_current_question_info() -> Dictionary:
 		choice_info['event_index'] = choice_index
 		choice_info['button_index'] = button_idx
 
-		# Check Condition
+		# Check Condition and RequirementSet; both must pass.
 		var condition: String = choice_event.condition
+		var condition_met: bool = condition.is_empty() or dialogic.Expressions.execute_condition(condition)
 
-		if condition.is_empty() or dialogic.Expressions.execute_condition(choice_event.condition):
+		if condition_met and choice_event.is_requirement_met():
 			any_valid = true
 			choice_info['disabled'] = false
 			choice_info['text'] = choice_event.get_property_translated('text')
