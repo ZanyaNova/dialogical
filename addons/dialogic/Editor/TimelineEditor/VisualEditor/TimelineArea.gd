@@ -8,6 +8,9 @@ extends ScrollContainer
 
 enum DragTypes {NOTHING, NEW_EVENT, EXISTING_EVENTS, GENERATED_EVENT}
 
+## Distance the mouse must move with the button down before a drag starts, in unscaled pixels,
+## so a click with hand jitter never moves an event.
+const DRAG_THRESHOLD := 8.0
 ## Distance from the top or bottom edge where a drag starts scrolling, in unscaled pixels.
 const AUTO_SCROLL_MARGIN := 48.0
 ## Scroll speed with the mouse at or past the edge, in unscaled pixels per second.
@@ -125,6 +128,10 @@ func _ready() -> void:
 #region EVENT DRAGGING
 ################################################################################
 
+static func is_past_drag_threshold(press_position: Vector2, mouse_position: Vector2) -> bool:
+	return press_position.distance_to(mouse_position) > DRAG_THRESHOLD * DialogicUtil.get_editor_scale()
+
+
 func start_dragging(type:DragTypes, data:Variant) -> void:
 	dragging = true
 	drag_type = type
@@ -230,7 +237,9 @@ static func get_drop_index(entry: DialogicTimelineEntry, lower_half: bool) -> in
 ## a collapsed branch or folded group opens. A starter whose branch is also collapsed opens its
 ## group first, then its branch after a second dwell.
 func _dwell(delta: float, hit: DropHit) -> void:
-	if hit == null or not (hit.from_sticky_row or _opens_on_dwell(hit.entry)):
+	# What is being dragged is never a target, so a drag from a sticky row doesn't reveal its source.
+	var is_dragged: bool = drag_type == DragTypes.EXISTING_EVENTS and hit != null and hit.entry in drag_data
+	if hit == null or is_dragged or not (hit.from_sticky_row or _opens_on_dwell(hit.entry)):
 		_dwell_hit = null
 		return
 	if not hit.is_same_target(_dwell_hit):
@@ -252,12 +261,10 @@ func _dwell(delta: float, hit: DropHit) -> void:
 		_drag_opened.append(DragOpenedSection.new(block, false))
 
 
-## A collapsed branch or folded group, unless it is being dragged.
+## A collapsed branch or folded group.
 func _opens_on_dwell(entry: DialogicTimelineEntry) -> bool:
 	var block := entry as DialogicEventBlock
-	if block == null or drag_type == DragTypes.EXISTING_EVENTS and block in drag_data:
-		return false
-	return block.is_group_folded() or block.end_node != null and block.collapsed
+	return block != null and (block.is_group_folded() or block.end_node != null and block.collapsed)
 
 
 ## Closes the opened sections the mouse has left, innermost first. Over a gap nothing changes.

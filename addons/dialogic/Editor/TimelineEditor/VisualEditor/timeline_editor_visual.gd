@@ -30,9 +30,8 @@ var _initialized := false
 var selected_items: Array = []
 var drag_allowed := false
 ## Where the left button went down on a block; a drag starts only once the mouse
-## moves DRAG_THRESHOLD away, so a click with hand jitter never moves an event.
+## moves DialogicTimelineArea.DRAG_THRESHOLD away.
 var drag_press_position := Vector2.ZERO
-const DRAG_THRESHOLD := 8.0
 
 
 #region CREATE/SAVE/LOAD
@@ -186,6 +185,7 @@ func _ready() -> void:
 	event_node = load("res://addons/dialogic/Editor/Events/EventBlock/event_block.tscn")
 	%StickyHeaders.setup(%TimelineArea, %Timeline, event_node)
 	%TimelineArea.sticky_headers = %StickyHeaders
+	%StickyHeaders.drag_requested.connect(_on_sticky_drag_requested)
 
 	batch_loaded.connect(_on_batch_loaded)
 
@@ -368,10 +368,21 @@ func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
 
 	if len(selected_items) > 0 and event is InputEventMouseMotion:
 		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
-			var past_threshold := get_global_mouse_position().distance_to(drag_press_position) > DRAG_THRESHOLD * DialogicUtil.get_editor_scale()
+			var past_threshold := DialogicTimelineArea.is_past_drag_threshold(drag_press_position, get_global_mouse_position())
 			if not %TimelineArea.dragging and not get_viewport().gui_is_dragging() and drag_allowed and past_threshold:
 				sort_selection()
 				%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, selected_items)
+
+
+## A drag from a sticky row moves its timeline block, as a drag from the block itself would:
+## a header carries its branch, a pill its whole group.
+func _on_sticky_drag_requested(block: DialogicEventBlock, whole_group: bool) -> void:
+	if whole_group:
+		_select_group(block)
+	else:
+		selected_items = [block]
+		visual_update_selection()
+	%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, selected_items)
 
 
 func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:

@@ -8,6 +8,9 @@ extends VBoxContainer
 ## looks the same and its fields stay editable. Clicks, drops and reveals always resolve to the
 ## timeline block, so nothing else knows rows exist.
 
+## A row part was dragged: block is its timeline block, whole_group when it was a pill.
+signal drag_requested(block: DialogicEventBlock, whole_group: bool)
+
 ## Most rows shown; the innermost context is kept.
 const MAX_ROWS := 4
 ## Height of the shadow fading out below the rows, in unscaled pixels.
@@ -46,6 +49,9 @@ var _rows: Array[Row] = []
 var _branch_rows: Dictionary[int, Row] = {}
 var _group_rows: Dictionary[int, Row] = {}
 var _drop_line: ColorRect
+# A left press on a row part that is still a click: no drag yet, not released.
+var _press_armed := false
+var _press_position := Vector2.ZERO
 
 
 func setup(timeline_area: DialogicTimelineArea, timeline: VBoxContainer, event_block_scene: PackedScene) -> void:
@@ -297,10 +303,20 @@ func _has_focused_row() -> bool:
 
 
 ## A click on a header collapses its branch, a click on a pill folds its group; either lands on it.
+## Pressing and moving past DRAG_THRESHOLD drags the timeline block instead.
 func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
-	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		accept_event()
-		_close_and_reveal(row, on_pill)
+		if event.pressed:
+			_press_position = get_global_mouse_position()
+			_press_armed = true
+		elif _press_armed:
+			_press_armed = false
+			_close_and_reveal(row, on_pill)
+	elif event is InputEventMouseMotion and _press_armed \
+			and DialogicTimelineArea.is_past_drag_threshold(_press_position, get_global_mouse_position()):
+		_press_armed = false
+		drag_requested.emit(row.starter if on_pill else row.branch, on_pill)
 
 
 func _on_pill_fold_toggled(_folded: bool, row: Row) -> void:
