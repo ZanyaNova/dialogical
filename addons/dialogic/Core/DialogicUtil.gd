@@ -12,6 +12,9 @@ const EVENT_ICON_PADDING := 0.12
 const EVENT_ICON_RESOLUTION := 128
 ## Side of an event icon's box in the timeline, in unscaled pixels.
 const EVENT_ICON_SIZE := 28
+## Space between an entry field's edge and its text on the left and right, in unscaled pixels.
+## Matches the visible gap above and below a line of text, so text sits evenly inset.
+const FIELD_PADDING_X := 7.0
 ## Corner radius of event entry fields and dropdowns, in unscaled pixels.
 const FIELD_CORNER_RADIUS := 6
 

@@ -421,7 +421,7 @@ func build_event_editor() -> void:
 			'mode'				: 2,
 			'suggestions_func' 	: get_character_suggestions,
 			'display_func'		: DialogicUtil.get_character_label,
-			'speaker'			: true,
+			'character'			: true,
 			'placeholder' 		: '(No one)'}, 'do_any_characters_exist()')
 	add_header_edit('portrait', ValueType.DYNAMIC_OPTIONS,
 			{'suggestions_func' : get_portrait_suggestions,

@@ -72,9 +72,9 @@ static var DEFINITIONS: Array[Definition] = [
 			"Spoken lines and choice text use the editor's bold font."),
 	Definition.new(&"dialogue_opacity", "Dialogue opacity", FONT,
 			"Opacity of spoken lines and choice text.", Kind.FLOAT),
-	Definition.new(&"speaker_opacity", "Speaker name opacity", FONT,
-			"Opacity of the speaker's name on dialogue lines.", Kind.FLOAT),
-	Definition.new(&"non_dialogue_opacity", "Non-dialogue opacity", FONT,
+	Definition.new(&"character_opacity", "Character name opacity", FONT,
+			"Opacity of character names: the speaker of a line, the character joining or leaving.", Kind.FLOAT),
+	Definition.new(&"other_text_opacity", "Other text opacity", FONT,
 			"Opacity of every other field and label, so spoken lines stand out.", Kind.FLOAT),
 ]
 
@@ -88,13 +88,13 @@ var choices_right_justified := true:
 var dialogue_max_width := 700.0:
 	set(value): dialogue_max_width = value; _changed()
 ## In unscaled pixels.
-var row_spacing := 6.0:
+var row_spacing := 7.0:
 	set(value): row_spacing = value; _changed()
 var line_opacity := 0.14:
 	set(value): line_opacity = value; _changed()
 var icon_backgrounds := false:
 	set(value): icon_backgrounds = value; _changed()
-var row_highlight_unfocused := 0.02:
+var row_highlight_unfocused := 0.05:
 	set(value): row_highlight_unfocused = value; _changed()
 var row_highlight_hover := 0.105:
 	set(value): row_highlight_hover = value; _changed()
@@ -110,11 +110,12 @@ var bold_dialogue := true:
 	set(value): bold_dialogue = value; _changed()
 var dialogue_opacity := 1.0:
 	set(value): dialogue_opacity = value; _changed()
-## Opacity of the speaker's name on dialogue lines.
-var speaker_opacity := 1.0:
-	set(value): speaker_opacity = value; _changed()
-var non_dialogue_opacity := 0.73:
-	set(value): non_dialogue_opacity = value; _changed()
+## Opacity of character names: the speaker of a line, the character joining or leaving.
+var character_opacity := 1.0:
+	set(value): character_opacity = value; _changed()
+## Opacity of every text that is neither dialogue nor a character name.
+var other_text_opacity := 0.73:
+	set(value): other_text_opacity = value; _changed()
 
 var _save_queued := false
 var _loading := false

@@ -386,6 +386,7 @@ func build_event_editor() -> void:
 			'mode'				: 2,
 			'suggestions_func' 	: get_character_suggestions,
 			'display_func'		: DialogicUtil.get_character_label,
+			'character'			: true,
 			'autofocus'			: true})
 
 	add_header_edit('set_portrait', ValueType.BOOL_BUTTON,

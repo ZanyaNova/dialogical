@@ -53,6 +53,9 @@ func get_line_origin() -> Vector2:
 func _update_pill_color() -> void:
 	# Never more opaque than its line, so a run of choices doesn't shout.
 	_style.bg_color = Color(_color, _color.a * DialogicTimelineArea.get_group_line_alpha(settings, _selected))
+	# The count and summary are neither dialogue nor a name, so they dim like other text.
+	%CountLabel.modulate.a = settings.other_text_opacity
+	%SummaryLabel.modulate.a = settings.other_text_opacity
 
 
 func _on_fold_button_toggled(folded: bool) -> void:

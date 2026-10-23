@@ -94,6 +94,9 @@ func _ready() -> void:
 	if has_theme_stylebox("focus", "DialogicEventEdit"):
 		focus = get_theme_stylebox('focus', 'DialogicEventEdit')
 	%Focus.add_theme_stylebox_override('panel', focus)
+	# The search box draws no style of its own, so the margin around it is the text's inset.
+	$PanelContainer/MarginContainer.add_theme_constant_override("margin_left",
+			int(DialogicUtil.FIELD_PADDING_X * DialogicUtil.get_editor_scale()))
 
 	%Search.text_changed.connect(_on_Search_text_changed)
 	%Search.text_submitted.connect(_on_Search_text_entered)

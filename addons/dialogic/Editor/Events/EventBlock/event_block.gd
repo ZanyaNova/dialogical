@@ -481,7 +481,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			placed = _body_text_holder
 		location.add_child(placed)
 		var is_dialogue: bool = p.get('display_info', {}).get('dialogue', false)
-		_style_field(editor_node, is_dialogue, p.get('display_info', {}).get('speaker', false))
+		_style_field(editor_node, is_dialogue, p.get('display_info', {}).get('character', false))
 		if is_dialogue and p.location == 0:
 			_header_dialogue_field = editor_node
 		if placed == _body_text_holder:
@@ -632,18 +632,18 @@ func _on_resource_ui_update_needed() -> void:
 const DIALOGUE_TINT_OPACITY := 0.12
 
 var _dialogue_fields: Array[Control] = []
-var _speaker_fields: Array[Control] = []
+var _character_fields: Array[Control] = []
 var _dimmed_fields: Array[Control] = []
 
 
-## Dialogue fields (display_info "dialogue") get a tint of the event's color behind them; speaker
-## fields ("speaker") keep their own opacity; everything else is dimmed; see _apply_field_style().
+## Dialogue fields (display_info "dialogue") get a tint of the event's color behind them; character
+## fields ("character") keep their own opacity; everything else is dimmed; see _apply_field_style().
 ## node must be in the tree to read its theme.
-func _style_field(node: Control, is_dialogue: bool, is_speaker := false) -> void:
+func _style_field(node: Control, is_dialogue: bool, is_character := false) -> void:
 	if node == null:
 		return
-	if is_speaker:
-		_speaker_fields.append(node)
+	if is_character:
+		_character_fields.append(node)
 		_apply_field_style()
 		return
 	if not is_dialogue:
@@ -669,12 +669,12 @@ func _style_field(node: Control, is_dialogue: bool, is_speaker := false) -> void
 	_apply_field_style()
 
 
-## The font settings: dialogue, speaker and non-dialogue opacity, and bold dialogue.
+## The font settings: dialogue, character and other text opacity, and bold dialogue.
 func _apply_field_style() -> void:
 	for node in _dimmed_fields:
-		node.modulate.a = settings.non_dialogue_opacity
-	for node in _speaker_fields:
-		node.modulate.a = settings.speaker_opacity
+		node.modulate.a = settings.other_text_opacity
+	for node in _character_fields:
+		node.modulate.a = settings.character_opacity
 	for node in _dialogue_fields:
 		node.modulate.a = settings.dialogue_opacity
 		if settings.bold_dialogue:

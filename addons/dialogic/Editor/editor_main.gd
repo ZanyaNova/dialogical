@@ -156,8 +156,8 @@ func update_theme_additions() -> void:
 	edit_panel.draw_center = true
 	edit_panel.bg_color = get_theme_color("accent_color", "Editor")
 	edit_panel.bg_color.a = 0.05
-	edit_panel.content_margin_left = 5 * edit_scale
-	edit_panel.content_margin_right = 5 * edit_scale
+	edit_panel.content_margin_left = DialogicUtil.FIELD_PADDING_X * edit_scale
+	edit_panel.content_margin_right = DialogicUtil.FIELD_PADDING_X * edit_scale
 	edit_panel.content_margin_top = 2 * edit_scale
 	edit_panel.content_margin_bottom = 2 * edit_scale
 	edit_panel.set_corner_radius_all(int(DialogicUtil.FIELD_CORNER_RADIUS * edit_scale))
@@ -231,8 +231,11 @@ func update_theme_additions() -> void:
 				),
 				"padding": [8, 8],
 			})
-	text_panel.content_margin_bottom = 5
-	text_panel.content_margin_left = 13
+	# The same side inset as one-line fields, and even above and below.
+	text_panel.content_margin_left = DialogicUtil.FIELD_PADDING_X * edit_scale
+	text_panel.content_margin_right = DialogicUtil.FIELD_PADDING_X * edit_scale
+	text_panel.content_margin_top = 4 * edit_scale
+	text_panel.content_margin_bottom = 4 * edit_scale
 	new_theme.set_stylebox("normal", "DialogicTextEventTextEdit", text_panel)
 
 	var event_field_group_panel := DCSS.inline({
