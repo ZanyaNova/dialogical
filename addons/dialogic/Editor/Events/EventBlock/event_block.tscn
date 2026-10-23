@@ -4,6 +4,7 @@
 [ext_resource type="StyleBox" uid="uid://cl75ikyq2is7c" path="res://addons/dialogic/Editor/Events/styles/unselected_stylebox.tres" id="2_axj84"]
 [ext_resource type="Texture2D" uid="uid://dybg3l5pwetne" path="res://addons/dialogic/Editor/Images/plugin-icon.svg" id="6"]
 [ext_resource type="Script" path="res://addons/dialogic/Editor/Events/EventBlock/group_bar.gd" id="7_groupbar"]
+[ext_resource type="Script" path="res://addons/dialogic/Editor/Common/flat_button.gd" id="8_flatbutton"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_otutu"]
 bg_color = Color(1, 1, 1, 1)
@@ -11,8 +12,6 @@ corner_radius_top_left = 5
 corner_radius_top_right = 5
 corner_radius_bottom_right = 5
 corner_radius_bottom_left = 5
-
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_ee4ub"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_groupbar"]
 content_margin_left = 4.0
@@ -64,7 +63,7 @@ unique_name_in_owner = true
 layout_mode = 2
 tooltip_text = "Fold/Unfold Group"
 toggle_mode = true
-flat = true
+script = ExtResource("8_flatbutton")
 
 [node name="CountLabel" type="Label" parent="Layout/GroupBar/Pill/PillContent"]
 unique_name_in_owner = true
@@ -152,13 +151,8 @@ custom_minimum_size = Vector2(20, 0)
 layout_mode = 2
 size_flags_horizontal = 0
 tooltip_text = "Fold/Unfold Settings"
-theme_override_styles/normal = SubResource("StyleBoxEmpty_ee4ub")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_ee4ub")
-theme_override_styles/hover = SubResource("StyleBoxEmpty_ee4ub")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_ee4ub")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_ee4ub")
 toggle_mode = true
-flat = true
+script = ExtResource("8_flatbutton")
 
 [node name="ToggleChildrenVisibilityButton" type="Button" parent="Layout/PanelIndent/PanelContainer/VBox/Header" unique_id=2142489134]
 unique_name_in_owner = true
@@ -167,7 +161,7 @@ layout_mode = 2
 size_flags_horizontal = 10
 tooltip_text = "Collapse Contained Events"
 toggle_mode = true
-flat = true
+script = ExtResource("8_flatbutton")
 
 [node name="Body" type="MarginContainer" parent="Layout/PanelIndent/PanelContainer/VBox" unique_id=447556959]
 unique_name_in_owner = true

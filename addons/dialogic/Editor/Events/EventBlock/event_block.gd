@@ -95,11 +95,9 @@ func initialize_ui() -> void:
 
 	# Expand Button
 	%ToggleBodyVisibilityButton.icon = get_theme_icon("CodeFoldedRightArrow", "EditorIcons")
-	%ToggleBodyVisibilityButton.set("theme_override_colors/icon_normal_color", get_theme_color("contrast_color_2", "Editor"))
-	%ToggleBodyVisibilityButton.set("theme_override_colors/icon_hover_color", get_theme_color("accent_color", "Editor"))
-	%ToggleBodyVisibilityButton.set("theme_override_colors/icon_pressed_color", get_theme_color("contrast_color_2", "Editor"))
-	%ToggleBodyVisibilityButton.set("theme_override_colors/icon_hover_pressed_color", get_theme_color("accent_color", "Editor"))
-	%ToggleBodyVisibilityButton.add_theme_stylebox_override('hover_pressed', StyleBoxEmpty.new())
+	# Both toggles belong to this event, so their hover background takes its color.
+	(%ToggleBodyVisibilityButton as DialogicFlatButton).tint = resource.event_color
+	(%ToggleChildrenVisibilityButton as DialogicFlatButton).tint = resource.event_color
 
 	# Icon Panel
 	%IconPanel.tooltip_text = resource.event_name
@@ -262,11 +260,17 @@ func update_group_bar() -> void:
 
 
 ## Global x where the row's visible content starts (its icon) and ends (its rightmost visible
-## field). A folded group spans its bar. The minimap draws the row's bar from it.
+## field). A folded group spans its bar; a line hugging the right edge spans only itself, so its
+## length shows on the minimap apart from the gap before it. The minimap draws bars from it.
 func get_content_span() -> Vector2:
 	if is_group_folded():
 		var bar_rect: Rect2 = %GroupBar.get_global_rect()
 		return Vector2(bar_rect.position.x, bar_rect.end.x)
+	if _hugs_right():
+		for node in _dialogue_fields:
+			if node.is_visible_in_tree() and node.size.x > 0.0:
+				var line_rect := node.get_global_rect()
+				return Vector2(line_rect.position.x, line_rect.end.x)
 	var icon_rect: Rect2 = %IconPanel.get_global_rect()
 	var end := icon_rect.end.x
 	var shown: Array[Control] = [_inline_edit, _inline_preview]

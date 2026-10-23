@@ -47,9 +47,14 @@ static func apply_style(button: Button, background_tint := Color.TRANSPARENT) ->
 
 	# flat skips every state's stylebox, so the look comes from the overrides instead.
 	button.flat = false
+	# A toggle stays pressed while on (an expanded body, a collapsed branch), so for toggles pressed
+	# looks like rest and only hovering lights up.
+	var pressed_style: StyleBox = idle if button.toggle_mode else active
+	var pressed_color := Color(content, IDLE_OPACITY) if button.toggle_mode else content
 	for state: String in ["normal", "disabled", "focus"]:
 		button.add_theme_stylebox_override(state, idle)
-	for state: String in ["hover", "pressed", "hover_pressed"]:
+	button.add_theme_stylebox_override("pressed", pressed_style)
+	for state: String in ["hover", "hover_pressed"]:
 		button.add_theme_stylebox_override(state, active)
 
 	var colors: Dictionary[String, Color] = {
@@ -57,7 +62,7 @@ static func apply_style(button: Button, background_tint := Color.TRANSPARENT) ->
 		"focus": Color(content, IDLE_OPACITY),
 		"disabled": Color(content, DISABLED_OPACITY),
 		"hover": content,
-		"pressed": content,
+		"pressed": pressed_color,
 		"hover_pressed": content,
 	}
 	for state: String in colors:

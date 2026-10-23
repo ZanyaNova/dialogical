@@ -25,10 +25,6 @@ const UNSELECTED_GROUP_LINE_ALPHA := 0.25
 ## UNSELECTED_GROUP_LINE_ALPHA at the setting's default of 0.4.
 const UNSELECTED_GROUP_LINE_FRACTION := UNSELECTED_GROUP_LINE_ALPHA / 0.4
 const SELECTED_GROUP_LINE_ALPHA := 0.6
-## Radius of the bend where a hierarchy line turns into its end stroke, in unscaled pixels.
-const CORNER_RADIUS := 6.0
-## Segments per bend and per end cap; more is smoother.
-const CORNER_SEGMENTS := 6
 ## Length of the stroke a branch line ends with along its end marker, in unscaled pixels.
 const BRANCH_STROKE_LENGTH := 100.0
 ## Thickness of the line marking where a dragged event will drop, in unscaled pixels.
@@ -364,7 +360,7 @@ func _draw() -> void:
 
 		if block.expanded and not block.resource.can_contain_events:
 			var body_bottom := block.global_position.y + block.size.y - line_width / 2 - global_position.y
-			_draw_hierarchy_line(origin, body_bottom, 0.0, line_width, color)
+			DialogicHierarchyLine.draw(self, origin, body_bottom, 0.0, line_width, color)
 
 		## If the indentation has not changed, nothing else happens
 		if idx >= $Timeline.get_child_count()-1 or block.current_indent_level >= $Timeline.get_child(idx+1).current_indent_level:
@@ -374,7 +370,7 @@ func _draw() -> void:
 		if block.resource.can_contain_events and block.end_node != null:
 			var end_node := block.end_node
 			var bottom_y := end_node.global_position.y + end_node.size.y / 2 - line_width / 2 - global_position.y
-			_draw_hierarchy_line(origin, bottom_y, horizontal_line_length, line_width, color)
+			DialogicHierarchyLine.draw(self, origin, bottom_y, horizontal_line_length, line_width, color)
 
 	## Draw line that indicates the dragging position
 	if dragging and not _drop_on_sticky_row and get_global_rect().has_point(get_global_mouse_position()):
@@ -410,39 +406,8 @@ func _draw_group_line(starter: DialogicEventBlock, line_width: float) -> void:
 	var event_color := starter.resource.event_color
 	var alpha := SELECTED_GROUP_LINE_ALPHA if starter.is_group_selected() else settings.line_opacity * UNSELECTED_GROUP_LINE_FRACTION
 	var color := Color(event_color, event_color.a * alpha)
-	_draw_hierarchy_line(origin, bottom_y, BRANCH_STROKE_LENGTH * DialogicUtil.get_editor_scale(), line_width, color)
+	DialogicHierarchyLine.draw(self, origin, bottom_y, BRANCH_STROKE_LENGTH * DialogicUtil.get_editor_scale(), line_width, color)
 
-
-## Draws a hierarchy line straight down from origin, its square end hidden under the header it
-## leaves, rounding into a horizontal stroke of h_length at bottom_y. With h_length 0 it just ends.
-## One polyline, so translucent lines don't darken where pieces would overlap.
-func _draw_hierarchy_line(origin: Vector2, bottom_y: float, h_length: float, width: float, color: Color) -> void:
-	if bottom_y <= origin.y:
-		return
-	var points := PackedVector2Array([origin])
-	var radius := minf(CORNER_RADIUS * DialogicUtil.get_editor_scale(), minf(bottom_y - origin.y, h_length))
-	if radius <= 0.0:
-		points.append(Vector2(origin.x, bottom_y))
-		draw_polyline(points, color, width, true)
-		_draw_round_cap(points[-1], Vector2.DOWN, width, color)
-		return
-	# Quarter circle from heading down (angle PI, left of center) to heading right (PI/2, below it).
-	var center := Vector2(origin.x + radius, bottom_y - radius)
-	for i in range(CORNER_SEGMENTS + 1):
-		var angle := PI - (PI / 2.0) * i / CORNER_SEGMENTS
-		points.append(center + Vector2.from_angle(angle) * radius)
-	points.append(Vector2(origin.x + h_length, bottom_y))
-	draw_polyline(points, color, width, true)
-	_draw_round_cap(points[-1], Vector2.RIGHT, width, color)
-
-
-## A half disc past a line's end, so it covers no part of the line itself.
-func _draw_round_cap(end: Vector2, direction: Vector2, width: float, color: Color) -> void:
-	var points := PackedVector2Array()
-	for i in range(CORNER_SEGMENTS + 1):
-		var angle := direction.angle() - PI / 2.0 + PI * i / CORNER_SEGMENTS
-		points.append(end + Vector2.from_angle(angle) * width / 2.0)
-	draw_colored_polygon(points, color)
 
 #endregion
 
