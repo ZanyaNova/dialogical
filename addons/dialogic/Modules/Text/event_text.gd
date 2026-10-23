@@ -19,9 +19,9 @@ extends DialogicEvent
 ## If a character is set, this setting can change the portrait of that character.
 ## If a runtime-character is created, the portrait can instead be a color (hex or color name).
 @export var portrait := ""
-## How a bubble layout draws this line: 0 Speech, 1 Thought, 2 Yell, matching zanya_game_core's
-## QuipData.BubbleStyleType. Saved as [bubble=thought] before the colon, only when not Speech.
-@export var bubble_style := 0
+## How a bubble layout draws this line. Saved as [bubble=thought] before the colon, only when
+## not Speech.
+@export var bubble_style := BubbleStyle.SPEECH
 
 ### Helpers
 
@@ -40,7 +40,7 @@ var character_identifier: String:
 			portrait = ""
 			ui_update_needed.emit()
 
-var regex := RegEx.create_from_string(r'\s*((")?(?<name>(?(2)[^"\n]*|[^(: \n]*))(?(2)"|)(\W*(?<portrait>\(.*\)))?(\s*\[bubble=(?<bubble>\w+)\])?\s*(?<!\\):)?(?<text>(.|\n)*)')
+var regex := RegEx.create_from_string(r'\s*((")?(?<name>(?(2)[^"\n]*|[^(:\[ \n]*))(?(2)"|)(\W*(?<portrait>\(.*\)))?(\s*\[bubble=(?<bubble>\w+)\])?\s*(?<!\\):)?(?<text>(.|\n)*)')
 var split_regex := RegEx.create_from_string(r"((\[n\]|\[n\+\])?((?!(\[n\]|\[n\+\]))(.|\n))+)")
 
 ## Typed in spoken text, a pause: the line waits for input, then continues in the same box, as
@@ -48,6 +48,8 @@ var split_regex := RegEx.create_from_string(r"((\[n\]|\[n\+\])?((?!(\[n\]|\[n\+\
 const PAUSE_MARK := "/"
 ## Opacity of a pause mark in the editor, relative to the text around it.
 const PAUSE_MARK_OPACITY := 0.35
+## A line's bubble look. Values match zanya_game_core's QuipData.BubbleStyleType.
+enum BubbleStyle {SPEECH = 0, THOUGHT = 1, YELL = 2}
 ## bubble_style's names in timeline text, indexed by value.
 const BUBBLE_STYLE_NAMES: PackedStringArray = ["speech", "thought", "yell"]
 
@@ -354,7 +356,7 @@ func to_text() -> String:
 		result = "<Empty Text Event>"
 
 	var bubble := ""
-	if bubble_style != 0:
+	if bubble_style != BubbleStyle.SPEECH:
 		bubble = " [bubble=" + BUBBLE_STYLE_NAMES[bubble_style] + "]"
 	if character or character_identifier:
 		var name := character_identifier
@@ -386,13 +388,14 @@ func from_text(string:String) -> void:
 	if result.get_string('portrait'):
 		portrait = result.get_string('portrait').strip_edges().trim_prefix('(').trim_suffix(')')
 
-	bubble_style = 0
+	bubble_style = BubbleStyle.SPEECH
 	var bubble_name := result.get_string('bubble').to_lower()
 	if not bubble_name.is_empty():
-		bubble_style = BUBBLE_STYLE_NAMES.find(bubble_name)
-		if bubble_style == -1:
+		var style_index := BUBBLE_STYLE_NAMES.find(bubble_name)
+		if style_index == -1:
 			push_error("[Dialogic] Unknown bubble style '%s' in text event; use one of %s." % [bubble_name, ", ".join(BUBBLE_STYLE_NAMES)])
-			bubble_style = 0
+		else:
+			bubble_style = style_index as BubbleStyle
 
 	if result and not result.get_string('name').is_empty():
 		var name := result.get_string('name').strip_edges()
@@ -490,10 +493,10 @@ func build_event_editor() -> void:
 			'should_show_portrait_selector()')
 	add_header_edit('bubble_style', ValueType.FIXED_OPTIONS,
 			{'options': [
-				{'label': 'Says', 'value': 0},
-				{'label': 'Thinks', 'value': 1},
-				{'label': 'Yells', 'value': 2},
-			]}, 'character != null or not character_identifier.is_empty()')
+				{'label': 'Says', 'value': BubbleStyle.SPEECH},
+				{'label': 'Thinks', 'value': BubbleStyle.THOUGHT},
+				{'label': 'Yells', 'value': BubbleStyle.YELL},
+			]})
 	add_body_edit('text', ValueType.MULTILINE_TEXT, {'autofocus':true, 'inline_when_fits':true, 'dialogue':true})
 
 
