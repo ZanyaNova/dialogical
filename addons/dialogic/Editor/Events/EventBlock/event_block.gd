@@ -8,6 +8,8 @@ signal content_changed()
 
 ## REFERENCES
 var editor_reference
+## The timeline block this block copies as a sticky row; null for timeline blocks.
+var mirror_of: DialogicEventBlock = null
 # for choice and condition
 var end_node: DialogicBranchEndBlock = null:
 	get:
@@ -503,11 +505,46 @@ func _on_collapse_toggled(toggled:bool) -> void:
 
 
 func _on_group_fold_toggled(folded: bool) -> void:
+	# A sticky copy's bar is handled by DialogicStickyHeaders, which folds the real group.
+	if mirror_of:
+		return
+	set_group_folded(folded)
+
+
+func set_group_folded(folded: bool) -> void:
 	group_folded = folded
 	var timeline_editor: Node = find_parent("VisualEditor")
 	if timeline_editor != null:
 		timeline_editor.indent_events()
 	queue_redraw()
+
+
+## Collapses or expands contained events, as the collapse button does.
+func set_collapsed(value: bool) -> void:
+	%ToggleChildrenVisibilityButton.button_pressed = value
+
+
+func get_group_bar() -> DialogicGroupBar:
+	return %GroupBar
+
+
+## Turns this block into a sticky-row copy of mirror_of: its header, or only its group bar.
+func show_as_mirror(group_bar_only: bool) -> void:
+	_on_ToggleBodyVisibility_toggled(false)
+	if group_bar_only:
+		group_starter = self
+		group_members = mirror_of.group_members
+		update_group_bar()
+		%PanelIndent.hide()
+	set_indent(mirror_of.current_indent_level)
+
+
+## Re-reads every field from resource after a sticky copy edited it, and reports the change.
+func refresh_from_resource() -> void:
+	_on_resource_ui_update_needed()
+	content_changed.emit()
+	if end_node:
+		end_node.parent_node_changed()
 
 
 
@@ -536,6 +573,11 @@ func _on_ToggleBodyVisibility_toggled(button_pressed:bool) -> void:
 
 
 func _on_EventNode_gui_input(event:InputEvent) -> void:
+	if mirror_of:
+		# A sticky copy's context menu targets its timeline block; clicks belong to the sticky rows.
+		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
+			mirror_of._on_EventNode_gui_input(event)
+		return
 	if event is InputEventMouseButton and event.is_pressed() and event.button_index == 1:
 		grab_focus() # Grab focus to avoid copy pasting text or events
 		if event.double_click:

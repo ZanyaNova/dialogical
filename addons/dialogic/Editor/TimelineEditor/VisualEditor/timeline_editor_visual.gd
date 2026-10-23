@@ -170,6 +170,7 @@ func _on_batch_loaded() -> void:
 
 func clear_timeline_nodes() -> void:
 	deselect_all_items()
+	%StickyHeaders.clear_rows()
 	for event in %Timeline.get_children():
 		event.free()
 #endregion
@@ -183,6 +184,8 @@ func _ready() -> void:
 		return
 
 	event_node = load("res://addons/dialogic/Editor/Events/EventBlock/event_block.tscn")
+	%StickyHeaders.setup(%TimelineArea, %Timeline, event_node)
+	%TimelineArea.sticky_headers = %StickyHeaders
 
 	batch_loaded.connect(_on_batch_loaded)
 
@@ -743,6 +746,7 @@ func visual_update_selection() -> void:
 		if 'end_node' in item and item.end_node != null:
 			item.end_node.highlight()
 	%TimelineArea.queue_redraw()
+	%StickyHeaders.sync_selection()
 
 
 ## Sorts the selection using 'custom_sort_selection'
@@ -1051,6 +1055,7 @@ func indent_events() -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	%TimelineArea.queue_redraw()
+	%StickyHeaders.refresh()
 
 
 ## Links each run of grouping events (Choices) to its first event. A run continues while the

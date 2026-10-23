@@ -29,16 +29,26 @@ const CORNER_SEGMENTS := 6
 const BRANCH_STROKE_LENGTH := 100.0
 ## Thickness of the line marking where a dragged event will drop, in unscaled pixels.
 const DROP_LINE_WIDTH := 1.5
+## Seconds a drag must hover a sticky row before the timeline scrolls to that row's header.
+const STICKY_REVEAL_DWELL := 0.4
 
 
 ## The entry a drop point is over, and which half of it.
 class DropHit:
 	var entry: DialogicTimelineEntry
 	var lower_half: bool
+	## Over a sticky row rather than the timeline; the row draws the drop line at line_y.
+	var from_sticky_row := false
+	## That sticky row is a group bar rather than its starter's header.
+	var sticky_group_bar := false
+	var line_y := NAN
 
 	func _init(hit_entry: DialogicTimelineEntry, is_lower_half: bool) -> void:
 		entry = hit_entry
 		lower_half = is_lower_half
+
+## Set by the visual editor; null in previews, which have no sticky rows.
+var sticky_headers: DialogicStickyHeaders = null
 
 var drag_type: DragTypes = DragTypes.NOTHING
 var drag_data: Variant
@@ -50,6 +60,11 @@ var dragging := false
 var drag_to_position_updated := false
 # scroll_vertical is an int; slow speeds would truncate to zero without carrying the fraction.
 var _auto_scroll_remainder := 0.0
+# The sticky row a drag is hovering, and for how long.
+var _dwell_entry: DialogicTimelineEntry = null
+var _dwell_group_bar := false
+var _dwell_time := 0.0
+var _drop_on_sticky_row := false
 
 
 signal drag_completed(type, index, data)
@@ -94,6 +109,10 @@ func _process(delta:float) -> void:
 	_auto_scroll(delta, mouse)
 
 	var hit := get_drop_hit(mouse)
+	_drop_on_sticky_row = hit != null and hit.from_sticky_row
+	if sticky_headers:
+		sticky_headers.show_drop_line(hit.line_y if _drop_on_sticky_row else NAN)
+	_dwell_on_sticky_row(delta, hit)
 	if hit:
 		drag_to_position = get_drop_index(hit.entry, hit.lower_half)
 		queue_redraw()
@@ -115,6 +134,10 @@ func _process(delta:float) -> void:
 
 func finish_dragging() -> void:
 	dragging = false
+	_drop_on_sticky_row = false
+	_dwell_entry = null
+	if sticky_headers:
+		sticky_headers.show_drop_line(NAN)
 	if drag_to_position_updated and get_global_rect().has_point(get_global_mouse_position()):
 		drag_completed.emit(drag_type, drag_to_position, drag_data)
 	else:
@@ -123,9 +146,12 @@ func finish_dragging() -> void:
 
 
 ## The visible entry under global_pos, or null over empty space or outside the scroll area.
+## Sticky rows cover the timeline under them, so over them only a row can be hit.
 func get_drop_hit(global_pos: Vector2) -> DropHit:
 	if not get_global_rect().has_point(global_pos):
 		return null
+	if sticky_headers and sticky_headers.covers(global_pos):
+		return sticky_headers.get_drop_hit(global_pos)
 	for child in %Timeline.get_children():
 		# Collapsed contents keep stale rects that overlap the visible blocks below.
 		if not child is DialogicTimelineEntry or not child.visible:
@@ -149,15 +175,36 @@ static func get_drop_index(entry: DialogicTimelineEntry, lower_half: bool) -> in
 	return entry.get_index()
 
 
+## Hovering one sticky row for STICKY_REVEAL_DWELL scrolls the timeline to its header.
+func _dwell_on_sticky_row(delta: float, hit: DropHit) -> void:
+	if hit == null or not hit.from_sticky_row:
+		_dwell_entry = null
+		return
+	# A group's starter has two rows, its bar and its header, so both identify the row.
+	if hit.entry != _dwell_entry or hit.sticky_group_bar != _dwell_group_bar:
+		_dwell_entry = hit.entry
+		_dwell_group_bar = hit.sticky_group_bar
+		_dwell_time = 0.0
+		return
+	_dwell_time += delta
+	if _dwell_time >= STICKY_REVEAL_DWELL:
+		sticky_headers.reveal(hit.entry as DialogicEventBlock, hit.sticky_group_bar)
+		_dwell_entry = null
+
+
 ## Scrolls while the mouse is near or past the top or bottom edge, faster the deeper it is.
+## The top zone starts below the sticky rows, so hovering a row to drop on it doesn't scroll.
 func _auto_scroll(delta: float, mouse: Vector2) -> void:
 	var rect := get_global_rect()
 	if mouse.x < rect.position.x or mouse.x > rect.end.x:
 		return
 	var margin := AUTO_SCROLL_MARGIN * DialogicUtil.get_editor_scale()
+	var top := rect.position.y + (sticky_headers.get_stack_height() if sticky_headers else 0.0)
 	var depth := 0.0
-	if mouse.y < rect.position.y + margin:
-		depth = -minf((rect.position.y + margin - mouse.y) / margin, 1.0)
+	if mouse.y < rect.position.y:
+		depth = -1.0
+	elif mouse.y >= top and mouse.y < top + margin:
+		depth = -(top + margin - mouse.y) / margin
 	elif mouse.y > rect.end.y - margin:
 		depth = minf((mouse.y - (rect.end.y - margin)) / margin, 1.0)
 	if depth == 0.0:
@@ -218,7 +265,7 @@ func _draw() -> void:
 			_draw_hierarchy_line(origin, bottom_y, horizontal_line_length, line_width, color)
 
 	## Draw line that indicates the dragging position
-	if dragging and get_global_rect().has_point(get_global_mouse_position()):
+	if dragging and not _drop_on_sticky_row and get_global_rect().has_point(get_global_mouse_position()):
 		var height: int = 0
 		if drag_to_position == %Timeline.get_child_count():
 			if drag_to_position == 0:
