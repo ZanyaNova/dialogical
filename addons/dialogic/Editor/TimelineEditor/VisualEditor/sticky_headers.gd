@@ -11,12 +11,13 @@ extends VBoxContainer
 ## Most rows shown; the innermost context is kept.
 const MAX_ROWS := 4
 ## Height of the shadow fading out below the rows, in unscaled pixels.
-const SHADOW_HEIGHT := 6.0
+const SHADOW_HEIGHT := 8.0
 ## Shadow opacity where it meets the rows; it fades to 0 at the bottom.
-const SHADOW_OPACITY := 0.15
+const SHADOW_OPACITY := 0.20
 ## Thickness of the drop line drawn over the rows, in unscaled pixels.
 const DROP_LINE_WIDTH := DialogicTimelineArea.DROP_LINE_WIDTH
-
+## Background gap between the last row and the shadow, in unscaled pixels.
+const BOTTOM_MARGIN := 2.0
 
 ## One sticky row. A branch row shows branch's header, after its group's pill when it is a
 ## grouped event. A group row shows only the pill of starter's group, for when the run's own
@@ -86,10 +87,12 @@ func clear_rows() -> void:
 
 
 ## From minimum sizes: rows added this frame aren't laid out until the container sorts.
+## Includes BOTTOM_MARGIN, so the background, shadow and drop blocking all cover it.
 func get_stack_height() -> float:
 	if _rows.is_empty():
 		return 0.0
-	var height := get_theme_constant("separation") * (_rows.size() - 1.0)
+	var height := get_theme_constant("separation") * (_rows.size() - 1.0) \
+			+ BOTTOM_MARGIN * DialogicUtil.get_editor_scale()
 	for row in _rows:
 		height += row.container.get_combined_minimum_size().y
 	return height
