@@ -1,0 +1,139 @@
+@tool
+class_name DialogicVisualEditorSettings
+extends RefCounted
+
+## Per-user look of the visual timeline editor, saved as one Dictionary under SETTING.
+## Every assignment emits changed, so consumers re-apply live while a slider drags.
+
+signal changed
+
+const SETTING := "dialogic/editor/visual_settings"
+
+enum Kind {BOOL, FLOAT}
+
+## One row of the settings panel. section names the panel container the row goes in.
+class Definition:
+	var key: StringName
+	var label: String
+	var tooltip: String
+	var section: StringName
+	var kind: Kind
+	var min_value: float
+	var max_value: float
+	var step: float
+
+	func _init(setting_key: StringName, setting_label: String, setting_section: StringName, setting_tooltip: String,
+			setting_kind := Kind.BOOL, setting_min := 0.0, setting_max := 1.0, setting_step := 0.01) -> void:
+		key = setting_key
+		label = setting_label
+		section = setting_section
+		tooltip = setting_tooltip
+		kind = setting_kind
+		min_value = setting_min
+		max_value = setting_max
+		step = setting_step
+
+
+## Panel sections; DialogicVisualEditorSettingsPanel has a container for each.
+const LAYOUT := &"Layout"
+const THEME := &"Theme"
+const FONT := &"Font"
+
+## The panel's rows, in order. Adding a setting is a var below plus one entry here.
+static var DEFINITIONS: Array[Definition] = [
+	Definition.new(&"minimap", "Minimap", LAYOUT,
+			"Overview of the timeline beside it. Off brings back the scroll bar."),
+	Definition.new(&"dialogue_right_justified", "Dialogue right-justified", LAYOUT,
+			"Spoken lines hug the right edge of their row; off, they follow the speaker."),
+	Definition.new(&"choices_right_justified", "Choices right-justified", LAYOUT,
+			"Choice text hugs the right edge of its row; off, it follows the icon."),
+	Definition.new(&"row_spacing", "Row spacing", LAYOUT,
+			"Vertical gap between timeline rows, in pixels.", Kind.FLOAT, 0.0, 24.0, 1.0),
+	Definition.new(&"line_opacity", "Line opacity", THEME,
+			"Opacity of hierarchy lines whose event isn't selected. Group lines stay fainter.", Kind.FLOAT),
+	Definition.new(&"icon_backgrounds", "Use icon backgrounds", THEME,
+			"Event icons sit on a block of the event's color; off, the icon itself takes the color."),
+	Definition.new(&"row_highlight_unfocused", "Row highlight, unfocused", THEME,
+			"Background opacity of a row that isn't selected or hovered.", Kind.FLOAT),
+	Definition.new(&"row_highlight_hover", "Row highlight, hover", THEME,
+			"Background opacity of the row under the mouse.", Kind.FLOAT),
+	Definition.new(&"row_highlight_focused", "Row highlight, focused", THEME,
+			"Background opacity of a selected row.", Kind.FLOAT),
+	Definition.new(&"row_content_unfocused", "Row content, unfocused", THEME,
+			"Opacity of the fields of a row that isn't selected or hovered.", Kind.FLOAT),
+	Definition.new(&"row_content_hover", "Row content, hover", THEME,
+			"Opacity of the fields of the row under the mouse.", Kind.FLOAT),
+	Definition.new(&"row_content_focused", "Row content, focused", THEME,
+			"Opacity of the fields of a selected row.", Kind.FLOAT),
+	Definition.new(&"bold_dialogue", "Bold dialogue", FONT,
+			"Spoken lines and choice text use the editor's bold font."),
+	Definition.new(&"dialogue_opacity", "Dialogue opacity", FONT,
+			"Opacity of spoken lines and choice text.", Kind.FLOAT),
+	Definition.new(&"non_dialogue_opacity", "Non-dialogue opacity", FONT,
+			"Opacity of every other field and label, so spoken lines stand out.", Kind.FLOAT),
+]
+
+var minimap := true:
+	set(value): minimap = value; _changed()
+var dialogue_right_justified := true:
+	set(value): dialogue_right_justified = value; _changed()
+var choices_right_justified := false:
+	set(value): choices_right_justified = value; _changed()
+## In unscaled pixels.
+var row_spacing := 4.0:
+	set(value): row_spacing = value; _changed()
+var line_opacity := 0.4:
+	set(value): line_opacity = value; _changed()
+var icon_backgrounds := true:
+	set(value): icon_backgrounds = value; _changed()
+var row_highlight_unfocused := 0.0:
+	set(value): row_highlight_unfocused = value; _changed()
+var row_highlight_hover := 0.1:
+	set(value): row_highlight_hover = value; _changed()
+var row_highlight_focused := 0.21:
+	set(value): row_highlight_focused = value; _changed()
+var row_content_unfocused := 1.0:
+	set(value): row_content_unfocused = value; _changed()
+var row_content_hover := 1.0:
+	set(value): row_content_hover = value; _changed()
+var row_content_focused := 1.0:
+	set(value): row_content_focused = value; _changed()
+var bold_dialogue := false:
+	set(value): bold_dialogue = value; _changed()
+var dialogue_opacity := 1.0:
+	set(value): dialogue_opacity = value; _changed()
+var non_dialogue_opacity := 0.75:
+	set(value): non_dialogue_opacity = value; _changed()
+
+var _save_queued := false
+var _loading := false
+
+
+## The user's saved settings; anything never saved keeps its default.
+static func load_saved() -> DialogicVisualEditorSettings:
+	var settings := DialogicVisualEditorSettings.new()
+	var saved: Dictionary = DialogicUtil.get_editor_setting(SETTING, {})
+	settings._loading = true
+	for definition in DEFINITIONS:
+		if saved.has(definition.key):
+			settings.set(definition.key, saved[definition.key])
+	settings._loading = false
+	return settings
+
+
+func save() -> void:
+	_save_queued = false
+	var values := {}
+	for definition in DEFINITIONS:
+		values[definition.key] = get(definition.key)
+	DialogicUtil.set_editor_setting(SETTING, values)
+
+
+func _changed() -> void:
+	if _loading:
+		return
+	changed.emit()
+	# One write per frame while a slider drags.
+	if not _save_queued:
+		_save_queued = true
+		save.call_deferred()

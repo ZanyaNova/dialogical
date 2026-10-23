@@ -20,6 +20,11 @@ const PALETTE_COLLAPSED_OFFSET_SETTING := "dialogic/editor/event_palette_offset_
 const PALETTE_EXPANDED_OFFSET_SETTING := "dialogic/editor/event_palette_offset_expanded"
 ## Split offset of the expanded palette before it was ever dragged, in unscaled pixels.
 const PALETTE_EXPANDED_DEFAULT_OFFSET := 150.0
+## Whether the settings panel is open, per user.
+const SETTINGS_PANEL_OPEN_SETTING := "dialogic/editor/visual_settings_panel_open"
+## The user's look of this editor, injected into the timeline area, sticky rows, blocks, palette
+## buttons and settings panel.
+var settings := DialogicVisualEditorSettings.load_saved()
 
 ################## SIGNALS #####################################################
 ################################################################################
@@ -193,8 +198,12 @@ func _ready() -> void:
 		return
 
 	event_node = load("res://addons/dialogic/Editor/Events/EventBlock/event_block.tscn")
-	%StickyHeaders.setup(%TimelineArea, %Timeline, event_node)
+	%StickyHeaders.setup(%TimelineArea, %Timeline, event_node, settings)
 	%TimelineArea.sticky_headers = %StickyHeaders
+	%TimelineArea.set_settings(settings)
+	%SettingsPanel.setup(settings)
+	%SettingsPanel.visible = DialogicUtil.get_editor_setting(SETTINGS_PANEL_OPEN_SETTING, false)
+	get_viewport().gui_focus_changed.connect(_on_gui_focus_changed)
 	%StickyHeaders.drag_requested.connect(_on_sticky_drag_requested)
 
 	batch_loaded.connect(_on_batch_loaded)
@@ -248,6 +257,7 @@ func load_event_buttons() -> void:
 
 		var button: Button = button_scene.instantiate()
 		button.resource = event_resource
+		button.settings = settings
 		button.visible_name = event_resource.event_name
 		button.tooltip_text = event_resource.event_name + "\n" + event_resource.event_description
 		button.event_icon = DialogicUtil.get_event_icon(event_resource)
@@ -460,8 +470,9 @@ func add_event_node(event_resource:DialogicEvent, at_index:int = -1, auto_select
 		if event_resource['event_node_as_text'] != "":
 			event_resource._load_from_string(event_resource['event_node_as_text'])
 
-	var block: Control = event_node.instantiate()
+	var block: DialogicEventBlock = event_node.instantiate()
 	block.resource = event_resource
+	block.settings = settings
 	event_resource.editor_node = block
 	event_resource._enter_visual_editor(timeline_editor)
 	block.content_changed.connect(something_changed)
@@ -757,6 +768,24 @@ func visual_update_selection() -> void:
 			item.end_node.highlight()
 	%TimelineArea.queue_redraw()
 	%StickyHeaders.sync_selection()
+
+
+## A field gaining focus selects its row alone, so the caret is never in an unselected row.
+## The row itself takes focus on click; that click already went through select_item().
+func _on_gui_focus_changed(control: Control) -> void:
+	var block: DialogicEventBlock = null
+	var node: Node = control.get_parent()
+	while node != null and node != self and block == null:
+		block = node as DialogicEventBlock
+		node = node.get_parent()
+	if block == null:
+		return
+	if block.mirror_of:
+		block = block.mirror_of
+	if block.get_parent() != %Timeline or selected_items == [block]:
+		return
+	selected_items = [block]
+	visual_update_selection()
 
 
 ## Sorts the selection using 'custom_sort_selection'
@@ -1195,6 +1224,11 @@ func _on_palette_toggle_pressed() -> void:
 	palette_collapsed = not palette_collapsed
 	DialogicUtil.set_editor_setting(PALETTE_COLLAPSED_SETTING, palette_collapsed)
 	_apply_palette_collapsed()
+
+
+func toggle_settings_panel() -> void:
+	%SettingsPanel.visible = not %SettingsPanel.visible
+	DialogicUtil.set_editor_setting(SETTINGS_PANEL_OPEN_SETTING, %SettingsPanel.visible)
 
 
 ## Collapsed, each event is its icon on a block of its color, named by its tooltip. Expanded adds

@@ -10,6 +10,8 @@ signal content_changed()
 var editor_reference
 ## The timeline block this block copies as a sticky row; null for timeline blocks.
 var mirror_of: DialogicEventBlock = null
+## Injected by whoever creates the block, before it enters the tree; previews keep the defaults.
+var settings := DialogicVisualEditorSettings.new()
 # for choice and condition
 var end_node: DialogicBranchEndBlock = null:
 	get:
@@ -31,10 +33,14 @@ var collapsed := false
 var text_inline := false
 
 # The header slot for the inline_when_fits edit: a one-line editor, or a preview of the text.
-var _inline_slot: MarginContainer = null
+var _inline_slot: Control = null
 var _inline_edit: LineEdit = null
 var _inline_preview: Label = null
 var _inline_property := ""
+# Holds the body editor of that line, so its width follows the row, not the editor.
+var _body_text_holder: Control = null
+# The header's dialogue field (a choice's text), which right-justifies like a line.
+var _header_dialogue_field: Control = null
 
 ## GROUPING (events with wants_to_group, e.g. Choices). Written by indent_events().
 ## The first event of this event's run, or null if it doesn't group.
@@ -76,6 +82,11 @@ func initialize_ui() -> void:
 	add_theme_constant_override("margin_bottom", DialogicUtil.get_editor_setting("event_block_margin", 0) * _scale)
 
 	%PanelContainer.self_modulate = get_theme_color("accent_color", "Editor")
+	_row_style = load(ROW_STYLE).duplicate()
+	%PanelContainer.add_theme_stylebox_override("panel", _row_style)
+	mouse_entered.connect(_set_hovered.bind(true))
+	mouse_exited.connect(_set_hovered.bind(false))
+	settings.changed.connect(_apply_settings)
 
 	# Warning Icon
 	%Warning.texture = get_theme_icon("NodeWarning", "EditorIcons")
@@ -92,7 +103,6 @@ func initialize_ui() -> void:
 
 	# Icon Panel
 	%IconPanel.tooltip_text = resource.event_name
-	%IconPanel.self_modulate = resource.event_color
 
 	# Event Icon
 	%IconTexture.texture = DialogicUtil.get_event_icon(resource)
@@ -139,24 +149,73 @@ func initialize_logic() -> void:
 #region VISUAL METHODS
 ################################################################################
 
+## Row background, built from this with the alpha of the row's state; see _apply_row_state().
+const ROW_STYLE := "res://addons/dialogic/Editor/Events/styles/selected_styleboxflat.tres"
+
+var _row_style: StyleBoxFlat
+var _hovered := false
+
+
 func visual_select() -> void:
-	%PanelContainer.add_theme_stylebox_override("panel", load("res://addons/dialogic/Editor/Events/styles/selected_styleboxflat.tres"))
 	selected = true
-	%IconPanel.self_modulate = resource.event_color
-	%IconTexture.modulate = get_theme_color("icon_saturation", "Editor")
+	_apply_row_state()
+	_apply_icon_style()
 	# Deleted blocks can leave a stale starter until the next indent_events().
 	if is_instance_valid(group_starter):
 		group_starter.update_group_selection()
 
 
 func visual_deselect() -> void:
-	%PanelContainer.add_theme_stylebox_override("panel", load("res://addons/dialogic/Editor/Events/styles/unselected_stylebox.tres"))
 	selected = false
-	%IconPanel.self_modulate = resource.event_color.lerp(Color.DARK_SLATE_GRAY, 0.1)
-	%IconTexture.modulate = get_theme_color("font_color", "Label")
+	_apply_row_state()
+	_apply_icon_style()
 	# Deleted blocks can leave a stale starter until the next indent_events().
 	if is_instance_valid(group_starter):
 		group_starter.update_group_selection()
+
+
+func _set_hovered(hovered: bool) -> void:
+	_hovered = hovered
+	_apply_row_state()
+
+
+## Background highlight and content opacity of the row's state: selected, hovered, or resting.
+func _apply_row_state() -> void:
+	var highlight := settings.row_highlight_unfocused
+	var content := settings.row_content_unfocused
+	if selected:
+		highlight = settings.row_highlight_focused
+		content = settings.row_content_focused
+	elif _hovered:
+		highlight = settings.row_highlight_hover
+		content = settings.row_content_hover
+	_row_style.bg_color.a = highlight
+	%VBox.modulate.a = content
+
+
+## The icon on a block of the event's color, or, without icon backgrounds, the icon in that color.
+func _apply_icon_style() -> void:
+	var color := resource.event_color if selected else resource.event_color.lerp(Color.DARK_SLATE_GRAY, 0.1)
+	if not settings.icon_backgrounds:
+		%IconPanel.self_modulate = Color.TRANSPARENT
+		%IconTexture.modulate = color
+		return
+	%IconPanel.self_modulate = color
+	if selected:
+		%IconTexture.modulate = get_theme_color("icon_saturation", "Editor")
+	else:
+		%IconTexture.modulate = get_theme_color("font_color", "Label")
+
+
+func _apply_settings() -> void:
+	_apply_row_state()
+	_apply_icon_style()
+	_apply_field_style()
+	_apply_header_justify()
+	if _inline_slot:
+		_update_inline_text()
+	if _body_text_holder:
+		_layout_body_text()
 
 
 func is_group_starter() -> bool:
@@ -200,6 +259,23 @@ func update_group_bar() -> void:
 	var count_text := "%ss · %d" % [resource.event_name, group_members.size()]
 	%GroupBar.refresh(resource.event_color, count_text, group_folded, summaries)
 	update_group_selection()
+
+
+## Global x where the row's visible content starts (its icon) and ends (its rightmost visible
+## field). A folded group spans its bar. The minimap draws the row's bar from it.
+func get_content_span() -> Vector2:
+	if is_group_folded():
+		var bar_rect: Rect2 = %GroupBar.get_global_rect()
+		return Vector2(bar_rect.position.x, bar_rect.end.x)
+	var icon_rect: Rect2 = %IconPanel.get_global_rect()
+	var end := icon_rect.end.x
+	var shown: Array[Control] = [_inline_edit, _inline_preview]
+	for info in field_list:
+		shown.append(info.node)
+	for node in shown:
+		if node != null and node.is_visible_in_tree():
+			end = maxf(end, node.get_global_rect().end.x)
+	return Vector2(icon_rect.position.x, end)
 
 
 func set_warning(text:String= "") -> void:
@@ -378,8 +454,22 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		var location: Control = %HeaderContent
 		if p.location == 1:
 			location = current_body_container
-		location.add_child(editor_node)
-		_style_field(editor_node, p.get('display_info', {}).get('dialogue', false))
+		# What sits in location: the field, or the holder of the line's body editor.
+		var placed: Control = editor_node
+		if field_list[-1].inline_when_fits and editor_node is TextEdit:
+			_body_text_holder = Control.new()
+			_body_text_holder.size_flags_horizontal = SIZE_EXPAND_FILL
+			_body_text_holder.add_child(editor_node)
+			placed = _body_text_holder
+		location.add_child(placed)
+		var is_dialogue: bool = p.get('display_info', {}).get('dialogue', false)
+		_style_field(editor_node, is_dialogue)
+		if is_dialogue and p.location == 0:
+			_header_dialogue_field = editor_node
+		if placed == _body_text_holder:
+			_body_text_holder.resized.connect(_layout_body_text)
+			editor_node.text_changed.connect(_layout_body_text)
+			editor_node.minimum_size_changed.connect(_layout_body_text)
 
 		# Some things need to be called AFTER the field is added to the tree
 		if editor_node is DialogicVisualEditorField:
@@ -413,8 +503,8 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			left_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			left_label.add_theme_color_override('font_color', resource.event_color.lerp(get_theme_color("font_color", "Editor"), 0.8))
 			location.add_child(left_label)
-			left_label.modulate.a = NON_DIALOGUE_OPACITY
-			location.move_child(left_label, editor_node.get_index())
+			_style_field(left_label, false)
+			location.move_child(left_label, placed.get_index())
 
 		if !p.get('right_text', '').is_empty():
 			right_label = Label.new()
@@ -422,8 +512,8 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			right_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			right_label.add_theme_color_override('font_color', resource.event_color.lerp(get_theme_color("font_color", "Editor"), 0.8))
 			location.add_child(right_label)
-			right_label.modulate.a = NON_DIALOGUE_OPACITY
-			location.move_child(right_label, editor_node.get_index()+1)
+			_style_field(right_label, false)
+			location.move_child(right_label, placed.get_index()+1)
 
 		### --------------------------------------------------------------------
 		### 5. REGISTER CONDITION
@@ -441,6 +531,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			%Body.visible = false
 
 	update_contain_ui()
+	_apply_header_justify()
 
 	recalculate_field_visibility()
 
@@ -469,6 +560,8 @@ func recalculate_field_visibility() -> void:
 				if p.node != null:
 					p.node.hide()
 	%ToggleBodyVisibilityButton.visible = has_any_enabled_body_content
+	if _body_text_holder:
+		_body_text_holder.visible = _get_body_text_field().visible
 
 
 func set_property(property_name:String, value:Variant) -> void:
@@ -517,20 +610,23 @@ func _on_resource_ui_update_needed() -> void:
 #region FIELD STYLE
 ################################################################################
 
-## Opacity of every field and label that isn't dialogue, so spoken lines stand out.
-const NON_DIALOGUE_OPACITY := 0.75
 ## Opacity of the event-colored tint behind dialogue fields.
 const DIALOGUE_TINT_OPACITY := 0.12
 
+var _dialogue_fields: Array[Control] = []
+var _dimmed_fields: Array[Control] = []
+
 
 ## Dialogue fields (display_info "dialogue") get a tint of the event's color behind them;
-## everything else drops to NON_DIALOGUE_OPACITY. node must be in the tree to read its theme.
+## everything else is dimmed; see _apply_field_style(). node must be in the tree to read its theme.
 func _style_field(node: Control, is_dialogue: bool) -> void:
 	if node == null:
 		return
 	if not is_dialogue:
-		node.modulate.a = NON_DIALOGUE_OPACITY
+		_dimmed_fields.append(node)
+		_apply_field_style()
 		return
+	_dialogue_fields.append(node)
 	var base := node.get_theme_stylebox("normal")
 	var tint: StyleBoxFlat
 	if base is StyleBoxFlat:
@@ -546,6 +642,36 @@ func _style_field(node: Control, is_dialogue: bool) -> void:
 	var hover_tint: StyleBoxFlat = tint.duplicate()
 	hover_tint.bg_color.a = DIALOGUE_TINT_OPACITY * 1.5
 	node.add_theme_stylebox_override("hover", hover_tint)
+	_apply_field_style()
+
+
+## The font settings: dialogue and non-dialogue opacity, and bold dialogue.
+func _apply_field_style() -> void:
+	for node in _dimmed_fields:
+		node.modulate.a = settings.non_dialogue_opacity
+	for node in _dialogue_fields:
+		node.modulate.a = settings.dialogue_opacity
+		if settings.bold_dialogue:
+			node.add_theme_font_override("font", get_theme_font("bold", "EditorFonts"))
+		else:
+			node.remove_theme_font_override("font")
+
+
+## Whether this block's dialogue hugs the right edge of its row, per the setting for its kind.
+func _hugs_right() -> bool:
+	return settings.choices_right_justified if resource is DialogicChoiceEvent else settings.dialogue_right_justified
+
+
+## A header dialogue field (a choice's text) takes the header's free room and sits at its right
+## end, or follows the fields before it.
+func _apply_header_justify() -> void:
+	if _header_dialogue_field == null:
+		return
+	var hug := _hugs_right()
+	%HeaderContent.size_flags_horizontal = SIZE_EXPAND_FILL if hug else SIZE_FILL
+	_header_dialogue_field.size_flags_horizontal = SIZE_EXPAND | SIZE_SHRINK_END if hug else SIZE_FILL
+	# Expanding too, the collapse button would split the free room with the header.
+	%ToggleChildrenVisibilityButton.size_flags_horizontal = SIZE_SHRINK_END if hug else SIZE_EXPAND | SIZE_SHRINK_END
 
 #endregion
 
@@ -560,11 +686,14 @@ func _style_field(node: Control, is_dialogue: bool) -> void:
 const INLINE_HYSTERESIS := 12.0
 ## Opacity of the header preview of a collapsed line.
 const INLINE_PREVIEW_OPACITY := 0.5
+## Room added past the body line's longest line so it doesn't wrap early, in unscaled pixels.
+const BODY_TEXT_SLACK := 8.0
 
 
 func _create_inline_text(p: Dictionary) -> void:
 	_inline_property = p.name
-	_inline_slot = MarginContainer.new()
+	# A plain Control, laid out by _layout_inline(), so the edit's width never sets the slot's.
+	_inline_slot = Control.new()
 	_inline_slot.size_flags_horizontal = SIZE_EXPAND_FILL
 	_inline_slot.clip_contents = true
 	# After the body toggle, taking the rest of the header: inline the toggle hides, so the line
@@ -579,7 +708,7 @@ func _create_inline_text(p: Dictionary) -> void:
 	field._load_display_info({'placeholder': p.display_info.get('placeholder', '')})
 	field.value_changed.connect(set_property)
 	_inline_edit = field as Node as LineEdit
-	# It fills the slot instead, whose width is the room left in the header.
+	# _layout_inline() sizes it to its text within the slot, whose width is the room left.
 	_inline_edit.expand_to_text_length = false
 	_inline_edit.text_submitted.connect(_on_inline_text_submitted.unbind(1))
 	_inline_slot.add_child(_inline_edit)
@@ -591,6 +720,7 @@ func _create_inline_text(p: Dictionary) -> void:
 	_inline_preview.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_inline_preview.modulate.a = INLINE_PREVIEW_OPACITY
 	_inline_slot.add_child(_inline_preview)
+	_inline_slot.custom_minimum_size.y = _inline_edit.get_combined_minimum_size().y
 
 	text_inline = not "\n" in _get_inline_value()
 	_inline_slot.resized.connect(_update_inline_text)
@@ -625,6 +755,41 @@ func _update_inline_text() -> void:
 	_inline_preview.visible = not text_inline and not expanded
 	_inline_preview.text = text.replace("\n", " ")
 	%Body.visible = expanded and has_any_enabled_body_content
+	_layout_inline()
+
+
+## Sizes the one-line editor to its text, never wider than the slot, at the slot's right edge
+## when _hugs_right(). The collapsed preview fills the slot, aligned the same way.
+func _layout_inline() -> void:
+	var room := _inline_slot.size
+	_inline_slot.custom_minimum_size.y = _inline_edit.get_combined_minimum_size().y
+	var shown := _inline_edit.text if not _inline_edit.text.is_empty() else _inline_edit.placeholder_text
+	# The edit can't be narrower than its minimum, which can pass a very short line.
+	var width := minf(maxf(_get_inline_width(shown), _inline_edit.get_combined_minimum_size().x), room.x)
+	_inline_edit.size = Vector2(width, room.y)
+	_inline_edit.position = Vector2(room.x - width if _hugs_right() else 0.0, 0.0)
+	_inline_preview.position = Vector2.ZERO
+	_inline_preview.size = room
+	_inline_preview.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT if _hugs_right() else HORIZONTAL_ALIGNMENT_LEFT
+
+
+## Sizes the line's body editor to its longest line, never wider than its holder, whose width is
+## the row's; it wraps beyond that. At the holder's right edge when _hugs_right().
+func _layout_body_text() -> void:
+	var field := _get_body_text_field()
+	var room := _body_text_holder.size.x
+	var font := field.get_theme_font("font")
+	var font_size := field.get_theme_font_size("font_size")
+	var longest := 0.0
+	for line in field.text.split("\n"):
+		longest = maxf(longest, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
+	var padding := field.get_theme_stylebox("normal").get_minimum_size().x + BODY_TEXT_SLACK * DialogicUtil.get_editor_scale()
+	var width := minf(longest + padding, room)
+	field.size.x = width
+	field.position = Vector2(room - width if _hugs_right() else 0.0, 0.0)
+	# Its height fits the wrapped text only once its width is set.
+	field.size.y = field.get_combined_minimum_size().y
+	_body_text_holder.custom_minimum_size.y = field.size.y
 
 
 func _get_inline_value() -> String:

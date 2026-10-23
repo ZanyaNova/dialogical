@@ -10,8 +10,6 @@ const WIDTH := 90.0
 ## Map pixels per timeline pixel, vertically. Smaller fits more rows; a timeline taller than
 ## the map at this scale scrolls the map along with the view.
 const MAP_SCALE := 0.125
-## Horizontal step per indent level, in unscaled pixels.
-const INDENT_STEP := 5.0
 ## Empty space kept between the map's edges and its bars, in unscaled pixels.
 const PADDING := 4.0
 ## Gap between stacked bars, in unscaled pixels, so neighbouring rows read apart.
@@ -20,15 +18,13 @@ const BAR_GAP := 1.0
 const MIN_BAR_HEIGHT := 2.0
 ## Corner radius of the bars, in unscaled pixels; clamped to half the bar's height.
 const CORNER_RADIUS := 2.0
-## Narrowest bar, as a fraction of the space right of its indent.
-const MIN_BAR_FRACTION := 0.15
-## Characters of a text event's text that fill the full width; shorter text draws shorter bars.
-const TEXT_CHARS_FULL_WIDTH := 160.0
+## Narrowest bar, in unscaled pixels, so a row with little content still shows.
+const MIN_BAR_WIDTH := 4.0
 ## Bar opacity for unselected rows, and for selected rows, which draw brighter.
 const UNSELECTED_ALPHA := 0.5
 const SELECTED_ALPHA := 1.0
 ## End markers draw as thin bars at this fraction of their parent's opacity and of their height,
-## and at this fraction of the available width.
+## and at this fraction of the map's width.
 const END_MARKER_ALPHA := 0.5
 const END_MARKER_HEIGHT := 0.4
 const END_MARKER_WIDTH := 0.25
@@ -70,31 +66,37 @@ func setup(timeline_area: DialogicTimelineArea, timeline: VBoxContainer) -> void
 	mouse_exited.connect(_set_hovered.bind(false))
 
 
-## The bar for each visible entry of timeline, at map_scale, fitting map_width.
+## The bar for each visible entry of timeline, at map_scale, fitting map_width. A bar spans its
+## row's visible content (DialogicEventBlock.get_content_span()), scaled from the timeline's width.
 ## Hidden entries (collapsed or folded away) get none.
 static func build_bars(timeline: Container, map_width: float, map_scale: float) -> Array[Bar]:
 	var _scale := DialogicUtil.get_editor_scale()
 	var padding := PADDING * _scale
 	var gap := BAR_GAP * _scale
+	var usable := maxf(map_width - 2.0 * padding, 0.0)
+	var to_map := usable / timeline.size.x if timeline.size.x > 0.0 else 0.0
 	var bars: Array[Bar] = []
 	for child in timeline.get_children():
 		var entry := child as DialogicTimelineEntry
 		if entry == null or not entry.visible:
 			continue
-		var x := padding + maxf(entry.current_indent_level, 0) * INDENT_STEP * _scale
-		var available := maxf(map_width - padding - x, 0.0)
 		var y := entry.position.y * map_scale
 		var height := maxf(entry.size.y * map_scale - gap, MIN_BAR_HEIGHT * _scale)
 		var end_marker := entry as DialogicBranchEndBlock
 		if end_marker != null:
+			var x := padding + maxf(entry.current_indent_level, 0) * DialogicEventBlock.indent_size * _scale * to_map
 			var parent_color := end_marker.parent_node.resource.event_color
 			var color := Color(parent_color, parent_color.a * END_MARKER_ALPHA * _alpha(end_marker))
 			var thin := maxf(height * END_MARKER_HEIGHT, 1.0)
-			bars.append(Bar.new(Rect2(x, y + (height - thin) / 2.0, available * END_MARKER_WIDTH, thin), color))
+			bars.append(Bar.new(Rect2(x, y + (height - thin) / 2.0, usable * END_MARKER_WIDTH, thin), color))
 			continue
-		var event_color := entry.resource.event_color
-		var width := available * clampf(_content_fraction(entry, timeline.size.x), MIN_BAR_FRACTION, 1.0)
-		bars.append(Bar.new(Rect2(x, y, width, height), Color(event_color, event_color.a * _alpha(entry))))
+		var block := entry as DialogicEventBlock
+		if block == null:
+			continue
+		var span := block.get_content_span() - Vector2.ONE * timeline.global_position.x
+		var width := maxf((span.y - span.x) * to_map, MIN_BAR_WIDTH * _scale)
+		var event_color := block.resource.event_color
+		bars.append(Bar.new(Rect2(padding + span.x * to_map, y, width, height), Color(event_color, event_color.a * _alpha(block))))
 	return bars
 
 
@@ -120,19 +122,6 @@ static func get_scroll_for_map_y(map_y: float, page: float, max_scroll: float, c
 
 static func _alpha(entry: DialogicTimelineEntry) -> float:
 	return SELECTED_ALPHA if entry.selected else UNSELECTED_ALPHA
-
-
-## A row's content width as a fraction of the timeline's: a text event by its text length,
-## anything else by its header's laid-out width. A folded group bar spans the full width.
-static func _content_fraction(entry: DialogicTimelineEntry, timeline_width: float) -> float:
-	var text_event := entry.resource as DialogicTextEvent
-	if text_event != null:
-		return text_event.text.length() / TEXT_CHARS_FULL_WIDTH
-	var block := entry as DialogicEventBlock
-	if block == null or block.is_group_folded() or timeline_width <= 0.0:
-		return 1.0
-	var header: Control = block.get_node("%HeaderContent")
-	return header.size.x / timeline_width
 
 
 func _draw() -> void:

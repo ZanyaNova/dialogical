@@ -50,6 +50,7 @@ class Row:
 var _timeline_area: DialogicTimelineArea
 var _timeline: VBoxContainer
 var _event_block_scene: PackedScene
+var _settings: DialogicVisualEditorSettings
 ## Shown rows, outermost first.
 var _rows: Array[Row] = []
 # Rows survive while their block stays in context. Keyed by instance id: a freed key poisons
@@ -62,10 +63,12 @@ var _press_armed := false
 var _press_position := Vector2.ZERO
 
 
-func setup(timeline_area: DialogicTimelineArea, timeline: VBoxContainer, event_block_scene: PackedScene) -> void:
+func setup(timeline_area: DialogicTimelineArea, timeline: VBoxContainer, event_block_scene: PackedScene,
+		settings: DialogicVisualEditorSettings) -> void:
 	_timeline_area = timeline_area
 	_timeline = timeline
 	_event_block_scene = event_block_scene
+	_settings = settings
 	_timeline_area.get_v_scroll_bar().value_changed.connect(_queue_refresh.unbind(1))
 	_timeline_area.resized.connect(_queue_refresh)
 
@@ -374,6 +377,7 @@ func _create_copy(row: Row, real: DialogicEventBlock, group_bar_only: bool) -> D
 	var copy: DialogicEventBlock = _event_block_scene.instantiate()
 	copy.resource = real.resource
 	copy.mirror_of = real
+	copy.settings = _settings
 	row.container.add_child(copy)
 	copy.build_editor(true, false)
 	copy.show_as_mirror(group_bar_only)

@@ -5,6 +5,7 @@
 [ext_resource type="Script" uid="uid://b6ka2avnh1u55" path="res://addons/dialogic/Editor/TimelineEditor/VisualEditor/TimelineArea.gd" id="3_sap1x"]
 [ext_resource type="Script" uid="uid://n1knm2ohcehu" path="res://addons/dialogic/Editor/Events/EventBlock/event_right_click_menu.gd" id="4_ugiq6"]
 [ext_resource type="Script" path="res://addons/dialogic/Editor/TimelineEditor/VisualEditor/sticky_headers.gd" id="5_sticky"]
+[ext_resource type="PackedScene" path="res://addons/dialogic/Editor/TimelineEditor/VisualEditor/visual_editor_settings_panel.tscn" id="6_settings"]
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_phyjj"]
 content_margin_top = 10.0
@@ -48,12 +49,17 @@ layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="TimelinePane" type="Control" parent="View"]
+[node name="TimelineRow" type="HBoxContainer" parent="View"]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="TimelineArea" type="ScrollContainer" parent="View/TimelinePane" unique_id=1257416940]
+[node name="TimelinePane" type="Control" parent="View/TimelineRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+
+[node name="TimelineArea" type="ScrollContainer" parent="View/TimelineRow/TimelinePane" unique_id=1257416940]
 unique_name_in_owner = true
 layout_mode = 1
 anchors_preset = 15
@@ -66,18 +72,18 @@ size_flags_vertical = 3
 theme_override_styles/panel = SubResource("StyleBoxEmpty_phyjj")
 script = ExtResource("3_sap1x")
 
-[node name="Timeline" type="VBoxContainer" parent="View/TimelinePane/TimelineArea" unique_id=1887371894]
+[node name="Timeline" type="VBoxContainer" parent="View/TimelineRow/TimelinePane/TimelineArea" unique_id=1887371894]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="EventPopupMenu" type="PopupMenu" parent="View/TimelinePane/TimelineArea" unique_id=1937370098]
+[node name="EventPopupMenu" type="PopupMenu" parent="View/TimelineRow/TimelinePane/TimelineArea" unique_id=1937370098]
 unique_name_in_owner = true
 size = Vector2i(165, 124)
 script = ExtResource("4_ugiq6")
 
-[node name="StickyHeaders" type="VBoxContainer" parent="View/TimelinePane"]
+[node name="StickyHeaders" type="VBoxContainer" parent="View/TimelineRow/TimelinePane"]
 unique_name_in_owner = true
 layout_mode = 1
 anchors_preset = 10
@@ -86,7 +92,12 @@ grow_horizontal = 2
 theme_override_constants/separation = 2
 script = ExtResource("5_sticky")
 
-[connection signal="drag_completed" from="View/TimelinePane/TimelineArea" to="." method="_on_timeline_area_drag_completed"]
-[connection signal="id_pressed" from="View/TimelinePane/TimelineArea/EventPopupMenu" to="." method="_on_event_popup_menu_id_pressed"]
+[node name="SettingsPanel" parent="View/TimelineRow" instance=ExtResource("6_settings")]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[connection signal="drag_completed" from="View/TimelineRow/TimelinePane/TimelineArea" to="." method="_on_timeline_area_drag_completed"]
+[connection signal="id_pressed" from="View/TimelineRow/TimelinePane/TimelineArea/EventPopupMenu" to="." method="_on_event_popup_menu_id_pressed"]
 [connection signal="pressed" from="View/EventPalette/PaletteToggle" to="." method="_on_palette_toggle_pressed"]
 [connection signal="dragged" from="View" to="." method="_on_palette_dragged"]

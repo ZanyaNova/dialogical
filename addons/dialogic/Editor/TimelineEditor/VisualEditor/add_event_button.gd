@@ -12,6 +12,8 @@ extends Button
 @export var event_sorting_index: int = 0
 @export var resource: DialogicEvent
 @export var dialogic_color_name := ""
+## Injected by the visual editor; previews keep the defaults.
+var settings := DialogicVisualEditorSettings.new()
 
 
 func _ready() -> void:
@@ -31,6 +33,7 @@ func _ready() -> void:
 	theme.set_stylebox("panel", "TooltipPanel", tooltip_box)
 
 	apply_base_button_style()
+	settings.changed.connect(_on_settings_changed)
 
 
 func apply_base_button_style() -> void:
@@ -57,24 +60,41 @@ func set_color(color:Color) -> void:
 
 
 func toggle_name(on:= false) -> void:
+	%IconTexture.visible = not on
 	if not on:
-		# A flat block of the event's color the size of a timeline icon, as the icon looks there.
+		# The icon fills a block the size of a timeline icon, as %IconTexture fills %IconPanel there.
 		text = ""
-		var _scale := DialogicUtil.get_editor_scale()
-		custom_minimum_size = Vector2.ONE * DialogicUtil.EVENT_ICON_SIZE * _scale
-		var style := StyleBoxFlat.new()
-		style.bg_color = resource.event_color
-		style.set_corner_radius_all(int(5 * _scale))
-		add_theme_stylebox_override("normal", style)
-		var hover_style: StyleBoxFlat = style.duplicate()
-		hover_style.bg_color = resource.event_color.lightened(0.2)
-		add_theme_stylebox_override("hover", hover_style)
-		add_theme_stylebox_override("pressed", hover_style)
+		icon = null
+		custom_minimum_size = Vector2.ONE * DialogicUtil.EVENT_ICON_SIZE * DialogicUtil.get_editor_scale()
+		%IconTexture.texture = event_icon
+		_apply_icon_block_style()
 	else:
 		text = visible_name
+		icon = event_icon
 		custom_minimum_size = Vector2(get_theme_font("font", "Label").get_string_size(text).x+35,30) * DialogicUtil.get_editor_scale()
 		remove_theme_stylebox_override("pressed")
 		apply_base_button_style()
+
+
+## The collapsed look: a block of the event's color behind the icon, or, without icon
+## backgrounds (DialogicVisualEditorSettings.icon_backgrounds), the icon itself in that color.
+func _apply_icon_block_style() -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = resource.event_color if settings.icon_backgrounds else Color.TRANSPARENT
+	style.set_corner_radius_all(int(5 * DialogicUtil.get_editor_scale()))
+	add_theme_stylebox_override("normal", style)
+	var hover_style: StyleBoxFlat = style.duplicate()
+	hover_style.bg_color = resource.event_color.lightened(0.2)
+	if not settings.icon_backgrounds:
+		hover_style.bg_color.a = 0.2
+	add_theme_stylebox_override("hover", hover_style)
+	add_theme_stylebox_override("pressed", hover_style)
+	%IconTexture.modulate = Color.WHITE if settings.icon_backgrounds else resource.event_color
+
+
+func _on_settings_changed() -> void:
+	if %IconTexture.visible:
+		_apply_icon_block_style()
 
 
 func _on_button_down() -> void:

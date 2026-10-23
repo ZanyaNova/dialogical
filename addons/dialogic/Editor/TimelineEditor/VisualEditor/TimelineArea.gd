@@ -18,11 +18,12 @@ const AUTO_SCROLL_MAX_SPEED := 1200.0
 
 ## Thickness of the hierarchy lines linking headers to their contents, in unscaled pixels.
 const LINE_WIDTH := 3.0
-## Opacity of a hierarchy line while its event isn't selected.
-const UNSELECTED_LINE_ALPHA := 0.4
 ## Group lines stay fainter than their members' lines in both states, so a choice's own line
 ## reads apart from its group's. The unselected value also tints the group bar pill.
 const UNSELECTED_GROUP_LINE_ALPHA := 0.25
+## Unselected group lines scale with the line opacity setting by this fraction of it, which keeps
+## UNSELECTED_GROUP_LINE_ALPHA at the setting's default of 0.4.
+const UNSELECTED_GROUP_LINE_FRACTION := UNSELECTED_GROUP_LINE_ALPHA / 0.4
 const SELECTED_GROUP_LINE_ALPHA := 0.6
 ## Radius of the bend where a hierarchy line turns into its end stroke, in unscaled pixels.
 const CORNER_RADIUS := 6.0
@@ -88,6 +89,8 @@ class DragOpenedSection:
 var sticky_headers: DialogicStickyHeaders = null
 ## Stands in for the vertical scroll bar; null in previews.
 var minimap: DialogicTimelineMinimap = null
+## Injected by the visual editor through set_settings(); previews keep the defaults.
+var settings := DialogicVisualEditorSettings.new()
 
 var drag_type: DragTypes = DragTypes.NOTHING
 var drag_data: Variant
@@ -126,6 +129,22 @@ func _ready() -> void:
 	# This prevents the view to turn black if you are editing this scene in Godot
 	if find_parent("EditorView"):
 		%TimelineArea.get_theme_color("background_color", "CodeEdit")
+
+
+func set_settings(visual_settings: DialogicVisualEditorSettings) -> void:
+	settings = visual_settings
+	settings.changed.connect(_apply_settings)
+	_apply_settings()
+
+
+## Minimap or scroll bar, row spacing, and line opacity.
+func _apply_settings() -> void:
+	var _scale := DialogicUtil.get_editor_scale()
+	minimap.visible = settings.minimap
+	vertical_scroll_mode = SCROLL_MODE_SHOW_NEVER if settings.minimap else SCROLL_MODE_AUTO
+	offset_right = -DialogicTimelineMinimap.WIDTH * _scale if settings.minimap else 0.0
+	%Timeline.add_theme_constant_override("separation", int(settings.row_spacing * _scale))
+	queue_redraw()
 
 
 #region EVENT DRAGGING
@@ -380,7 +399,7 @@ func _draw() -> void:
 
 
 func _line_color(event_color: Color, selected: bool) -> Color:
-	return event_color if selected else Color(event_color, event_color.a * UNSELECTED_LINE_ALPHA)
+	return event_color if selected else Color(event_color, event_color.a * settings.line_opacity)
 
 
 ## The line from a group bar down past its last member's end marker, ending in a branch stroke.
@@ -389,7 +408,7 @@ func _draw_group_line(starter: DialogicEventBlock, line_width: float) -> void:
 	var origin: Vector2 = starter.get_node("%GroupBar").get_line_origin() - global_position
 	var bottom_y := group_end.global_position.y + group_end.size.y - line_width - global_position.y
 	var event_color := starter.resource.event_color
-	var alpha := SELECTED_GROUP_LINE_ALPHA if starter.is_group_selected() else UNSELECTED_GROUP_LINE_ALPHA
+	var alpha := SELECTED_GROUP_LINE_ALPHA if starter.is_group_selected() else settings.line_opacity * UNSELECTED_GROUP_LINE_FRACTION
 	var color := Color(event_color, event_color.a * alpha)
 	_draw_hierarchy_line(origin, bottom_y, BRANCH_STROKE_LENGTH * DialogicUtil.get_editor_scale(), line_width, color)
 
@@ -432,16 +451,15 @@ func _draw_round_cap(end: Vector2, direction: Vector2, width: float, color: Colo
 ################################################################################
 
 ## Puts the minimap where the vertical scroll bar was, beside this area. The wheel still scrolls.
+## _apply_settings() hides it and brings the scroll bar back when the minimap setting is off.
 func _add_minimap() -> void:
-	vertical_scroll_mode = SCROLL_MODE_SHOW_NEVER
-	var width := DialogicTimelineMinimap.WIDTH * DialogicUtil.get_editor_scale()
 	minimap = DialogicTimelineMinimap.new()
 	minimap.name = "Minimap"
 	minimap.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	minimap.offset_left = -width
+	minimap.offset_left = -DialogicTimelineMinimap.WIDTH * DialogicUtil.get_editor_scale()
 	get_parent().add_child.call_deferred(minimap)
 	minimap.setup(self, %Timeline)
-	offset_right = -width
+	_apply_settings()
 
 #endregion
 

@@ -38,6 +38,14 @@ func _register() -> void:
 		self,
 		editors_manager.ButtonPlacement.TOOLBAR_MAIN)
 	play_timeline_button.pressed.connect(play_timeline)
+
+	var settings_button: Button = editors_manager.add_button(
+		get_theme_icon("Tools", "EditorIcons"),
+		"",
+		"Visual editor settings",
+		self,
+		editors_manager.ButtonPlacement.TOOLBAR_MAIN)
+	settings_button.pressed.connect(%VisualEditor.toggle_settings_panel)
 	#play_timeline_button.tooltip_text = "Play the current timeline (CTRL+F5)"
 	#if OS.get_name() == "macOS":
 		#play_timeline_button.tooltip_text = "Play the current timeline (Command+B)"
