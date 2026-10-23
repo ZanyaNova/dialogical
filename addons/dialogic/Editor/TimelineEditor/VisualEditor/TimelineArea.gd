@@ -29,8 +29,9 @@ const CORNER_SEGMENTS := 6
 const BRANCH_STROKE_LENGTH := 100.0
 ## Thickness of the line marking where a dragged event will drop, in unscaled pixels.
 const DROP_LINE_WIDTH := 1.5
-## Seconds a drag must hover a sticky row before the timeline scrolls to that row's header.
-const STICKY_REVEAL_DWELL := 0.4
+## Seconds a drag must hover a sticky row before the timeline scrolls to that row's header, or a
+## collapsed branch or folded group before it opens.
+const DRAG_DWELL := 0.4
 
 
 ## The entry a drop point is over, and which half of it.
@@ -47,6 +48,39 @@ class DropHit:
 		entry = hit_entry
 		lower_half = is_lower_half
 
+	func is_same_target(other: DropHit) -> bool:
+		return other != null and entry == other.entry and from_sticky_row == other.from_sticky_row \
+				and sticky_group_bar == other.sticky_group_bar
+
+
+## A collapsed branch or folded group a drag opened by hovering it. It closes again once the
+## drag leaves it, unless the drop lands inside.
+class DragOpenedSection:
+	var block: DialogicEventBlock
+	## Unfolded block's group rather than expanded its branch.
+	var is_group: bool
+
+	func _init(opened_block: DialogicEventBlock, opened_group: bool) -> void:
+		block = opened_block
+		is_group = opened_group
+
+	## Whether the entry at index is the header or anything down to the last entry.
+	func spans(index: int) -> bool:
+		return index >= block.get_index() and index <= _get_last_entry().get_index()
+
+	## Whether a drop at %Timeline index lands inside, below the header.
+	func holds_drop(index: int) -> bool:
+		return index > block.get_index() and index <= _get_last_entry().get_index()
+
+	func close() -> void:
+		if is_group:
+			block.set_group_folded(true)
+		else:
+			block.set_collapsed(true)
+
+	func _get_last_entry() -> DialogicTimelineEntry:
+		return block.get_group_end() if is_group else block.end_node
+
 ## Set by the visual editor; null in previews, which have no sticky rows.
 var sticky_headers: DialogicStickyHeaders = null
 
@@ -60,11 +94,16 @@ var dragging := false
 var drag_to_position_updated := false
 # scroll_vertical is an int; slow speeds would truncate to zero without carrying the fraction.
 var _auto_scroll_remainder := 0.0
-# The sticky row a drag is hovering, and for how long.
-var _dwell_entry: DialogicTimelineEntry = null
-var _dwell_group_bar := false
+# What a drag is hovering that reacts to a dwell, and for how long.
+var _dwell_hit: DropHit = null
 var _dwell_time := 0.0
 var _drop_on_sticky_row := false
+# Sections this drag opened, outermost first. Each opened while hovering inside the one before.
+var _drag_opened: Array[DragOpenedSection] = []
+# The entry that was under the mouse when sections above it closed, and its global y then.
+# Layout catches up a frame later, when the scroll is corrected to put the entry back.
+var _scroll_anchor: DialogicTimelineEntry = null
+var _scroll_anchor_y := 0.0
 
 
 signal drag_completed(type, index, data)
@@ -105,6 +144,10 @@ func _process(delta:float) -> void:
 	if !dragging:
 		return
 
+	if _scroll_anchor:
+		scroll_vertical += int(_scroll_anchor.global_position.y - _scroll_anchor_y)
+		_scroll_anchor = null
+
 	var mouse := get_global_mouse_position()
 	_auto_scroll(delta, mouse)
 
@@ -112,7 +155,8 @@ func _process(delta:float) -> void:
 	_drop_on_sticky_row = hit != null and hit.from_sticky_row
 	if sticky_headers:
 		sticky_headers.show_drop_line(hit.line_y if _drop_on_sticky_row else NAN)
-	_dwell_on_sticky_row(delta, hit)
+	_close_left_sections(hit)
+	_dwell(delta, hit)
 	if hit:
 		drag_to_position = get_drop_index(hit.entry, hit.lower_half)
 		queue_redraw()
@@ -135,10 +179,17 @@ func _process(delta:float) -> void:
 func finish_dragging() -> void:
 	dragging = false
 	_drop_on_sticky_row = false
-	_dwell_entry = null
+	_dwell_hit = null
+	_scroll_anchor = null
 	if sticky_headers:
 		sticky_headers.show_drop_line(NAN)
-	if drag_to_position_updated and get_global_rect().has_point(get_global_mouse_position()):
+	var dropped := drag_to_position_updated and get_global_rect().has_point(get_global_mouse_position())
+	# Innermost first; indexes don't change until the drop is applied.
+	for i in range(_drag_opened.size() - 1, -1, -1):
+		if not dropped or not _drag_opened[i].holds_drop(drag_to_position):
+			_drag_opened[i].close()
+	_drag_opened.clear()
+	if dropped:
 		drag_completed.emit(drag_type, drag_to_position, drag_data)
 	else:
 		drag_canceled.emit()
@@ -175,21 +226,53 @@ static func get_drop_index(entry: DialogicTimelineEntry, lower_half: bool) -> in
 	return entry.get_index()
 
 
-## Hovering one sticky row for STICKY_REVEAL_DWELL scrolls the timeline to its header.
-func _dwell_on_sticky_row(delta: float, hit: DropHit) -> void:
-	if hit == null or not hit.from_sticky_row:
-		_dwell_entry = null
+## Hovering one target for DRAG_DWELL acts on it: a sticky row scrolls the timeline to its header,
+## a collapsed branch or folded group opens. A starter whose branch is also collapsed opens its
+## group first, then its branch after a second dwell.
+func _dwell(delta: float, hit: DropHit) -> void:
+	if hit == null or not (hit.from_sticky_row or _opens_on_dwell(hit.entry)):
+		_dwell_hit = null
 		return
-	# A group's starter has two rows, its bar and its header, so both identify the row.
-	if hit.entry != _dwell_entry or hit.sticky_group_bar != _dwell_group_bar:
-		_dwell_entry = hit.entry
-		_dwell_group_bar = hit.sticky_group_bar
+	if not hit.is_same_target(_dwell_hit):
+		_dwell_hit = hit
 		_dwell_time = 0.0
 		return
 	_dwell_time += delta
-	if _dwell_time >= STICKY_REVEAL_DWELL:
-		sticky_headers.reveal(hit.entry as DialogicEventBlock)
-		_dwell_entry = null
+	if _dwell_time < DRAG_DWELL:
+		return
+	_dwell_hit = null
+	var block := hit.entry as DialogicEventBlock
+	if hit.from_sticky_row:
+		sticky_headers.reveal(block)
+	elif block.is_group_folded():
+		block.set_group_folded(false)
+		_drag_opened.append(DragOpenedSection.new(block, true))
+	else:
+		block.set_collapsed(false)
+		_drag_opened.append(DragOpenedSection.new(block, false))
+
+
+## A collapsed branch or folded group, unless it is being dragged.
+func _opens_on_dwell(entry: DialogicTimelineEntry) -> bool:
+	var block := entry as DialogicEventBlock
+	if block == null or drag_type == DragTypes.EXISTING_EVENTS and block in drag_data:
+		return false
+	return block.is_group_folded() or block.end_node != null and block.collapsed
+
+
+## Closes the opened sections the mouse has left, innermost first. Over a gap nothing changes.
+## Closing a section above the mouse pulls the content under it up, so the scroll follows.
+func _close_left_sections(hit: DropHit) -> void:
+	if hit == null:
+		return
+	var index := hit.entry.get_index()
+	var closed := false
+	while not _drag_opened.is_empty() and not _drag_opened[-1].spans(index):
+		_drag_opened.pop_back().close()
+		closed = true
+	if closed:
+		_scroll_anchor = hit.entry
+		_scroll_anchor_y = hit.entry.global_position.y
 
 
 ## Scrolls while the mouse is near or past the top or bottom edge, faster the deeper it is.
