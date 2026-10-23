@@ -20,11 +20,32 @@ theme_override_constants/margin_right = 5
 theme_override_constants/margin_bottom = 5
 script = ExtResource("1_8smxc")
 
-[node name="View" type="HSplitContainer" parent="." unique_id=1893392013]
+[node name="View" type="HBoxContainer" parent="." unique_id=1893392013]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 theme = ExtResource("2_x0fhp")
+
+[node name="EventPalette" type="VBoxContainer" parent="View"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="PaletteToggle" type="Button" parent="View/EventPalette"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 0
+flat = true
+
+[node name="PaletteScroll" type="ScrollContainer" parent="View/EventPalette" unique_id=269152096]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="EventContainer" type="VBoxContainer" parent="View/EventPalette/PaletteScroll" unique_id=151696986]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
 
 [node name="TimelinePane" type="Control" parent="View"]
 layout_mode = 2
@@ -64,19 +85,6 @@ grow_horizontal = 2
 theme_override_constants/separation = 2
 script = ExtResource("5_sticky")
 
-[node name="RightSidebar" type="ScrollContainer" parent="View" unique_id=269152096]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(50, 0)
-layout_mode = 2
-size_flags_stretch_ratio = 0.2
-horizontal_scroll_mode = 0
-
-[node name="EventContainer" type="VBoxContainer" parent="View/RightSidebar" unique_id=151696986]
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-size_flags_stretch_ratio = 0.2
-
 [connection signal="drag_completed" from="View/TimelinePane/TimelineArea" to="." method="_on_timeline_area_drag_completed"]
 [connection signal="id_pressed" from="View/TimelinePane/TimelineArea/EventPopupMenu" to="." method="_on_event_popup_menu_id_pressed"]
-[connection signal="resized" from="View/RightSidebar" to="." method="_on_right_sidebar_resized"]
+[connection signal="pressed" from="View/EventPalette/PaletteToggle" to="." method="_on_palette_toggle_pressed"]

@@ -9,7 +9,11 @@ extends Container
 var TimelineUndoRedo := UndoRedo.new()
 @onready var timeline_editor := get_parent().get_parent()
 var event_node
-var sidebar_collapsed := false
+## Whether the event palette shows only icons. Saved per user under PALETTE_COLLAPSED_SETTING.
+var palette_collapsed := true
+const PALETTE_COLLAPSED_SETTING := "dialogic/editor/event_palette_collapsed"
+## Width of the expanded event palette, in unscaled pixels.
+const PALETTE_EXPANDED_WIDTH := 200.0
 
 ################## SIGNALS #####################################################
 ################################################################################
@@ -23,7 +27,6 @@ signal timeline_loaded
 var _batches := []
 var _building_timeline := false
 var _cancel_loading := false
-var _initialized := false
 
 ################## TIMELINE EVENT MANAGEMENT ###################################
 ################################################################################
@@ -193,14 +196,7 @@ func _ready() -> void:
 	timeline_editor.editors_manager.sidebar.content_item_activated.connect(_on_content_item_clicked)
 	%Timeline.child_order_changed.connect(update_content_list)
 
-	var editor_scale := DialogicUtil.get_editor_scale()
-	%RightSidebar.size.x = DialogicUtil.get_editor_setting("dialogic/editor/right_sidebar_width", 200 * editor_scale)
-	$View.split_offset = -DialogicUtil.get_editor_setting("dialogic/editor/right_sidebar_width", 200 * editor_scale)
-	sidebar_collapsed = DialogicUtil.get_editor_setting("dialogic/editor/right_sidebar_collapsed", false)
-
 	load_event_buttons()
-	_on_right_sidebar_resized()
-	_initialized = true
 
 	TimelineUndoRedo.version_changed.connect(_on_undoredo_changed)
 
@@ -210,15 +206,15 @@ func _on_undoredo_changed() -> void:
 
 
 func load_event_buttons() -> void:
-	sidebar_collapsed = DialogicUtil.get_editor_setting("dialogic/editor/right_sidebar_collapsed", false)
+	palette_collapsed = DialogicUtil.get_editor_setting(PALETTE_COLLAPSED_SETTING, true)
 
 	# Clear previous event buttons
-	for child in %RightSidebar.get_child(0).get_children():
+	for child in %EventContainer.get_children():
 		if child is FlowContainer:
 			for button in child.get_children():
 				button.queue_free()
 
-	for child in %RightSidebar.get_child(0).get_children():
+	for child in %EventContainer.get_children():
 		child.get_parent().remove_child(child)
 		child.queue_free()
 
@@ -271,10 +267,9 @@ func load_event_buttons() -> void:
 			section.add_child(button_container)
 
 			sections[event_resource.event_category] = button_container
-			%RightSidebar.get_child(0).add_child(section, true)
+			%EventContainer.add_child(section, true)
 
 		sections[event_resource.event_category].add_child(button)
-		button.toggle_name(!sidebar_collapsed)
 
 		# Sort event button
 		while event_resource.event_sorting_index < sections[event_resource.event_category].get_child(max(0, button.get_index()-1)).resource.event_sorting_index:
@@ -286,14 +281,11 @@ func load_event_buttons() -> void:
 
 	var i := 0
 	for section_name in sections_order:
-		if %RightSidebar.get_child(0).has_node(section_name):
-			%RightSidebar.get_child(0).move_child(%RightSidebar.get_child(0).get_node(section_name), i)
+		if %EventContainer.has_node(section_name):
+			%EventContainer.move_child(%EventContainer.get_node(section_name), i)
 			i += 1
 
-	# Resize RightSidebar
-	%RightSidebar.custom_minimum_size.x = 50 * DialogicUtil.get_editor_scale()
-
-	_on_right_sidebar_resized()
+	_apply_palette_collapsed()
 #endregion
 
 
@@ -1142,48 +1134,28 @@ func play_from_here(index:=-1) -> void:
 	timeline_editor.play_timeline(index)
 
 
-func _on_right_sidebar_resized() -> void:
-	var _scale := DialogicUtil.get_editor_scale()
-
-	if %RightSidebar.size.x < 160 * _scale and (not sidebar_collapsed or not _initialized):
-		sidebar_collapsed = true
-
-		for section in %RightSidebar.get_node('EventContainer').get_children():
-
-			for con in section.get_children():
-
-				if con.get_child_count() == 0:
-					continue
-
-				if con.get_child(0) is Label:
-					con.get_child(0).hide()
-
-				elif con.get_child(0) is Button:
-
-					for button in con.get_children():
-						button.toggle_name(false)
+func _on_palette_toggle_pressed() -> void:
+	palette_collapsed = not palette_collapsed
+	DialogicUtil.set_editor_setting(PALETTE_COLLAPSED_SETTING, palette_collapsed)
+	_apply_palette_collapsed()
 
 
-	elif %RightSidebar.size.x > 160 * _scale and (sidebar_collapsed or not _initialized):
-		sidebar_collapsed = false
-
-		for section in %RightSidebar.get_node('EventContainer').get_children():
-
-			for con in section.get_children():
-
-				if con.get_child_count() == 0:
-					continue
-
-				if con.get_child(0) is Label:
-					con.get_child(0).show()
-
-				elif con.get_child(0) is Button:
-					for button in con.get_children():
-						button.toggle_name(true)
-
-	if _initialized:
-		DialogicUtil.set_editor_setting("dialogic/editor/right_sidebar_width", %RightSidebar.size.x)
-		DialogicUtil.set_editor_setting("dialogic/editor/right_sidebar_collapsed", sidebar_collapsed)
+## Collapsed, each event is its icon on a block of its color, named by its tooltip. Expanded adds
+## names and section titles.
+func _apply_palette_collapsed() -> void:
+	%PaletteToggle.icon = get_theme_icon("Forward" if palette_collapsed else "Back", "EditorIcons")
+	%PaletteToggle.tooltip_text = "Show event names" if palette_collapsed else "Hide event names"
+	%EventPalette.custom_minimum_size.x = 0.0 if palette_collapsed \
+			else PALETTE_EXPANDED_WIDTH * DialogicUtil.get_editor_scale()
+	for section in %EventContainer.get_children():
+		for con in section.get_children():
+			if con.get_child_count() == 0:
+				continue
+			if con.get_child(0) is Label:
+				con.get_child(0).visible = not palette_collapsed
+			elif con.get_child(0) is Button:
+				for button in con.get_children():
+					button.toggle_name(not palette_collapsed)
 
 #endregion
 
