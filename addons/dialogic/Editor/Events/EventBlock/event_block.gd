@@ -45,7 +45,7 @@ var group_members: Array[DialogicEventBlock] = []
 var group_folded := false
 
 ## CONSTANTS
-const icon_size := 28
+const icon_size := DialogicUtil.EVENT_ICON_SIZE
 const indent_size := 22
 
 ## STATE
@@ -95,7 +95,7 @@ func initialize_ui() -> void:
 	%IconPanel.self_modulate = resource.event_color
 
 	# Event Icon
-	%IconTexture.texture = resource._get_icon()
+	%IconTexture.texture = DialogicUtil.get_event_icon(resource)
 
 	%IconPanel.custom_minimum_size = Vector2(icon_size, icon_size) * _scale
 	%IconTexture.custom_minimum_size = %IconPanel.custom_minimum_size
@@ -261,7 +261,7 @@ func _draw() -> void:
 		for i:DialogicEvent in contained_events:
 			if i is DialogicEndBranchEvent: continue
 			draw_style_box(stylebox, Rect2(start_pos+offset, Vector2(25,25)))
-			draw_texture_rect(i._get_icon(), Rect2(start_pos+offset, Vector2(25,25)), false, get_theme_color("font_placeholder_color", "Editor").lerp(i.event_color, 0.5))
+			draw_texture_rect(DialogicUtil.get_event_icon(i), Rect2(start_pos+offset, Vector2(25,25)), false, get_theme_color("font_placeholder_color", "Editor").lerp(i.event_color, 0.5))
 			offset += Vector2(28, 0)
 
 #endregion
@@ -379,6 +379,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		if p.location == 1:
 			location = current_body_container
 		location.add_child(editor_node)
+		_style_field(editor_node, p.get('display_info', {}).get('dialogue', false))
 
 		# Some things need to be called AFTER the field is added to the tree
 		if editor_node is DialogicVisualEditorField:
@@ -412,6 +413,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			left_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			left_label.add_theme_color_override('font_color', resource.event_color.lerp(get_theme_color("font_color", "Editor"), 0.8))
 			location.add_child(left_label)
+			left_label.modulate.a = NON_DIALOGUE_OPACITY
 			location.move_child(left_label, editor_node.get_index())
 
 		if !p.get('right_text', '').is_empty():
@@ -420,6 +422,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			right_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			right_label.add_theme_color_override('font_color', resource.event_color.lerp(get_theme_color("font_color", "Editor"), 0.8))
 			location.add_child(right_label)
+			right_label.modulate.a = NON_DIALOGUE_OPACITY
 			location.move_child(right_label, editor_node.get_index()+1)
 
 		### --------------------------------------------------------------------
@@ -511,6 +514,42 @@ func _on_resource_ui_update_needed() -> void:
 	recalculate_field_visibility()
 
 
+#region FIELD STYLE
+################################################################################
+
+## Opacity of every field and label that isn't dialogue, so spoken lines stand out.
+const NON_DIALOGUE_OPACITY := 0.75
+## Opacity of the event-colored tint behind dialogue fields.
+const DIALOGUE_TINT_OPACITY := 0.12
+
+
+## Dialogue fields (display_info "dialogue") get a tint of the event's color behind them;
+## everything else drops to NON_DIALOGUE_OPACITY. node must be in the tree to read its theme.
+func _style_field(node: Control, is_dialogue: bool) -> void:
+	if node == null:
+		return
+	if not is_dialogue:
+		node.modulate.a = NON_DIALOGUE_OPACITY
+		return
+	var base := node.get_theme_stylebox("normal")
+	var tint: StyleBoxFlat
+	if base is StyleBoxFlat:
+		tint = base.duplicate()
+	else:
+		tint = StyleBoxFlat.new()
+		for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+			tint.set_content_margin(side, base.get_content_margin(side))
+		tint.set_corner_radius_all(int(DialogicUtil.FIELD_CORNER_RADIUS * DialogicUtil.get_editor_scale()))
+	tint.bg_color = Color(resource.event_color, DIALOGUE_TINT_OPACITY)
+	node.add_theme_stylebox_override("normal", tint)
+	# The theme's hover box has no tint, so hovering would drop it.
+	var hover_tint: StyleBoxFlat = tint.duplicate()
+	hover_tint.bg_color.a = DIALOGUE_TINT_OPACITY * 1.5
+	node.add_theme_stylebox_override("hover", hover_tint)
+
+#endregion
+
+
 #region INLINE TEXT
 ################################################################################
 # A body edit with inline_when_fits (the line of a text event) moves into the header while it
@@ -544,6 +583,7 @@ func _create_inline_text(p: Dictionary) -> void:
 	_inline_edit.expand_to_text_length = false
 	_inline_edit.text_submitted.connect(_on_inline_text_submitted.unbind(1))
 	_inline_slot.add_child(_inline_edit)
+	_style_field(_inline_edit, p.display_info.get('dialogue', false))
 
 	_inline_preview = Label.new()
 	_inline_preview.clip_text = true

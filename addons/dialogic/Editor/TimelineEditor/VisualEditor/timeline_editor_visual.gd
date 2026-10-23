@@ -14,8 +14,12 @@ var palette_collapsed := true
 const PALETTE_COLLAPSED_SETTING := "dialogic/editor/event_palette_collapsed"
 ## Per-user collapsed branches and folded groups, by timeline path. See _save_fold_state().
 const FOLD_STATE_SETTING := "dialogic/editor/timeline_fold_state"
-## Width of the expanded event palette, in unscaled pixels.
-const PALETTE_EXPANDED_WIDTH := 200.0
+## The palette's split offset, dragged and saved per user separately for each mode, so icons can
+## sit two wide while names keep their own width.
+const PALETTE_COLLAPSED_OFFSET_SETTING := "dialogic/editor/event_palette_offset_collapsed"
+const PALETTE_EXPANDED_OFFSET_SETTING := "dialogic/editor/event_palette_offset_expanded"
+## Split offset of the expanded palette before it was ever dragged, in unscaled pixels.
+const PALETTE_EXPANDED_DEFAULT_OFFSET := 150.0
 
 ################## SIGNALS #####################################################
 ################################################################################
@@ -246,7 +250,7 @@ func load_event_buttons() -> void:
 		button.resource = event_resource
 		button.visible_name = event_resource.event_name
 		button.tooltip_text = event_resource.event_name + "\n" + event_resource.event_description
-		button.event_icon = event_resource._get_icon()
+		button.event_icon = DialogicUtil.get_event_icon(event_resource)
 		button.set_color(event_resource.event_color)
 		button.dialogic_color_name = event_resource.dialogic_color_name
 		button.event_sorting_index = event_resource.event_sorting_index
@@ -1179,6 +1183,14 @@ func play_from_here(index:=-1) -> void:
 	timeline_editor.play_timeline(index)
 
 
+func _on_palette_dragged(offset: int) -> void:
+	DialogicUtil.set_editor_setting(_get_palette_offset_setting(), offset)
+
+
+func _get_palette_offset_setting() -> String:
+	return PALETTE_COLLAPSED_OFFSET_SETTING if palette_collapsed else PALETTE_EXPANDED_OFFSET_SETTING
+
+
 func _on_palette_toggle_pressed() -> void:
 	palette_collapsed = not palette_collapsed
 	DialogicUtil.set_editor_setting(PALETTE_COLLAPSED_SETTING, palette_collapsed)
@@ -1190,8 +1202,8 @@ func _on_palette_toggle_pressed() -> void:
 func _apply_palette_collapsed() -> void:
 	%PaletteToggle.icon = get_theme_icon("Forward" if palette_collapsed else "Back", "EditorIcons")
 	%PaletteToggle.tooltip_text = "Show event names" if palette_collapsed else "Hide event names"
-	%EventPalette.custom_minimum_size.x = 0.0 if palette_collapsed \
-			else PALETTE_EXPANDED_WIDTH * DialogicUtil.get_editor_scale()
+	$View.split_offset = DialogicUtil.get_editor_setting(_get_palette_offset_setting(),
+			0.0 if palette_collapsed else PALETTE_EXPANDED_DEFAULT_OFFSET * DialogicUtil.get_editor_scale())
 	for section in %EventContainer.get_children():
 		for con in section.get_children():
 			if con.get_child_count() == 0:

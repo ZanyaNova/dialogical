@@ -187,7 +187,7 @@ func _get_property_original_translation(property:String) -> String:
 ################################################################################
 
 func build_event_editor() -> void:
-	add_header_edit("text", ValueType.SINGLELINE_TEXT, {'autofocus':true})
+	add_header_edit("text", ValueType.SINGLELINE_TEXT, {'autofocus':true, 'dialogue':true})
 	add_body_edit("", ValueType.LABEL, {"text":"Condition:"})
 	add_body_edit("_has_condition", ValueType.BOOL_BUTTON, {"editor_icon":["Add", "EditorIcons"], "tooltip":"Add Condition"}, "not _has_condition")
 	add_body_edit("condition", ValueType.CONDITION, {}, "_has_condition")

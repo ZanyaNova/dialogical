@@ -20,11 +20,12 @@ theme_override_constants/margin_right = 5
 theme_override_constants/margin_bottom = 5
 script = ExtResource("1_8smxc")
 
-[node name="View" type="HBoxContainer" parent="." unique_id=1893392013]
+[node name="View" type="HSplitContainer" parent="." unique_id=1893392013]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 theme = ExtResource("2_x0fhp")
+theme_override_constants/separation = 16
 
 [node name="EventPalette" type="VBoxContainer" parent="View"]
 unique_name_in_owner = true
@@ -88,3 +89,4 @@ script = ExtResource("5_sticky")
 [connection signal="drag_completed" from="View/TimelinePane/TimelineArea" to="." method="_on_timeline_area_drag_completed"]
 [connection signal="id_pressed" from="View/TimelinePane/TimelineArea/EventPopupMenu" to="." method="_on_event_popup_menu_id_pressed"]
 [connection signal="pressed" from="View/EventPalette/PaletteToggle" to="." method="_on_palette_toggle_pressed"]
+[connection signal="dragged" from="View" to="." method="_on_palette_dragged"]

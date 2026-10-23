@@ -5,7 +5,7 @@ var parent_resource: DialogicChoiceEvent = null
 
 func refresh() -> void:
 	if parent_resource is DialogicChoiceEvent:
-		_style_add_button(parent_resource)
+		DialogicUtil.style_add_event_button($AddChoice, parent_resource)
 		show()
 		if len(parent_resource.text) > 12:
 			$Label.text = "End of choice ("+parent_resource.text.substr(0,12)+"...)"
@@ -13,18 +13,6 @@ func refresh() -> void:
 			$Label.text = "End of choice ("+parent_resource.text+")"
 	else:
 		hide()
-
-
-## "+" plus the choice icon, tinted with the event colour: dimmed until hovered.
-func _style_add_button(choice: DialogicChoiceEvent) -> void:
-	var button: Button = $AddChoice
-	button.icon = choice._get_icon()
-	var dim := Color(choice.event_color, 0.5)
-	for state: String in ["normal", "pressed", "focus"]:
-		button.add_theme_color_override("font_%s_color" % state, dim)
-		button.add_theme_color_override("icon_%s_color" % state, dim)
-	button.add_theme_color_override("font_hover_color", choice.event_color)
-	button.add_theme_color_override("icon_hover_color", choice.event_color)
 
 
 func _on_add_choice_pressed() -> void:

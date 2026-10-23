@@ -58,17 +58,22 @@ func set_color(color:Color) -> void:
 
 func toggle_name(on:= false) -> void:
 	if not on:
+		# A flat block of the event's color the size of a timeline icon, as the icon looks there.
 		text = ""
-		custom_minimum_size = Vector2(40, 40) * DialogicUtil.get_editor_scale()
-		var style := get_theme_stylebox("normal", "Button")
-		style.bg_color = style.border_color.darkened(0.2)
+		var _scale := DialogicUtil.get_editor_scale()
+		custom_minimum_size = Vector2.ONE * DialogicUtil.EVENT_ICON_SIZE * _scale
+		var style := StyleBoxFlat.new()
+		style.bg_color = resource.event_color
+		style.set_corner_radius_all(int(5 * _scale))
 		add_theme_stylebox_override("normal", style)
-		style = get_theme_stylebox("hover", "Button")
-		style.bg_color = style.border_color
-		add_theme_stylebox_override("hover", style)
+		var hover_style: StyleBoxFlat = style.duplicate()
+		hover_style.bg_color = resource.event_color.lightened(0.2)
+		add_theme_stylebox_override("hover", hover_style)
+		add_theme_stylebox_override("pressed", hover_style)
 	else:
 		text = visible_name
 		custom_minimum_size = Vector2(get_theme_font("font", "Label").get_string_size(text).x+35,30) * DialogicUtil.get_editor_scale()
+		remove_theme_stylebox_override("pressed")
 		apply_base_button_style()
 
 

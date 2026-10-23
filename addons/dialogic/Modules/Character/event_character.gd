@@ -385,7 +385,7 @@ func build_event_editor() -> void:
 			'file_extension' 	: '.dch',
 			'mode'				: 2,
 			'suggestions_func' 	: get_character_suggestions,
-			'icon' 				: load("res://addons/dialogic/Editor/Images/Resources/character.svg"),
+			'display_func'		: DialogicUtil.get_character_label,
 			'autofocus'			: true})
 
 	add_header_edit('set_portrait', ValueType.BOOL_BUTTON,

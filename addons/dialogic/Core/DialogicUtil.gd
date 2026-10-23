@@ -6,6 +6,77 @@ class_name DialogicUtil
 
 #region EDITOR
 
+## Fraction of an event icon's box left empty on each side once its visible pixels are fitted in.
+const EVENT_ICON_PADDING := 0.12
+## Pixel size SVG event icons are rasterized at before cropping; enough for any editor scale.
+const EVENT_ICON_RESOLUTION := 128
+## Side of an event icon's box in the timeline, in unscaled pixels.
+const EVENT_ICON_SIZE := 28
+## Corner radius of event entry fields and dropdowns, in unscaled pixels.
+const FIELD_CORNER_RADIUS := 6
+## Opacity of an add-event button until hovered.
+const ADD_BUTTON_IDLE_OPACITY := 0.5
+
+# Normalized event icons by source file: one image pass per icon per editor session.
+static var _event_icons: Dictionary[String, Texture2D] = {}
+
+
+## event's icon cropped to its visible pixels and re-padded by EVENT_ICON_PADDING, so every icon
+## fills its box alike however much margin it was drawn with. Icons without a file pass through.
+static func get_event_icon(event: DialogicEvent) -> Texture2D:
+	var icon: Texture2D = event._get_icon()
+	if icon == null or icon.resource_path.is_empty():
+		return icon
+	if not _event_icons.has(icon.resource_path):
+		_event_icons[icon.resource_path] = _pad_to_content(icon)
+	return _event_icons[icon.resource_path]
+
+
+## Makes button a quiet "+ icon" button that adds event's kind: its icon at the timeline's icon
+## size, in its color, dimmed until hovered.
+static func style_add_event_button(button: Button, event: DialogicEvent) -> void:
+	var icon_side := EVENT_ICON_SIZE * get_editor_scale()
+	button.text = "+"
+	button.icon = get_event_icon(event)
+	button.expand_icon = true
+	button.custom_minimum_size.y = icon_side
+	button.add_theme_constant_override("icon_max_width", int(icon_side))
+	var idle := Color(event.event_color, ADD_BUTTON_IDLE_OPACITY)
+	for state: String in ["normal", "pressed", "focus"]:
+		button.add_theme_color_override("font_%s_color" % state, idle)
+		button.add_theme_color_override("icon_%s_color" % state, idle)
+	button.add_theme_color_override("font_hover_color", event.event_color)
+	button.add_theme_color_override("icon_hover_color", event.event_color)
+
+
+static func _pad_to_content(icon: Texture2D) -> Texture2D:
+	var image := _get_icon_image(icon)
+	if image == null:
+		return icon
+	if image.is_compressed():
+		image.decompress()
+	image.convert(Image.FORMAT_RGBA8)
+	var used := image.get_used_rect()
+	if used.size.x == 0 or used.size.y == 0:
+		return icon
+	var side := ceili(maxi(used.size.x, used.size.y) / (1.0 - 2.0 * EVENT_ICON_PADDING))
+	var padded := Image.create_empty(side, side, false, Image.FORMAT_RGBA8)
+	padded.blit_rect(image, used, (Vector2i(side, side) - used.size) / 2)
+	return ImageTexture.create_from_image(padded)
+
+
+## An SVG is rasterized afresh at EVENT_ICON_RESOLUTION, since its import is often a few dozen
+## pixels and cropping that would blur at editor scale. Other icons use their imported image.
+static func _get_icon_image(icon: Texture2D) -> Image:
+	if icon.resource_path.get_extension() != "svg":
+		return icon.get_image()
+	var image := Image.new()
+	var svg_scale := float(EVENT_ICON_RESOLUTION) / maxf(icon.get_width(), icon.get_height())
+	if image.load_svg_from_buffer(FileAccess.get_file_as_bytes(icon.resource_path), svg_scale) != OK:
+		return icon.get_image()
+	return image
+
+
 ## This method should be used instead of EditorInterface.get_editor_scale(), because if you use that
 ## it will run perfectly fine from the editor, but crash when the game is exported.
 static func get_editor_scale() -> float:
@@ -638,10 +709,17 @@ static func str_to_hash_set(source: String) -> Dictionary:
 #endregion
 
 
+## The name a character identifier shows in editor fields: its display_name, or the identifier
+## when it has none or names no character.
+static func get_character_label(identifier: String) -> String:
+	var character := DialogicResourceUtil.get_resource_from_identifier(identifier, "dch") as DialogicCharacter
+	if character == null or character.display_name.is_empty():
+		return identifier
+	return character.display_name
+
+
 static func get_character_suggestions(search_text:String, current_value:DialogicCharacter = null, allow_none := true, allow_all:= false, editor_node:Node = null) -> Dictionary:
 	var suggestions := {}
-
-	var icon := load("res://addons/dialogic/Editor/Images/Resources/character.svg")
 
 	if allow_none and current_value:
 		suggestions['(No one)'] = {'value':'', 'editor_icon':["GuiRadioUnchecked", "EditorIcons"]}
@@ -664,14 +742,25 @@ static func get_character_suggestions(search_text:String, current_value:Dialogic
 
 		recent_characters.reverse()
 		for character in recent_characters:
-			if character and not character.get_character_name() in suggestions:
-				suggestions[character.get_character_name()] = {'value': character.get_character_name(), 'tooltip': character.resource_path, 'icon': icon.duplicate()}
+			if character:
+				_add_character_suggestion(suggestions, character.get_character_name(), character.resource_path)
 
 	var character_directory := DialogicResourceUtil.get_character_directory()
 	for resource in character_directory.keys():
-		suggestions[resource] = {'value': resource, 'tooltip': character_directory[resource], 'icon': icon}
+		_add_character_suggestion(suggestions, resource, character_directory[resource])
 
 	return suggestions
+
+
+## Lists the character under its name; a name two characters share also shows the identifier.
+static func _add_character_suggestion(suggestions: Dictionary, identifier: String, path: String) -> void:
+	for existing: Dictionary in suggestions.values():
+		if existing.get('value') == identifier:
+			return
+	var label := get_character_label(identifier)
+	if label in suggestions:
+		label = "%s (%s)" % [label, identifier]
+	suggestions[label] = {'value': identifier, 'tooltip': path}
 
 
 static func get_portrait_suggestions(search_text:String, character:DialogicCharacter, allow_empty := false, empty_text := "Don't Change", allow_anything:=false) -> Dictionary:

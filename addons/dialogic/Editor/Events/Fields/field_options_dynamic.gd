@@ -13,6 +13,8 @@ var collapse_when_empty := false
 var valid_file_drop_extension := ""
 var suggestions_func: Callable
 var validation_func: Callable
+## Turns a stored value into the text shown, e.g. a character identifier into its name.
+var display_func: Callable
 
 var resource_icon: Texture = null:
 	get:
@@ -45,6 +47,8 @@ func _set_value(value:Variant) -> void:
 	if value == null or value.is_empty():
 		%Search.text = empty_text
 		update_error_tooltip('')
+	elif display_func.is_valid():
+		%Search.text = display_func.call(str(value))
 	else:
 		match mode:
 			Modes.PRETTY_PATH:
@@ -65,6 +69,7 @@ func _load_display_info(info:Dictionary) -> void:
 	collapse_when_empty = info.get('collapse_when_empty', false)
 	suggestions_func = info.get('suggestions_func', suggestions_func)
 	validation_func = info.get('validation_func', validation_func)
+	display_func = info.get('display_func', display_func)
 	empty_text = info.get('empty_text', '')
 	placeholder_text = info.get('placeholder', 'Select Resource')
 	mode = info.get("mode", 0)

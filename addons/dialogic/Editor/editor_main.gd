@@ -1,9 +1,6 @@
 @tool
 extends Control
 
-## Corner radius of event entry fields and dropdowns, before editor scaling.
-const FIELD_CORNER_RADIUS := 6
-
 ## Editor root node. Most editor functionality is handled by EditorsManager node!
 
 var plugin_reference: EditorPlugin = null
@@ -163,7 +160,7 @@ func update_theme_additions() -> void:
 	edit_panel.content_margin_right = 5 * edit_scale
 	edit_panel.content_margin_top = 2 * edit_scale
 	edit_panel.content_margin_bottom = 2 * edit_scale
-	edit_panel.set_corner_radius_all(int(FIELD_CORNER_RADIUS * edit_scale))
+	edit_panel.set_corner_radius_all(int(DialogicUtil.FIELD_CORNER_RADIUS * edit_scale))
 	new_theme.set_stylebox("panel", "DialogicEventEdit", edit_panel)
 	new_theme.set_stylebox("normal", "DialogicEventEdit", edit_panel)
 
