@@ -212,7 +212,9 @@ func set_indent(indent: int) -> void:
 
 
 func post_indent_update() -> void:
-	%ToggleChildrenVisibilityButton.visible = end_node and contained_events
+	# A sticky copy has no end node of its own; it shows the button while its block has one.
+	var has_contents: bool = end_node and contained_events or mirror_of and mirror_of.end_node
+	%ToggleChildrenVisibilityButton.visible = has_contents
 	update_contain_ui()
 
 
@@ -495,6 +497,9 @@ func _on_resource_ui_update_needed() -> void:
 ################################################################################
 
 func _on_collapse_toggled(toggled:bool) -> void:
+	# A sticky copy's button is handled by DialogicStickyHeaders, which collapses the real branch.
+	if mirror_of:
+		return
 	collapsed = toggled
 	var timeline_editor: Node = find_parent("VisualEditor")
 	if (timeline_editor != null):
@@ -528,6 +533,10 @@ func get_group_bar() -> DialogicGroupBar:
 	return %GroupBar
 
 
+func get_collapse_button() -> Button:
+	return %ToggleChildrenVisibilityButton
+
+
 ## Turns this block into a sticky-row copy of mirror_of: its header, or only its group bar.
 func show_as_mirror(group_bar_only: bool) -> void:
 	_on_ToggleBodyVisibility_toggled(false)
@@ -536,6 +545,8 @@ func show_as_mirror(group_bar_only: bool) -> void:
 		group_members = mirror_of.group_members
 		update_group_bar()
 		%PanelIndent.hide()
+	# Rows only show open branches, so the button offers collapsing.
+	%ToggleChildrenVisibilityButton.icon = get_theme_icon("CollapseTree", "EditorIcons")
 	set_indent(mirror_of.current_indent_level)
 
 

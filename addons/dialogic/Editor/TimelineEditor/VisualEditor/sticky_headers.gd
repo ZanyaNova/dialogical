@@ -21,6 +21,11 @@ const SHADOW_OPACITY := 0.20
 const DROP_LINE_WIDTH := DialogicTimelineArea.DROP_LINE_WIDTH
 ## Background gap between the last row and the shadow, in unscaled pixels.
 const BOTTOM_MARGIN := 2.0
+## Opacity of the spoken-line preview after a row's header.
+const PREVIEW_OPACITY := 0.4
+## Gap between a row's header and its preview, and after the preview, in unscaled pixels.
+const PREVIEW_MARGIN := 12.0
+const PREVIEW_SEPARATOR := "  ·  "
 
 ## One sticky row. A branch row shows branch's header, after its group's pill when it is a
 ## grouped event. A group row shows only the pill of starter's group, for when the run's own
@@ -33,6 +38,9 @@ class Row:
 	var container: HBoxContainer
 	var header_copy: DialogicEventBlock
 	var bar_copy: DialogicEventBlock
+	## On a branch row: draws preview_text, the branch's lines scrolled under the rows.
+	var preview: Control
+	var preview_text := ""
 
 	func _init(branch_block: DialogicEventBlock, group_starter: DialogicEventBlock) -> void:
 		branch = branch_block
@@ -81,11 +89,14 @@ func refresh() -> void:
 			- (scroll_bar.size.x if scroll_bar.visible else 0.0)
 	# The rows cover what is under them, so the context is that of the first entry below them.
 	# One retry settles it: the new rows' height decides which entry that is.
+	var top_entry: DialogicTimelineEntry = null
 	for _pass in 2:
 		var stack_bottom := _timeline_area.global_position.y + get_stack_height()
-		_apply(_get_context(_get_top_entry(stack_bottom), stack_bottom))
+		top_entry = _get_top_entry(stack_bottom)
+		_apply(_get_context(top_entry, stack_bottom))
 		if is_equal_approx(stack_bottom, _timeline_area.global_position.y + get_stack_height()):
 			break
+	_update_previews(top_entry)
 	queue_redraw()
 
 
@@ -282,10 +293,81 @@ func _create_row(branch: DialogicEventBlock, starter: DialogicEventBlock) -> Row
 		row.header_copy = _create_copy(row, branch, false)
 		row.header_copy.content_changed.connect(branch.refresh_from_resource)
 		row.header_copy.gui_input.connect(_on_part_gui_input.bind(row, false))
+		row.header_copy.get_collapse_button().toggled.connect(_on_header_collapse_toggled.bind(row))
+		row.header_copy.size_flags_horizontal = SIZE_SHRINK_BEGIN
 		# Beside a pill the header follows it rather than sitting at its own indent.
 		if starter:
 			row.header_copy.set_indent(0)
+		row.preview = Control.new()
+		row.preview.size_flags_horizontal = SIZE_EXPAND_FILL
+		row.preview.mouse_filter = MOUSE_FILTER_IGNORE
+		row.preview.clip_contents = true
+		row.preview.draw.connect(_draw_preview.bind(row))
+		row.container.add_child(row.preview)
 	return row
+
+
+## Each branch row previews the lines spoken directly inside its branch that have scrolled under
+## the rows: those before the next row's block, or before top_entry for the innermost row.
+func _update_previews(top_entry: DialogicTimelineEntry) -> void:
+	for i in _rows.size():
+		var row := _rows[i]
+		if row.preview == null:
+			continue
+		var limit := top_entry.get_index()
+		if i + 1 < _rows.size():
+			var next := _rows[i + 1]
+			limit = (next.branch if next.branch else next.starter).get_index()
+		var lines := PackedStringArray()
+		for index in range(row.branch.get_index() + 1, limit):
+			var entry := _timeline.get_child(index) as DialogicTimelineEntry
+			if entry.parent_block == row.branch and entry.resource is DialogicTextEvent:
+				lines.append(get_spoken_line(entry.resource))
+		row.preview_text = PREVIEW_SEPARATOR.join(lines)
+		row.preview.queue_redraw()
+
+
+## "Speaker: line" on one line, or just the line when no one speaks it.
+static func get_spoken_line(text_event: DialogicTextEvent) -> String:
+	var line := text_event.text.replace("\n", " ").strip_edges()
+	var character := text_event.character
+	if character == null:
+		return line
+	var speaker := character.display_name if not character.display_name.is_empty() \
+			else character.get_character_name()
+	return "%s: %s" % [speaker, line]
+
+
+## The end of text that fits in width, led by an ellipsis when its start is cut.
+static func fit_from_right(text: String, font: Font, font_size: int, width: float) -> String:
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= width:
+		return text
+	# The fewest leading characters to cut so the rest fits.
+	var low := 1
+	var high := text.length()
+	while low < high:
+		var cut := (low + high) / 2
+		var rest := "…" + text.substr(cut)
+		if font.get_string_size(rest, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x <= width:
+			high = cut
+		else:
+			low = cut + 1
+	return "…" + text.substr(low) if low < text.length() else ""
+
+
+## Right-aligned, so the newest line stays in view and older ones give way on the left.
+func _draw_preview(row: Row) -> void:
+	if row.preview_text.is_empty():
+		return
+	var margin := PREVIEW_MARGIN * DialogicUtil.get_editor_scale()
+	var width := row.preview.size.x - margin * 2.0
+	var font := get_theme_font("font", "Label")
+	var font_size := get_theme_font_size("font_size", "Label")
+	var text := fit_from_right(row.preview_text, font, font_size, width)
+	var color := get_theme_color("font_color", "Editor")
+	color.a = PREVIEW_OPACITY
+	var baseline := (row.preview.size.y + font.get_ascent(font_size) - font.get_descent(font_size)) / 2.0
+	row.preview.draw_string(font, Vector2(margin, baseline), text, HORIZONTAL_ALIGNMENT_RIGHT, width, font_size, color)
 
 
 func _create_copy(row: Row, real: DialogicEventBlock, group_bar_only: bool) -> DialogicEventBlock:
@@ -323,6 +405,10 @@ func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
 
 func _on_pill_fold_toggled(_folded: bool, row: Row) -> void:
 	_close_and_reveal(row, true)
+
+
+func _on_header_collapse_toggled(_collapsed: bool, row: Row) -> void:
+	_close_and_reveal(row, false)
 
 
 func _close_and_reveal(row: Row, on_pill: bool) -> void:
