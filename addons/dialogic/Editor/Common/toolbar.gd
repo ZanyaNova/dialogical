@@ -25,3 +25,10 @@ func add_button(icon: Texture, label:String, tooltip: String, placement:int) -> 
 	button.size_flags_vertical = Control.SIZE_FILL
 	%CustomButtons.add_child(button)
 	return button
+
+
+## Puts an editor's own control, such as a title, among the toolbar buttons.
+func add_control(control: Control) -> void:
+	if control.get_parent():
+		control.get_parent().remove_child(control)
+	%CustomButtons.add_child(control)

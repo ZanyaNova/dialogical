@@ -1,8 +1,7 @@
-[gd_scene load_steps=11 format=3 uid="uid://crce0na84rhfd"]
+[gd_scene format=3 uid="uid://crce0na84rhfd"]
 
 [ext_resource type="Script" uid="uid://x21vral0xsxy" path="res://addons/dialogic/Editor/TimelineEditor/timeline_editor.gd" id="1_4aceh"]
 [ext_resource type="PackedScene" uid="uid://ysqbusmy0qma" path="res://addons/dialogic/Editor/TimelineEditor/VisualEditor/timeline_editor_visual.tscn" id="2_qs7vc"]
-[ext_resource type="PackedScene" uid="uid://dbpkta2tjsqim" path="res://addons/dialogic/Editor/Common/hint_tooltip_icon.tscn" id="2_yqd26"]
 [ext_resource type="PackedScene" uid="uid://defdeav8rli6o" path="res://addons/dialogic/Editor/TimelineEditor/TextEditor/timeline_editor_text.tscn" id="3_up2bn"]
 [ext_resource type="Texture2D" uid="uid://bymlbr4o2m3jc" path="res://addons/dialogic/Editor/Images/Toolbar/add-timeline.svg" id="5_u2118"]
 [ext_resource type="Script" uid="uid://b35hvsvrvjjl4" path="res://addons/dialogic/Editor/TimelineEditor/shortcut_popup.gd" id="6_rfuk0"]
@@ -71,48 +70,6 @@ anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
 
-[node name="HBox" type="HBoxContainer" parent="VBox" unique_id=1260141226]
-layout_mode = 2
-
-[node name="TimelineName" type="Label" parent="VBox/HBox" unique_id=622508015]
-unique_name_in_owner = true
-layout_mode = 2
-theme_type_variation = &"DialogicTitle"
-text = "Cool Name"
-
-[node name="NameTooltip" parent="VBox/HBox" unique_id=1349061077 instance=ExtResource("2_yqd26")]
-layout_mode = 2
-tooltip_text = "This unique identifier is based on the file name. You can change it in the Reference Manager.
-This is what you should use in a jump event to reference this timeline.
-
-You can also use this name in Dialogic.start()."
-texture = null
-hint_text = "This unique identifier is based on the file name. You can change it in the Reference Manager.
-This is what you should use in a jump event to reference this timeline.
-
-You can also use this name in Dialogic.start()."
-
-[node name="SwitchEditorMode" type="Button" parent="VBox/HBox" unique_id=603937071]
-unique_name_in_owner = true
-custom_minimum_size = Vector2(200, 0)
-layout_mode = 2
-size_flags_horizontal = 10
-size_flags_vertical = 4
-tooltip_text = "Switch between Text Editor and Visual Editor"
-text = "Text editor"
-
-[node name="Shortcuts" type="Button" parent="VBox/HBox" unique_id=2100210955]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 8
-tooltip_text = "Shortcuts"
-
-[node name="VisualSettings" type="Button" parent="VBox/HBox"]
-unique_name_in_owner = true
-layout_mode = 2
-size_flags_horizontal = 8
-tooltip_text = "Visual editor settings"
-
 [node name="VisualEditor" parent="VBox" unique_id=180379404 instance=ExtResource("2_qs7vc")]
 unique_name_in_owner = true
 layout_mode = 2
@@ -122,9 +79,20 @@ theme_override_constants/margin_top = 0
 theme_override_constants/margin_right = 0
 theme_override_constants/margin_bottom = 0
 
-[node name="TextEditor" parent="VBox" unique_id=549665443 instance=ExtResource("3_up2bn")]
+[node name="TextModeRow" type="HBoxContainer" parent="VBox"]
 unique_name_in_owner = true
 layout_mode = 2
+size_flags_vertical = 3
+
+[node name="TextModeBarSlot" type="VBoxContainer" parent="VBox/TextModeRow"]
+unique_name_in_owner = true
+layout_mode = 2
+alignment = 2
+
+[node name="TextEditor" parent="VBox/TextModeRow" unique_id=549665443 instance=ExtResource("3_up2bn")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
 size_flags_vertical = 3
 
 [node name="SearchReplaceSection" type="PanelContainer" parent="VBox" unique_id=1281623941]
@@ -216,6 +184,18 @@ step = 0.001
 [node name="ProgressLabel" type="Label" parent="VBox/ProgressSection" unique_id=47735292]
 unique_name_in_owner = true
 layout_mode = 2
+
+[node name="TimelineName" type="Label" parent="."]
+unique_name_in_owner = true
+modulate = Color(1, 1, 1, 0.5)
+layout_mode = 0
+mouse_filter = 0
+tooltip_text = "This unique identifier is based on the file name. You can change it in the Reference Manager.
+This is what you should use in a jump event to reference this timeline.
+
+You can also use this name in Dialogic.start()."
+text = "Cool Name"
+vertical_alignment = 1
 
 [node name="NoTimelineScreen" type="PanelContainer" parent="." unique_id=946023967]
 layout_mode = 1

@@ -8,6 +8,10 @@ enum EditorMode {VISUAL, TEXT}
 
 var current_editor_mode := EditorMode.VISUAL
 var play_timeline_button: Button = null
+## The timeline's identifier, moved into the Dialogic toolbar left of play_timeline_button.
+@onready var timeline_title: Label = %TimelineName
+## Mode switch, settings and shortcuts; _show_editor_mode() moves it into the active mode's slot.
+var mode_bar: DialogicTimelineModeBar = null
 
 
 ## Overwrite. Register to the editor manager in here.
@@ -30,6 +34,10 @@ func _register() -> void:
 	add_timeline_button.shortcut.events[0].ctrl_pressed = true
 	add_timeline_button.shortcut.events[0].command_or_control_autoremap = true
 
+	# Added first, so the title sits left of the play button.
+	editors_manager.toolbar.add_control(timeline_title)
+	visibility_changed.connect(_update_title)
+
 	# play timeline button
 	play_timeline_button = editors_manager.add_button(
 		get_theme_icon("PlayScene", "EditorIcons"),
@@ -47,18 +55,11 @@ func _register() -> void:
 
 	current_editor_mode = DialogicUtil.get_editor_setting('timeline_editor_mode', 0)
 
-	match current_editor_mode:
-		EditorMode.VISUAL:
-			%VisualEditor.show()
-			%TextEditor.hide()
-			%SwitchEditorMode.text = "Text Editor"
-		EditorMode.TEXT:
-			%VisualEditor.hide()
-			%TextEditor.show()
-			%SwitchEditorMode.text = "Visual Editor"
+	_show_editor_mode()
 
 	$NoTimelineScreen.show()
 	play_timeline_button.disabled = true
+	_update_title()
 
 
 func _get_title() -> String:
@@ -79,8 +80,8 @@ func _open_resource(resource:Resource) -> void:
 		EditorMode.TEXT:
 			%TextEditor.load_timeline(current_resource)
 	$NoTimelineScreen.hide()
-	%TimelineName.text = current_resource.get_identifier()
 	play_timeline_button.disabled = false
+	_update_title()
 
 
 ## If this editor supports editing resources, save them here (overwrite in subclass)
@@ -130,32 +131,56 @@ func toggle_editor_mode() -> void:
 				%VisualEditor.cancel_loading()
 			else:
 				%VisualEditor.save_timeline()
-			%VisualEditor.hide()
-			%TextEditor.show()
+			_show_editor_mode()
 			%TextEditor.load_timeline(current_resource)
-			%SwitchEditorMode.text = "Visual Editor"
 			_on_search_text_changed(%Search.text)
 		EditorMode.TEXT:
 			_on_search_text_changed.bind("")
 			current_editor_mode = EditorMode.VISUAL
 			%TextEditor.save_timeline()
-			%TextEditor.hide()
 			%VisualEditor.load_timeline(current_resource)
-			%VisualEditor.show()
-			%SwitchEditorMode.text = "Text Editor"
+			_show_editor_mode()
 			if not %VisualEditor.timeline_loaded.is_connected(_on_search_text_changed):
 				%VisualEditor.timeline_loaded.connect(_on_search_text_changed.bind(%Search.text), CONNECT_ONE_SHOT)
 	DialogicUtil.set_editor_setting('timeline_editor_mode', current_editor_mode)
 
 
+## Shows the current mode's editor and moves mode_bar into its slot: the palette's bottom in visual
+## mode, a column of the palette's width beside the text editor in text mode.
+func _show_editor_mode() -> void:
+	var is_visual := current_editor_mode == EditorMode.VISUAL
+	if not is_visual and %VisualEditor.visible:
+		# Read before hiding: a hidden palette has no width.
+		%TextModeBarSlot.custom_minimum_size.x = %VisualEditor.mode_bar_slot.size.x
+	%VisualEditor.visible = is_visual
+	%TextModeRow.visible = not is_visual
+	%TextEditor.visible = not is_visual
+	var slot: Control = %VisualEditor.mode_bar_slot if is_visual else %TextModeBarSlot
+	if mode_bar.get_parent():
+		mode_bar.get_parent().remove_child(mode_bar)
+	slot.add_child(mode_bar)
+	mode_bar.show_mode(is_visual)
+
+
+## The title shows only beside this editor, like the toolbar buttons, and marks unsaved changes.
+func _update_title() -> void:
+	timeline_title.visible = visible and current_resource != null
+	if current_resource == null:
+		return
+	var unsaved := current_resource_state == ResourceStates.UNSAVED
+	timeline_title.text = current_resource.get_identifier() + ("(*)" if unsaved else "")
+
+
 func _on_resource_unsaved() -> void:
 	if current_resource:
 		current_resource.set_meta("timeline_not_saved", true)
+	_update_title()
 
 
 func _on_resource_saved() -> void:
 	if current_resource:
 		current_resource.set_meta("timeline_not_saved", false)
+	_update_title()
 
 
 func new_timeline(path:String) -> void:
@@ -208,20 +233,11 @@ func _ready() -> void:
 
 	$NoTimelineScreen.add_theme_stylebox_override("panel", get_theme_stylebox("Background", "EditorStyles"))
 
-	# switch editor mode button
-	%SwitchEditorMode.text = "Text editor"
-	%SwitchEditorMode.icon = get_theme_icon("ArrowRight", "EditorIcons")
-	%SwitchEditorMode.pressed.connect(toggle_editor_mode)
-	%SwitchEditorMode.custom_minimum_size.x = 200 * DialogicUtil.get_editor_scale()
-
-	%Shortcuts.icon = get_theme_icon("InputEventShortcut", "EditorIcons")
-	%Shortcuts.pressed.connect(%ShortcutsPanel.open)
-
-	# The settings shape only the visual editor, so the button shows only beside it.
-	%VisualSettings.icon = load("res://addons/dialogic/Editor/Images/Toolbar/visual-settings.svg")
-	%VisualSettings.pressed.connect(%VisualEditor.toggle_settings_panel)
-	%VisualEditor.visibility_changed.connect(func() -> void: %VisualSettings.visible = %VisualEditor.visible)
-	%VisualSettings.visible = %VisualEditor.visible
+	mode_bar = DialogicTimelineModeBar.new_from_scene()
+	mode_bar.mode_switch_requested.connect(toggle_editor_mode)
+	mode_bar.settings_requested.connect(%VisualEditor.toggle_settings_panel)
+	mode_bar.shortcuts_requested.connect(%ShortcutsPanel.open)
+	_show_editor_mode()
 
 	%SearchClose.icon = get_theme_icon("Close", "EditorIcons")
 	%SearchUp.icon = get_theme_icon("MoveUp", "EditorIcons")
@@ -254,6 +270,7 @@ func _clear() -> void:
 			%TextEditor.clear_timeline()
 	$NoTimelineScreen.show()
 	play_timeline_button.disabled = true
+	_update_title()
 
 
 func get_current_editor() -> Node:

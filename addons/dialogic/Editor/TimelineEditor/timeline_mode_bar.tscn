@@ -1,0 +1,65 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/dialogic/Editor/TimelineEditor/timeline_mode_bar.gd" id="1_bar"]
+[ext_resource type="Script" path="res://addons/dialogic/Editor/Common/flat_button.gd" id="2_flat"]
+
+[node name="TimelineModeBar" type="VBoxContainer"]
+script = ExtResource("1_bar")
+
+[node name="SwitchMode" type="Button" parent="."]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+script = ExtResource("2_flat")
+
+[node name="SwitchContent" type="HBoxContainer" parent="SwitchMode"]
+unique_name_in_owner = true
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+alignment = 1
+
+[node name="TextGlyph" type="Label" parent="SwitchMode/SwitchContent"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Aa"
+
+[node name="DialogueIcon" type="TextureRect" parent="SwitchMode/SwitchContent"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="PenIcon" type="TextureRect" parent="SwitchMode/SwitchContent"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+mouse_filter = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="Buttons" type="HFlowContainer" parent="."]
+layout_mode = 2
+
+[node name="Settings" type="Button" parent="Buttons"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Visual editor settings"
+icon_alignment = 1
+script = ExtResource("2_flat")
+
+[node name="Shortcuts" type="Button" parent="Buttons"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+tooltip_text = "Shortcuts"
+icon_alignment = 1
+script = ExtResource("2_flat")
