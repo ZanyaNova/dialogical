@@ -26,6 +26,15 @@ var body_was_build := false
 var has_any_enabled_body_content := false
 # Whether contained events (e.g. in choices) are visible
 var collapsed := false
+## Whether the body edit marked inline_when_fits (a text event's line) shows in the header,
+## because it fits there. Otherwise it is in the body, previewed in the header while collapsed.
+var text_inline := false
+
+# The header slot for the inline_when_fits edit: a one-line editor, or a preview of the text.
+var _inline_slot: MarginContainer = null
+var _inline_edit: LineEdit = null
+var _inline_preview: Label = null
+var _inline_property := ""
 
 ## GROUPING (events with wants_to_group, e.g. Choices). Written by indent_events().
 ## The first event of this event's run, or null if it doesn't group.
@@ -298,6 +307,10 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		field_list.append({'node':null, 'location':p.location})
 		if p.has('condition'):
 			field_list[-1]['condition'] = p.condition
+		var shows_inline: bool = p.location == 1 and p.get('display_info', {}).get('inline_when_fits', false)
+		field_list[-1]['inline_when_fits'] = shows_inline
+		if shows_inline and build_header and mirror_of == null:
+			_create_inline_text(p)
 
 		if !build_body and p.location == 1:
 			continue
@@ -384,8 +397,9 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 
 			editor_node.tooltip_text = p.display_info.get('tooltip', '')
 
-			# Apply autofocus
-			if resource.created_by_button and p.display_info.get('autofocus', false):
+			# Apply autofocus; an inline-when-fits field focuses through _focus_text() instead.
+			if resource.created_by_button and p.display_info.get('autofocus', false) \
+					and not field_list[-1].inline_when_fits:
 				editor_node.call_deferred('take_autofocus')
 
 		### --------------------------------------------------------------------
@@ -431,7 +445,11 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 func recalculate_field_visibility() -> void:
 	has_any_enabled_body_content = false
 	for p in field_list:
-		if not p.has("condition") or p.condition.is_empty():
+		# Shown in the header instead, so it neither shows here nor counts as body content.
+		if p.get("inline_when_fits", false) and text_inline:
+			if p.node != null:
+				p.node.hide()
+		elif not p.has("condition") or p.condition.is_empty():
 			if p.node != null:
 				p.node.show()
 			if p.location == 1:
@@ -491,6 +509,142 @@ func _on_resource_ui_update_needed() -> void:
 			else:
 				node_info.node.set_value(resource.get(node_info.property))
 	recalculate_field_visibility()
+
+
+#region INLINE TEXT
+################################################################################
+# A body edit with inline_when_fits (the line of a text event) moves into the header while it
+# fits on one line beside the other header fields, so short lines take one row. It moves back
+# as the block narrows or the line grows, live while typing, carrying focus and caret.
+
+## Leeway before a body line moves back into the header, so a line at the edge doesn't flicker.
+const INLINE_HYSTERESIS := 12.0
+## Opacity of the header preview of a collapsed line.
+const INLINE_PREVIEW_OPACITY := 0.5
+
+
+func _create_inline_text(p: Dictionary) -> void:
+	_inline_property = p.name
+	_inline_slot = MarginContainer.new()
+	_inline_slot.size_flags_horizontal = SIZE_EXPAND_FILL
+	_inline_slot.clip_contents = true
+	# After the body toggle, taking the rest of the header: inline the toggle hides, so the line
+	# follows the other fields; collapsed, the preview follows the toggle.
+	%Header.add_child(_inline_slot)
+	%Header.move_child(_inline_slot, %ToggleBodyVisibilityButton.get_index() + 1)
+
+	# The field scene's root is a LineEdit carrying the DialogicVisualEditorField script.
+	var field: DialogicVisualEditorField = load(FIELD_SCENES[DialogicEvent.ValueType.SINGLELINE_TEXT]).instantiate()
+	field.event_resource = resource
+	field.property_name = _inline_property
+	field._load_display_info({'placeholder': p.display_info.get('placeholder', '')})
+	field.value_changed.connect(set_property)
+	_inline_edit = field as Node as LineEdit
+	# It fills the slot instead, whose width is the room left in the header.
+	_inline_edit.expand_to_text_length = false
+	_inline_edit.text_submitted.connect(_on_inline_text_submitted.unbind(1))
+	_inline_slot.add_child(_inline_edit)
+
+	_inline_preview = Label.new()
+	_inline_preview.clip_text = true
+	_inline_preview.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_inline_preview.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_inline_preview.modulate.a = INLINE_PREVIEW_OPACITY
+	_inline_slot.add_child(_inline_preview)
+
+	text_inline = not "\n" in _get_inline_value()
+	_inline_slot.resized.connect(_update_inline_text)
+	content_changed.connect(_update_inline_text)
+	resource.ui_update_needed.connect(_update_inline_text)
+	if resource.created_by_button and p.display_info.get('autofocus', false):
+		_focus_text.call_deferred(_get_inline_value().length())
+	_update_inline_text()
+
+
+## Moves the line between header and body to match the room it has, then syncs both views.
+func _update_inline_text() -> void:
+	if not _inline_slot.is_inside_tree() or _inline_slot.size.x <= 0.0:
+		return
+	var text := _get_inline_value()
+	var room := _inline_slot.size.x - (0.0 if text_inline else INLINE_HYSTERESIS * DialogicUtil.get_editor_scale())
+	var fits := not "\n" in text and _get_inline_width(text) <= room
+	if fits != text_inline:
+		var caret := _get_text_caret()
+		text_inline = fits
+		recalculate_field_visibility()
+		# Hidden while inline, the body editor missed the edits made in the header.
+		var body_field := _get_body_text_field()
+		if not text_inline and body_field:
+			body_field.text = text
+		if caret >= 0:
+			_focus_text.call_deferred(caret)
+
+	if not _inline_edit.has_focus() and _inline_edit.text != text:
+		_inline_edit.text = text
+	_inline_edit.visible = text_inline
+	_inline_preview.visible = not text_inline and not expanded
+	_inline_preview.text = text.replace("\n", " ")
+	%Body.visible = expanded and has_any_enabled_body_content
+
+
+func _get_inline_value() -> String:
+	return str(resource.get(_inline_property))
+
+
+## Width the one-line editor needs to show text whole, its caret included.
+func _get_inline_width(text: String) -> float:
+	var font := _inline_edit.get_theme_font("font")
+	var font_size := _inline_edit.get_theme_font_size("font_size")
+	var padding := _inline_edit.get_theme_stylebox("normal").get_minimum_size().x
+	return font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x + padding \
+			+ _inline_edit.get_theme_constant("caret_width") + 2.0
+
+
+## The body's editor for the line; null until the body is built.
+func _get_body_text_field() -> TextEdit:
+	for p in field_list:
+		if p.get("inline_when_fits", false):
+			return p.node as TextEdit
+	return null
+
+
+## The caret as an index into the line, in whichever editor has focus; -1 when neither does.
+func _get_text_caret() -> int:
+	if _inline_edit.has_focus():
+		return _inline_edit.caret_column
+	var body_field := _get_body_text_field()
+	if body_field == null or not body_field.has_focus():
+		return -1
+	var caret := body_field.get_caret_column()
+	for line in body_field.get_caret_line():
+		caret += body_field.get_line(line).length() + 1
+	return caret
+
+
+## Focuses whichever editor shows the line, at caret. The body opens if it is closed.
+func _focus_text(caret: int) -> void:
+	if text_inline:
+		_inline_edit.grab_focus()
+		_inline_edit.caret_column = caret
+		return
+	if not expanded:
+		_on_ToggleBodyVisibility_toggled(true)
+	var body_field := _get_body_text_field()
+	if body_field == null:
+		return
+	body_field.grab_focus()
+	var before := _get_inline_value().left(caret)
+	body_field.set_caret_line(before.count("\n"))
+	body_field.set_caret_column(before.length() - before.rfind("\n") - 1)
+
+
+## Enter in the header starts a new line, which only the body editor holds.
+func _on_inline_text_submitted() -> void:
+	var caret := _inline_edit.caret_column
+	set_property(_inline_property, _get_inline_value().insert(caret, "\n"))
+	_focus_text.call_deferred(caret + 1)
+
+#endregion
 
 
 #region SIGNALS
@@ -577,6 +731,8 @@ func _on_ToggleBodyVisibility_toggled(button_pressed:bool) -> void:
 
 	expanded = button_pressed
 	%Body.visible = button_pressed
+	if _inline_slot:
+		_update_inline_text()
 
 
 	await get_tree().process_frame

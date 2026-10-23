@@ -428,7 +428,7 @@ func build_event_editor() -> void:
 			'icon' 				: load("res://addons/dialogic/Editor/Images/Resources/portrait.svg"),
 			'collapse_when_empty': true,},
 			'should_show_portrait_selector()')
-	add_body_edit('text', ValueType.MULTILINE_TEXT, {'autofocus':true})
+	add_body_edit('text', ValueType.MULTILINE_TEXT, {'autofocus':true, 'inline_when_fits':true})
 
 
 func should_show_portrait_selector() -> bool:
