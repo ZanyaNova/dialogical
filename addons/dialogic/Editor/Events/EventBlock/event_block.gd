@@ -39,6 +39,8 @@ var _inline_slot: Control = null
 var _inline_edit: LineEdit = null
 var _inline_preview: Label = null
 var _inline_property := ""
+# Set once the chip hotkey is pressed in the header edit, which can't hold chips.
+var _inline_needs_chips := false
 # Holds the body editor of that line, so its width follows the row, not the editor.
 var _body_text_holder: Control = null
 # The header's dialogue field (a choice's text), which right-justifies like a line.
@@ -738,6 +740,7 @@ func _create_inline_text(p: Dictionary) -> void:
 	# _layout_inline() sizes it to its text within the slot, whose width is the room left.
 	_inline_edit.expand_to_text_length = false
 	_inline_edit.text_submitted.connect(_on_inline_text_submitted.unbind(1))
+	_inline_edit.gui_input.connect(_on_inline_gui_input)
 	_inline_slot.add_child(_inline_edit)
 	_style_field(_inline_edit, p.display_info.get('dialogue', false))
 
@@ -749,7 +752,7 @@ func _create_inline_text(p: Dictionary) -> void:
 	_inline_slot.add_child(_inline_preview)
 	_inline_slot.custom_minimum_size.y = _inline_edit.get_combined_minimum_size().y
 
-	text_inline = not "\n" in _get_inline_value()
+	text_inline = _may_inline(_get_inline_value())
 	_inline_slot.resized.connect(_update_inline_text)
 	content_changed.connect(_update_inline_text)
 	resource.ui_update_needed.connect(_update_inline_text)
@@ -765,7 +768,7 @@ func _update_inline_text() -> void:
 	var text := _get_inline_value()
 	var room := minf(_get_header_room(), _get_line_max_width()) \
 			- (0.0 if text_inline else INLINE_HYSTERESIS * DialogicUtil.get_editor_scale())
-	var fits := not "\n" in text and _get_inline_width(text) <= room
+	var fits := _may_inline(text) and _get_inline_width(text) <= room
 	if fits != text_inline:
 		var caret := _get_text_caret()
 		text_inline = fits
@@ -773,7 +776,7 @@ func _update_inline_text() -> void:
 		# Hidden while inline, the body editor missed the edits made in the header.
 		var body_field := _get_body_text_field()
 		if not text_inline and body_field:
-			body_field.text = text
+			(body_field as Node as DialogicVisualEditorField).set_value(text)
 		if caret >= 0:
 			_focus_text.call_deferred(caret)
 
@@ -781,7 +784,7 @@ func _update_inline_text() -> void:
 		_inline_edit.text = text
 	_inline_edit.visible = text_inline
 	_inline_preview.visible = not text_inline and not expanded
-	_inline_preview.text = text.replace("\n", " ")
+	_inline_preview.text = DialogicChipRegistry.to_display_text(text.replace("\n", " "), DialogicChipContext.new(null, resource))
 	%Body.visible = expanded and has_any_enabled_body_content
 	if _body_text_holder and not text_inline:
 		_layout_body_text()
@@ -922,6 +925,28 @@ func _focus_text(caret: int) -> void:
 	var before := _get_inline_value().left(caret)
 	body_field.set_caret_line(before.count("\n"))
 	body_field.set_caret_column(before.length() - before.rfind("\n") - 1)
+
+
+## Whether the line may show in the header edit, a LineEdit: it holds neither line breaks nor chips.
+func _may_inline(text: String) -> bool:
+	return not "\n" in text and not _inline_needs_chips and not DialogicChipRegistry.has_chips(text)
+
+
+## The chip hotkey in the header moves the line to the body editor, which opens the chip popup.
+func _on_inline_gui_input(input: InputEvent) -> void:
+	var key := input as InputEventKey
+	if key == null or not key.pressed or key.as_text() != DialogicChipEditing.INSERT_SHORTCUT \
+			or not DialogicChipRegistry.has_providers():
+		return
+	_inline_edit.accept_event()
+	var caret := _inline_edit.caret_column
+	_inline_needs_chips = true
+	_update_inline_text()
+	await get_tree().process_frame
+	_focus_text(caret)
+	var body_field := _get_body_text_field()
+	if body_field:
+		(body_field as Node as DialogicVisualEditorFieldTextMultiline).chips.open_insert_popup()
 
 
 ## Enter in the header starts a new line, which only the body editor holds.

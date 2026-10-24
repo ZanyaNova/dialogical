@@ -1,0 +1,99 @@
+@tool
+class_name DialogicChipRegistry
+extends RefCounted
+
+## Maps shortcode commands to the DialogicChipProvider that draws them as chips. Providers come
+## from DialogicIndexer._get_chip_providers(), loaded once per editor session.
+
+## A shortcode on one line: [command], [command=value] or [command key="value" ...]. Quoted
+## values may hold "]"; an escaped "\[" is text.
+static var shortcode_regex := RegEx.create_from_string(r'(?<!\\)\[(?<command>\w+)(?:[^\]"\n]|"[^"\n]*")*\]')
+
+static var _by_command: Dictionary[String, DialogicChipProvider] = {}
+static var _providers: Array[DialogicChipProvider] = []
+static var _loaded := false
+
+
+## Whether any provider is registered. Without one, every chip feature stays off.
+static func has_providers() -> bool:
+	_load()
+	return not _providers.is_empty()
+
+
+static func get_providers() -> Array[DialogicChipProvider]:
+	_load()
+	return _providers
+
+
+## The provider that claims command; null leaves the shortcode plain text.
+static func get_provider(command: String) -> DialogicChipProvider:
+	_load()
+	return _by_command.get(command)
+
+
+## Whether raw holds a shortcode some provider claims.
+static func has_chips(raw: String) -> bool:
+	if not has_providers():
+		return false
+	for found in shortcode_regex.search_all(raw):
+		if _by_command.has(found.get_string("command")):
+			return true
+	return false
+
+
+## Describes shortcode through its provider; null when no provider claims it.
+static func describe(shortcode: String, context: DialogicChipContext) -> DialogicChipInfo:
+	var found := shortcode_regex.search(shortcode)
+	if found == null or found.get_start() != 0 or found.get_end() != shortcode.length():
+		return null
+	var provider := get_provider(found.get_string("command"))
+	if provider == null:
+		return null
+	return provider.describe(found.get_string("command"), shortcode, context)
+
+
+## raw with every claimed shortcode replaced by its chip label, for one-line previews.
+static func to_display_text(raw: String, context: DialogicChipContext) -> String:
+	if not has_providers():
+		return raw
+	var shown := ""
+	var from := 0
+	for found in shortcode_regex.search_all(raw):
+		var info := describe(found.get_string(), context)
+		if info == null:
+			continue
+		shown += raw.substr(from, found.get_start() - from) + info.label
+		from = found.get_end()
+	return shown + raw.substr(from)
+
+
+## Forgets the providers so the next call reloads them from the indexers.
+static func reload() -> void:
+	_loaded = false
+	_by_command.clear()
+	_providers.clear()
+
+
+static func _load() -> void:
+	if _loaded:
+		return
+	_loaded = true
+	var event_shortcodes: Array[String] = []
+	for event in DialogicResourceUtil.get_event_cache():
+		event_shortcodes.append(event.get_shortcode())
+	for indexer in DialogicUtil.get_indexers():
+		for path in indexer._get_chip_providers():
+			var provider := load(path).new() as DialogicChipProvider
+			if provider == null:
+				push_error("[Dialogic] Chip provider '%s' does not extend DialogicChipProvider." % path)
+				continue
+			_providers.append(provider)
+			for command in provider.get_commands():
+				if _by_command.has(command):
+					push_error("[Dialogic] Chip command '%s' is claimed by both '%s' and '%s'." % [
+							command, _by_command[command].get_script().resource_path, path])
+					continue
+				if command in event_shortcodes:
+					push_error("[Dialogic] Chip command '%s' (%s) is an event's shortcode; its event lines would turn into chips." % [command, path])
+					continue
+				_by_command[command] = provider

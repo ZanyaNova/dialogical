@@ -1,0 +1,172 @@
+@tool
+class_name DialogicChipSearchPopup
+extends PopupPanel
+
+## Search popup for chips: rows from every DialogicChipProvider, fuzzy-filtered and grouped, with
+## thumbnails, planned markers and create rows. Opened on a chip, it also shows that chip's raw
+## shortcode for editing, checked by its provider.
+
+## A row or an edited shortcode was confirmed.
+signal chosen(shortcode: String)
+
+const SCENE_PATH := "res://addons/dialogic/Editor/TimelineEditor/Chips/chip_search_popup.tscn"
+## Popup size, in unscaled pixels.
+const POPUP_SIZE := Vector2(420, 360)
+## Widest a row's thumbnail draws, in unscaled pixels.
+const THUMBNAIL_WIDTH := 48.0
+
+
+## A listed row and the provider that made it, which creates and thumbnails it.
+class Entry:
+	extends RefCounted
+	var row: DialogicChipSearchRow
+	var provider: DialogicChipProvider
+
+	func _init(entry_row: DialogicChipSearchRow, entry_provider: DialogicChipProvider) -> void:
+		row = entry_row
+		provider = entry_provider
+
+
+var _context: DialogicChipContext = null
+var _entries: Array[Entry] = []
+
+@onready var _query: LineEdit = %Query
+@onready var _rows: Tree = %Rows
+@onready var _raw_section: Control = %RawSection
+@onready var _raw: LineEdit = %Raw
+@onready var _problem: Label = %Problem
+
+
+static func new_from_scene() -> DialogicChipSearchPopup:
+	return load(SCENE_PATH).instantiate()
+
+
+func _ready() -> void:
+	_query.text_changed.connect(_refresh.unbind(1))
+	_query.text_submitted.connect(confirm_selected.unbind(1))
+	_query.gui_input.connect(_on_query_gui_input)
+	_rows.item_activated.connect(confirm_selected)
+	_raw.text_changed.connect(_validate_raw.unbind(1))
+	_raw.text_submitted.connect(submit_raw.unbind(1))
+	_problem.add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
+
+
+## Shows the popup below anchor, in screen coordinates. context.editing_shortcode, when set,
+## shows the raw line.
+func open(anchor: Rect2, context: DialogicChipContext) -> void:
+	_context = context
+	_query.text = ""
+	_raw_section.visible = not context.editing_shortcode.is_empty()
+	_raw.text = context.editing_shortcode
+	_validate_raw()
+	_refresh()
+	var popup_size := POPUP_SIZE * DialogicUtil.get_editor_scale()
+	popup(Rect2i(Vector2i(anchor.position + Vector2(0, anchor.size.y)), Vector2i(popup_size)))
+	_query.grab_focus()
+
+
+## Sets the query and refreshes the rows.
+func set_query(query: String) -> void:
+	_query.text = query
+	_refresh()
+
+
+## The rows listed for the current query, in display order.
+func get_entries() -> Array[Entry]:
+	return _entries
+
+
+## Confirms the selected row: inserts its shortcode, or creates it first for a create row.
+func confirm_selected() -> void:
+	var item := _rows.get_selected()
+	if item == null or item.get_metadata(0) == null:
+		return
+	var entry := _entries[item.get_metadata(0)]
+	hide()
+	var shortcode := entry.row.shortcode
+	if entry.row.is_create_row:
+		shortcode = await entry.provider.create(entry.row)
+	if not shortcode.is_empty():
+		chosen.emit(shortcode)
+
+
+## Confirms the edited raw line, unless no provider claims it.
+func submit_raw() -> void:
+	var raw := _raw.text.strip_edges()
+	if DialogicChipRegistry.describe(raw, _context) == null:
+		return
+	hide()
+	chosen.emit(raw)
+
+
+func _refresh() -> void:
+	_rows.clear()
+	_entries.clear()
+	var root := _rows.create_item()
+	var groups: Dictionary[String, TreeItem] = {}
+	var typed := _query.text.strip_edges()
+	var query := typed.to_lower()
+	var dimmed := get_theme_color("font_placeholder_color", "Editor")
+	var thumbnail_width := int(THUMBNAIL_WIDTH * DialogicUtil.get_editor_scale())
+	var first: TreeItem = null
+	for provider in DialogicChipRegistry.get_providers():
+		for row in _filter(provider.search(typed, _context), query):
+			if not groups.has(row.group):
+				groups[row.group] = _rows.create_item(root)
+				groups[row.group].set_text(0, row.group)
+				groups[row.group].set_selectable(0, false)
+				groups[row.group].set_custom_color(0, dimmed)
+			var item := _rows.create_item(groups[row.group])
+			item.set_text(0, row.label + (" (planned)" if row.is_planned else ""))
+			var thumbnail := row.thumbnail if row.thumbnail else provider.get_row_thumbnail(row)
+			if thumbnail == null and row.is_create_row:
+				thumbnail = get_theme_icon("Add", "EditorIcons")
+			item.set_icon(0, thumbnail)
+			item.set_icon_max_width(0, thumbnail_width)
+			if row.is_planned:
+				item.set_custom_color(0, dimmed)
+			item.set_metadata(0, _entries.size())
+			_entries.append(Entry.new(row, provider))
+			if first == null:
+				first = item
+	if first:
+		first.select(0)
+
+
+# Rows whose label holds query's letters in order, best match first; create rows always stay, last.
+func _filter(rows: Array[DialogicChipSearchRow], query: String) -> Array[DialogicChipSearchRow]:
+	var kept: Array[DialogicChipSearchRow] = []
+	for row in rows:
+		if row.is_create_row or query.is_empty() or query.is_subsequence_ofn(row.label):
+			kept.append(row)
+	if not query.is_empty():
+		kept.sort_custom(func(a: DialogicChipSearchRow, b: DialogicChipSearchRow) -> bool:
+			if a.is_create_row != b.is_create_row:
+				return b.is_create_row
+			return query.similarity(a.label.to_lower()) > query.similarity(b.label.to_lower()))
+	return kept
+
+
+func _validate_raw() -> void:
+	var raw := _raw.text.strip_edges()
+	var info := DialogicChipRegistry.describe(raw, _context)
+	_problem.text = "No chip provider claims this shortcode." if info == null else info.problem
+	_problem.visible = not _problem.text.is_empty()
+
+
+func _on_query_gui_input(input: InputEvent) -> void:
+	var key := input as InputEventKey
+	if key == null or not key.pressed or not (key.keycode == KEY_UP or key.keycode == KEY_DOWN):
+		return
+	_query.accept_event()
+	var item := _rows.get_selected()
+	if item == null:
+		return
+	var next := item
+	while true:
+		next = next.get_next_visible(true) if key.keycode == KEY_DOWN else next.get_prev_visible(true)
+		if next == null or next == item or next.get_metadata(0) != null:
+			break
+	if next:
+		next.select(0)
+		_rows.scroll_to_item(next)

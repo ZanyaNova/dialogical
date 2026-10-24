@@ -51,6 +51,11 @@ func update_colors() -> void:
 
 
 func _get_line_syntax_highlighting(line:int) -> Dictionary:
+	# Chips draw over their placeholder runs, so the runs' own glyphs stay hidden.
+	return fix_dict(DialogicChipEditing.hide_runs(_highlight_line(line), get_text_edit().get_line(line)))
+
+
+func _highlight_line(line:int) -> Dictionary:
 	var str_line := get_text_edit().get_line(line)
 
 	if shortcode_events.is_empty():

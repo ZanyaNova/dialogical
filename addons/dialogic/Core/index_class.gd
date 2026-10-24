@@ -52,6 +52,12 @@ func _get_text_effects() -> Array[Dictionary]:
 func _get_text_modifiers() -> Array[Dictionary]:
 	return []
 
+
+## Script paths of DialogicChipProvider scripts. Each draws some shortcode commands as chips in
+## the timeline editors; see DialogicChipRegistry.
+func _get_chip_providers() -> Array[String]:
+	return []
+
 #endregion
 
 

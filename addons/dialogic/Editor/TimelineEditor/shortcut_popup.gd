@@ -30,6 +30,7 @@ var shortcuts := [
 	{"shortcut":"Ctrl+D", 			"text":"Duplicate selected events/lines"},
 	{"shortcut":"Ctrl+X", 			"text":"Cut selected events/lines"},
 	{"shortcut":"Ctrl+K", 			"text":"Toggle Comment" , "editor":"TextEditor"},
+	{"shortcut":"Ctrl+Shift+Space", "text":"Insert a cue chip (with a chip provider registered)"},
 	{"shortcut":"Delete", 			"text":"Delete events", "editor":"VisualEditor"},
 	{},
 	{"shortcut":"Ctrl+A", 			"text":"Select All"},

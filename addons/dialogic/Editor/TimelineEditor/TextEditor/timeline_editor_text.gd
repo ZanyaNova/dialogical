@@ -9,7 +9,11 @@ extends CodeEdit
 var label_regex := RegEx.create_from_string('label +(?<name>[^\n]+)')
 var channel_regex := RegEx.create_from_string(r'audio +(?<channel>[\w-]{2,}|[\w]+)')
 
+## Shows provider-claimed shortcodes as chips; every read of the text goes through it.
+var chips: DialogicChipEditing
+
 func _ready() -> void:
+	chips = DialogicChipEditing.new(self)
 	if get_parent() is SubViewport or owner.get_parent() is SubViewport:
 		return
 
@@ -36,7 +40,8 @@ func clear_timeline() -> void:
 func load_timeline(timeline:DialogicTimeline) -> void:
 	clear_timeline()
 
-	text = timeline.as_text()
+	chips.timeline = timeline
+	chips.set_raw_text(timeline.as_text())
 
 	timeline_editor.current_resource.set_meta("timeline_not_saved", false)
 	clear_undo_history()
@@ -49,7 +54,7 @@ func save_timeline() -> void:
 	if !timeline_editor.current_resource:
 		return
 
-	var text_array: Array = text_timeline_to_array(text)
+	var text_array: Array = text_timeline_to_array(chips.get_raw_text())
 
 	timeline_editor.current_resource.events = text_array
 	timeline_editor.current_resource.events_processed = false
@@ -86,7 +91,7 @@ func _on_context_menu_id_pressed(id:int) -> void:
 
 
 func play_from_here() -> void:
-	timeline_editor.play_timeline(timeline_editor.current_resource.get_index_from_text_line(text, get_caret_line()))
+	timeline_editor.play_timeline(timeline_editor.current_resource.get_index_from_text_line(chips.get_raw_text(), get_caret_line()))
 
 
 func _gui_input(event):
@@ -191,6 +196,23 @@ func toggle_comment() -> void:
 	text_changed.emit()
 
 
+func _copy(caret_index: int) -> void:
+	chips.copy(caret_index)
+
+
+func _cut(caret_index: int) -> void:
+	chips.cut(caret_index)
+
+
+func _paste(caret_index: int) -> void:
+	chips.paste(caret_index)
+
+
+func _get_tooltip(at_position: Vector2) -> String:
+	var chip_tooltip := chips.get_tooltip(at_position)
+	return chip_tooltip if not chip_tooltip.is_empty() else tooltip_text
+
+
 ## Allows dragging files into the editor
 func _can_drop_data(_at_position:Vector2, data:Variant) -> bool:
 	if typeof(data) == TYPE_DICTIONARY and 'files' in data.keys() and len(data.files) == 1:
@@ -219,13 +241,14 @@ func _on_update_timer_timeout() -> void:
 
 
 func update_content_list() -> void:
+	var raw := chips.get_raw_text()
 	var labels: PackedStringArray = []
-	for i in label_regex.search_all(text):
+	for i in label_regex.search_all(raw):
 		labels.append(i.get_string('name'))
 	timeline_editor.update_label_cache(labels)
 
 	var channels: PackedStringArray = []
-	for i in channel_regex.search_all(text):
+	for i in channel_regex.search_all(raw):
 		channels.append(i.get_string('channel'))
 	timeline_editor.update_audio_channel_cache(channels)
 
@@ -237,10 +260,11 @@ func _on_content_item_clicked(label:String) -> void:
 		adjust_viewport_to_caret()
 		return
 
-	for i in label_regex.search_all(text):
+	var raw := chips.get_raw_text()
+	for i in label_regex.search_all(raw):
 		if i.get_string('name') == label:
 			set_caret_column(0)
-			set_caret_line(text.count('\n', 0, i.get_start()+1))
+			set_caret_line(raw.count('\n', 0, i.get_start()+1))
 			center_viewport_to_caret()
 			return
 
