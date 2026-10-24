@@ -6,8 +6,8 @@ extends PopupPanel
 ## thumbnails, planned markers and create rows. Opened on a chip, it also shows that chip's raw
 ## shortcode for editing, checked by its provider.
 
-## A row or an edited shortcode was confirmed.
-signal chosen(shortcode: String)
+## A row or an edited shortcode was confirmed, for the target open() was given.
+signal chosen(shortcode: String, target: DialogicChipEditing.PopupTarget)
 
 const SCENE_PATH := "res://addons/dialogic/Editor/TimelineEditor/Chips/chip_search_popup.tscn"
 ## Popup size, in unscaled pixels.
@@ -28,6 +28,7 @@ class Entry:
 
 
 var _context: DialogicChipContext = null
+var _target: DialogicChipEditing.PopupTarget = null
 var _entries: Array[Entry] = []
 
 @onready var _query: LineEdit = %Query
@@ -52,9 +53,10 @@ func _ready() -> void:
 
 
 ## Shows the popup below anchor, in screen coordinates. context.editing_shortcode, when set,
-## shows the raw line.
-func open(anchor: Rect2, context: DialogicChipContext) -> void:
+## shows the raw line. target comes back with chosen.
+func open(anchor: Rect2, context: DialogicChipContext, target: DialogicChipEditing.PopupTarget) -> void:
 	_context = context
+	_target = target
 	_query.text = ""
 	_raw_section.visible = not context.editing_shortcode.is_empty()
 	_raw.text = context.editing_shortcode
@@ -83,11 +85,10 @@ func confirm_selected() -> void:
 		return
 	var entry := _entries[item.get_metadata(0)]
 	hide()
-	var shortcode := entry.row.shortcode
 	if entry.row.is_create_row:
-		shortcode = await entry.provider.create(entry.row)
-	if not shortcode.is_empty():
-		chosen.emit(shortcode)
+		_create(entry, weakref(self), _target)
+	else:
+		chosen.emit(entry.row.shortcode, _target)
 
 
 ## Confirms the edited raw line, unless no provider claims it.
@@ -96,7 +97,19 @@ func submit_raw() -> void:
 	if not DialogicChipRegistry.claims(raw):
 		return
 	hide()
-	chosen.emit(raw)
+	chosen.emit(raw, _target)
+
+
+# Static, so the await survives the popup being freed with its field while a create dialog is open.
+static func _create(entry: Entry, popup_ref: WeakRef, target: DialogicChipEditing.PopupTarget) -> void:
+	var shortcode: String = await entry.provider.create(entry.row)
+	if shortcode.is_empty():
+		return
+	var popup := popup_ref.get_ref() as DialogicChipSearchPopup
+	if popup == null:
+		push_warning("[Dialogic] Created '%s', but its text field closed meanwhile; insert it by hand." % shortcode)
+		return
+	popup.chosen.emit(shortcode, target)
 
 
 func _refresh() -> void:

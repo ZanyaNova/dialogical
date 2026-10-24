@@ -77,13 +77,6 @@ static func to_display_text(raw: String, context: DialogicChipContext) -> String
 	return shown + raw.substr(from)
 
 
-## Forgets the providers so the next call reloads them from the indexers.
-static func reload() -> void:
-	_loaded = false
-	_by_command.clear()
-	_providers.clear()
-
-
 static func _load() -> void:
 	if _loaded:
 		return
@@ -93,9 +86,12 @@ static func _load() -> void:
 		event_shortcodes.append(event.get_shortcode())
 	for indexer in DialogicUtil.get_indexers():
 		for path in indexer._get_chip_providers():
-			var provider := load(path).new() as DialogicChipProvider
+			var script := load(path) as Script
+			var provider: DialogicChipProvider = null
+			if script:
+				provider = script.new() as DialogicChipProvider
 			if provider == null:
-				push_error("[Dialogic] Chip provider '%s' does not extend DialogicChipProvider." % path)
+				push_error("[Dialogic] Chip provider '%s' is missing or does not extend DialogicChipProvider." % path)
 				continue
 			_providers.append(provider)
 			for command in provider.get_commands():

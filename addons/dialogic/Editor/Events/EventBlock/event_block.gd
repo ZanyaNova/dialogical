@@ -39,8 +39,17 @@ var _inline_slot: Control = null
 var _inline_edit: LineEdit = null
 var _inline_preview: Label = null
 var _inline_property := ""
-# Set once the chip hotkey is pressed in the header edit, which can't hold chips.
+# Set by the chip hotkey in the header edit, which can't hold chips; cleared once the body
+# editor is left with no chip in the line.
 var _inline_needs_chips := false
+# The line's last chip scan, so resizes don't rescan: its raw text, whether it holds chips, and
+# its one-line preview.
+var _chip_scan_raw := ""
+var _chip_scan_has_chips := false
+var _chip_scan_preview := ""
+## Places chips in this block's fields in the timeline: func() -> DialogicChipContext. Set by the
+## visual editor.
+var chip_context_source: Callable
 # Holds the body editor of that line, so its width follows the row, not the editor.
 var _body_text_holder: Control = null
 # The header's dialogue field (a choice's text), which right-justifies like a line.
@@ -466,6 +475,8 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		# Some things need to be called BEFORE the field is added to the tree
 		if editor_node is DialogicVisualEditorField:
 			editor_node.event_resource = resource
+			if editor_node is DialogicVisualEditorFieldTextMultiline:
+				editor_node.chip_context_source = _get_chip_context
 
 			editor_node.property_name = p.name
 			field_list[-1]['property'] = p.name
@@ -784,7 +795,8 @@ func _update_inline_text() -> void:
 		_inline_edit.text = text
 	_inline_edit.visible = text_inline
 	_inline_preview.visible = not text_inline and not expanded
-	_inline_preview.text = DialogicChipRegistry.to_display_text(text.replace("\n", " "), DialogicChipContext.new(null, resource))
+	_scan_chips(text)
+	_inline_preview.text = _chip_scan_preview
 	%Body.visible = expanded and has_any_enabled_body_content
 	if _body_text_holder and not text_inline:
 		_layout_body_text()
@@ -929,24 +941,47 @@ func _focus_text(caret: int) -> void:
 
 ## Whether the line may show in the header edit, a LineEdit: it holds neither line breaks nor chips.
 func _may_inline(text: String) -> bool:
-	return not "\n" in text and not _inline_needs_chips and not DialogicChipRegistry.has_chips(text)
+	_scan_chips(text)
+	if _inline_needs_chips and not _chip_scan_has_chips and not (_get_body_text_field() and _get_body_text_field().has_focus()):
+		_inline_needs_chips = false
+	return not "\n" in text and not _inline_needs_chips and not _chip_scan_has_chips
+
+
+func _scan_chips(text: String) -> void:
+	if text == _chip_scan_raw and not _chip_scan_preview.is_empty():
+		return
+	_chip_scan_raw = text
+	_chip_scan_has_chips = DialogicChipRegistry.has_chips(text)
+	_chip_scan_preview = DialogicChipRegistry.to_display_text(text.replace("\n", " "), _get_chip_context()) \
+			if _chip_scan_has_chips else text.replace("\n", " ")
+
+
+func _get_chip_context() -> DialogicChipContext:
+	if chip_context_source.is_valid():
+		return chip_context_source.call()
+	var events: Array[DialogicEvent] = [resource]
+	return DialogicChipContext.new(null, events, 0)
 
 
 ## The chip hotkey in the header moves the line to the body editor, which opens the chip popup.
 func _on_inline_gui_input(input: InputEvent) -> void:
 	var key := input as InputEventKey
-	if key == null or not key.pressed or key.as_text() != DialogicChipEditing.INSERT_SHORTCUT \
+	if key == null or not key.pressed or key.echo or key.as_text() != DialogicChipEditing.INSERT_SHORTCUT \
 			or not DialogicChipRegistry.has_providers():
 		return
 	_inline_edit.accept_event()
-	var caret := _inline_edit.caret_column
 	_inline_needs_chips = true
+	# Moves the line to the body editor, which takes focus at the caret.
 	_update_inline_text()
-	await get_tree().process_frame
-	_focus_text(caret)
 	var body_field := _get_body_text_field()
-	if body_field:
-		(body_field as Node as DialogicVisualEditorFieldTextMultiline).chips.open_insert_popup()
+	if body_field == null:
+		return
+	if not body_field.focus_exited.is_connected(_update_inline_text):
+		body_field.focus_exited.connect(_update_inline_text)
+	# Focus lands next frame and layout the one after; the popup anchors at the laid-out caret.
+	await get_tree().process_frame
+	await get_tree().process_frame
+	(body_field as Node as DialogicVisualEditorFieldTextMultiline).chips.open_insert_popup()
 
 
 ## Enter in the header starts a new line, which only the body editor holds.

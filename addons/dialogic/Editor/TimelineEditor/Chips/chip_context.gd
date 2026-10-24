@@ -2,18 +2,26 @@
 class_name DialogicChipContext
 extends RefCounted
 
-## Where a chip sits, for providers whose labels, rows or validation depend on it.
+## Where a chip sits in its timeline, so providers can resolve what holds at that point (the
+## speaker, the cast so far) and validate against it.
 
-## Timeline being edited; null when the host doesn't know it.
+## Timeline resource being edited; null when the host has none.
 var timeline: DialogicTimeline = null
-## Event the chip belongs to. The text editor parses it from the chip's line, so it is a fresh
-## resource, not the timeline's; null when the line isn't an event.
-var event: DialogicEvent = null
+## The timeline's events in order as currently edited, end-branch events included. The text
+## editor parses them from its text, so they are fresh resources, not the timeline's own.
+var events: Array[DialogicEvent] = []
+## Index in events of the event holding the chip; -1 when its line is no event.
+var event_index := -1
 ## Raw shortcode of the chip the popup was opened on; empty when inserting a new one.
 var editing_shortcode := ""
 
 
-func _init(chip_timeline: DialogicTimeline = null, chip_event: DialogicEvent = null, editing := "") -> void:
+func _init(chip_timeline: DialogicTimeline = null, chip_events: Array[DialogicEvent] = [], index := -1) -> void:
 	timeline = chip_timeline
-	event = chip_event
-	editing_shortcode = editing
+	events = chip_events
+	event_index = index
+
+
+## The event holding the chip; null when there is none.
+func get_event() -> DialogicEvent:
+	return events[event_index] if event_index >= 0 and event_index < events.size() else null

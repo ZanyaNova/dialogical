@@ -10,6 +10,10 @@ extends DialogicVisualEditorField
 ## Shows provider-claimed shortcodes as chips; every read of the text goes through it.
 var chips: DialogicChipEditing
 
+## Places this field's chips in the timeline: func() -> DialogicChipContext. Set by the event
+## block before the field enters the tree; unset places them in a timeline of just this event.
+var chip_context_source: Callable
+
 var _single_line := false
 
 
@@ -18,7 +22,7 @@ var _single_line := false
 
 func _ready() -> void:
 	chips = DialogicChipEditing.new(self as Node as CodeEdit)
-	chips.event = event_resource
+	chips.context_source = _get_chip_context
 	chips.single_line = _single_line
 	self.text_changed.connect(_on_text_changed)
 	self.syntax_highlighter = code_completion_helper.text_syntax_highlighter
@@ -45,7 +49,17 @@ func _autofocus() -> void:
 ################################################################################
 
 func _on_text_changed(_value := "") -> void:
+	if chips.has_unknown_chips():
+		push_error("[Dialogic] '%s' not updated: its text holds chips whose shortcodes were lost. Reopen the timeline." % property_name)
+		return
 	value_changed.emit(property_name, chips.get_raw_text())
+
+
+func _get_chip_context(_line: int) -> DialogicChipContext:
+	if chip_context_source.is_valid():
+		return chip_context_source.call()
+	var events: Array[DialogicEvent] = [event_resource]
+	return DialogicChipContext.new(null, events, 0)
 
 #endregion
 

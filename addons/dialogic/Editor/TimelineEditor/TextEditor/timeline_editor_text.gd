@@ -12,8 +12,13 @@ var channel_regex := RegEx.create_from_string(r'audio +(?<channel>[\w-]{2,}|[\w]
 ## Shows provider-claimed shortcodes as chips; every read of the text goes through it.
 var chips: DialogicChipEditing
 
+# The text parsed into events, placing chips for their providers; null until next needed.
+var _chip_timeline: DialogicTimeline = null
+var _chip_events: Array[DialogicEvent] = []
+
 func _ready() -> void:
 	chips = DialogicChipEditing.new(self)
+	chips.context_source = _get_chip_context
 	if get_parent() is SubViewport or owner.get_parent() is SubViewport:
 		return
 
@@ -40,8 +45,9 @@ func clear_timeline() -> void:
 func load_timeline(timeline:DialogicTimeline) -> void:
 	clear_timeline()
 
-	chips.timeline = timeline
-	chips.set_raw_text(timeline.as_text())
+	var raw := timeline.as_text()
+	_parse_chip_timeline(raw)
+	chips.set_raw_text(raw)
 
 	timeline_editor.current_resource.set_meta("timeline_not_saved", false)
 	clear_undo_history()
@@ -52,6 +58,9 @@ func load_timeline(timeline:DialogicTimeline) -> void:
 
 func save_timeline() -> void:
 	if !timeline_editor.current_resource:
+		return
+	if chips.has_unknown_chips():
+		push_error("[Dialogic] Timeline '%s' not saved: its text holds chips whose shortcodes were lost. Reopen it." % timeline_editor.current_resource.resource_path)
 		return
 
 	var text_array: Array = text_timeline_to_array(chips.get_raw_text())
@@ -238,6 +247,22 @@ func _drop_data(at_position:Vector2, data:Variant) -> void:
 
 func _on_update_timer_timeout() -> void:
 	update_content_list()
+	# Typing settled: chips are placed and described against the current text again.
+	_chip_timeline = null
+	chips.refresh()
+
+
+func _get_chip_context(line: int) -> DialogicChipContext:
+	if _chip_timeline == null:
+		_parse_chip_timeline(chips.get_raw_text())
+	return DialogicChipContext.new(timeline_editor.current_resource, _chip_events, _chip_timeline.text_lines_indexed.get(line, -1))
+
+
+func _parse_chip_timeline(raw: String) -> void:
+	_chip_timeline = DialogicTimeline.new()
+	_chip_timeline.from_text(raw)
+	_chip_timeline.process()
+	_chip_events.assign(_chip_timeline.events)
 
 
 func update_content_list() -> void:
@@ -338,46 +363,67 @@ func get_next_search_position(navigate_up := false) -> Vector2i:
 
 
 func replace(replace_text:String) -> void:
-	if has_selection():
-		set_caret_line(get_selection_from_line())
-		set_caret_column(get_selection_from_column())
-
-	var pos := get_next_search_position()
-	if pos.x == -1:
-		return
-
 	if not has_meta("current_search"):
+		return
+	var raw := chips.get_raw_text()
+	var line := get_selection_from_line() if has_selection() else get_caret_line()
+	var column := get_selection_from_column() if has_selection() else get_caret_column()
+	var lines := text.split("\n")
+	var buffer_offset := column
+	for index in line:
+		buffer_offset += lines[index].length() + 1
+	var regex := _get_search_regex()
+	var found := regex.search(raw, chips.expand(text.left(buffer_offset)).length())
+	if found == null:
+		found = regex.search(raw)
+	if found == null:
 		return
 
 	begin_complex_operation()
-	insert_text("@@", pos.y, pos.x)
-	if get_meta("current_search_flags") & SEARCH_MATCH_CASE:
-		text = text.replace("@@"+get_meta("current_search"), replace_text)
-	else:
-		text = text.replacen("@@"+get_meta("current_search"), replace_text)
+	chips.set_raw_text(raw.left(found.get_start()) + replace_text + raw.substr(found.get_end()))
 	end_complex_operation()
 
-	set_caret_line(pos.y)
-	set_caret_column(pos.x)
+	var end := found.get_start() + replace_text.length()
+	var end_line := 0
+	var line_start := 0
+	if found.get_start() > 0:
+		end_line = raw.count("\n", 0, found.get_start())
+		line_start = raw.rfind("\n", found.get_start() - 1) + 1
+	set_caret_line(end_line)
+	set_caret_column(chips.get_buffer_column(end_line, end - line_start))
 
 	timeline_editor.replace_in_timeline()
 
 
 func replace_all(replace_text:String) -> void:
+	if not has_meta("current_search"):
+		return
+	var raw := chips.get_raw_text()
+	var replaced := ""
+	var from := 0
+	for found in _get_search_regex().search_all(raw):
+		replaced += raw.substr(from, found.get_start() - from) + replace_text
+		from = found.get_end()
+	if from == 0:
+		return
 	begin_complex_operation()
-	var next_pos := get_next_search_position()
-	while next_pos.y != -1:
-		insert_text("@@", next_pos.y, next_pos.x)
-		if get_meta("current_search_flags") & SEARCH_MATCH_CASE:
-			text = text.replace("@@"+get_meta("current_search"), replace_text)
-		else:
-			text = text.replacen("@@"+get_meta("current_search"), replace_text)
-		next_pos = get_next_search_position()
-		set_caret_line(next_pos.y)
-		set_caret_column(next_pos.x)
+	chips.set_raw_text(replaced + raw.substr(from))
 	end_complex_operation()
 
 	timeline_editor.replace_in_timeline()
+
+
+# The current search as a RegEx over the raw text, honouring its match-case and whole-word flags.
+func _get_search_regex() -> RegEx:
+	var pattern := ""
+	for character in str(get_meta("current_search")):
+		pattern += ("\\" + character) if character in "\\.^$|?*+()[]{}" else character
+	var flags: int = get_meta("current_search_flags", 0)
+	if flags & SEARCH_WHOLE_WORDS:
+		pattern = "\\b" + pattern + "\\b"
+	if not flags & SEARCH_MATCH_CASE:
+		pattern = "(?i)" + pattern
+	return RegEx.create_from_string(pattern)
 
 
 ################################################################################

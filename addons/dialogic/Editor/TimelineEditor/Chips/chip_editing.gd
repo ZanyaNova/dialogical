@@ -4,10 +4,10 @@ extends RefCounted
 
 ## Shows the shortcodes a DialogicChipProvider claims as atomic chips inside a CodeEdit.
 ## The buffer holds one placeholder run per chip: an id character (U+E000 + n, naming the raw
-## shortcode in an append-only intern table, so undo/redo stays valid) and pad characters as wide
-## as the chip's label. Private Use Area characters never break a line inside a run. Hosts read
-## raw text through get_raw_text(), write it through set_raw_text(), and route _copy(), _cut(),
-## _paste() and _get_tooltip() here; an overlay draws the chips over their runs.
+## shortcode in this helper's append-only table, so undo/redo stays valid) and pad characters as
+## wide as the chip's label. Private Use Area characters never break a line inside a run. Hosts
+## read raw text through get_raw_text(), write it through set_raw_text(), and route _copy(),
+## _cut(), _paste() and _get_tooltip() here; an overlay draws the chips over their runs.
 
 ## Opens the chip search popup at the caret.
 const INSERT_SHORTCUT := "Ctrl+Shift+Space"
@@ -24,42 +24,62 @@ const _ID_FIRST := 0xE000
 const _ID_LAST := 0xF8FE
 const _PAD := 0xF8FF
 
-static var _raw_by_id: PackedStringArray = []
-static var _id_by_raw: Dictionary[String, int] = {}
+
+## Where the popup was opened: the chip it edits (run x is -1 when inserting at the caret), that
+## chip's buffer text, and the buffer generation, so a reloaded buffer drops the result.
+class PopupTarget:
+	extends RefCounted
+	var run: Vector3i
+	var text: String
+	var generation: int
+
+	func _init(target_run: Vector3i, target_text: String, target_generation: int) -> void:
+		run = target_run
+		text = target_text
+		generation = target_generation
+
+
 ## A chip's run, or pads left over after its id character was deleted.
 static var _run_regex := RegEx.create_from_string("[\\x{E000}-\\x{F8FE}]\\x{F8FF}*|\\x{F8FF}+")
+static var _placeholder_regex := RegEx.create_from_string("[\\x{E000}-\\x{F8FF}]")
+static var _word_regex := RegEx.create_from_string("^\\w$")
 
 var edit: CodeEdit
 ## Enter adds no line break and pasted line breaks become spaces.
 var single_line := false
-## Timeline for providers' context; null when the host doesn't know it.
-var timeline: DialogicTimeline = null
-## Event every chip belongs to, for a field of one event. Null parses each chip's line instead.
-var event: DialogicEvent = null
+## Places a chip on a line in its timeline: func(line: int) -> DialogicChipContext. Unset gives
+## an empty context.
+var context_source: Callable
 
-var _active := false
+# A provider is registered; the overlay and caret handling exist.
+var _enabled := false
+# The text came with Private Use Area characters of its own; chips are off until the next text.
+var _foreign_placeholders := false
+var _raw_by_id: PackedStringArray = []
+var _id_by_raw: Dictionary[String, int] = {}
+# Chip info by (line, id), dropped when that line is edited.
+var _info_cache: Dictionary[Vector2i, DialogicChipInfo] = {}
+# Bumped by set_raw_text(), so popups opened on the old text drop their result.
+var _generation := 0
 var _overlay: Control = null
 var _style := StyleBoxFlat.new()
-var _info_by_id: Dictionary[int, DialogicChipInfo] = {}
 var _last_carets: Array[Vector2i] = []
 var _snapping := false
 # Whole lines copied without a selection; pasting exactly them inserts above the caret's line.
 var _line_copy := ""
 var _popup: DialogicChipSearchPopup = null
-# Line, start and end column of the chip the popup edits; x is -1 when inserting.
-var _editing_run := Vector3i(-1, -1, -1)
-var _editing_text := ""
 
 
 func _init(code_edit: CodeEdit) -> void:
 	edit = code_edit
-	_active = DialogicChipRegistry.has_providers()
+	_enabled = DialogicChipRegistry.has_providers()
 	edit.gui_input.connect(_on_gui_input)
-	if not _active:
+	if not _enabled:
 		return
 	# A dragged selection would carry placeholder runs to places that can't expand them.
 	edit.drag_and_drop_selection_enabled = false
 	edit.caret_changed.connect(_on_caret_changed)
+	edit.lines_edited_from.connect(_on_lines_edited)
 	_overlay = Control.new()
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -71,71 +91,127 @@ func _init(code_edit: CodeEdit) -> void:
 #region RAW TEXT
 ################################################################################
 
-## The buffer as raw text, every chip back to its shortcode. Every reader of the text uses this.
+## The buffer as raw text, every chip back to its shortcode. Every reader of the text uses this;
+## writers check has_unknown_chips() first.
 func get_raw_text() -> String:
 	return expand(edit.text)
 
 
-## Replaces the buffer with raw, its claimed shortcodes as chips.
+## Whether the buffer holds a placeholder this helper can't expand (its table was reset by a
+## script reload). Writing such text would lose those chips, so hosts refuse to.
+func has_unknown_chips() -> bool:
+	if _foreign_placeholders:
+		return false
+	for found in _run_regex.search_all(edit.text):
+		var id := edit.text.unicode_at(found.get_start()) - _ID_FIRST
+		if id != _PAD - _ID_FIRST and id >= _raw_by_id.size():
+			return true
+	return false
+
+
+## Replaces the buffer with raw, its claimed shortcodes as chips. Drops open popups and cached
+## chip info.
 func set_raw_text(raw: String) -> void:
-	if _active and _run_regex.search(raw) != null:
-		push_warning("[Dialogic] Text holds Private Use Area characters, which chips use as placeholders; chips are off for this editor.")
-		_active = false
-		_overlay.queue_redraw()
+	_generation += 1
+	_info_cache.clear()
+	if _popup:
+		_popup.hide()
+	_foreign_placeholders = _placeholder_regex.search(raw) != null
+	if _enabled and _foreign_placeholders:
+		push_warning("[Dialogic] Text holds Private Use Area characters, which chips use as placeholders; chips are off for this text.")
 	edit.text = collapse(raw)
 
 
-## raw with each claimed shortcode replaced by its placeholder run. context describes new chips;
-## null derives it from each chip's line.
-func collapse(raw: String, context: DialogicChipContext = null) -> String:
-	if not _active:
+## Describes every chip again, for when what providers know changed (e.g. a created token).
+func refresh() -> void:
+	_info_cache.clear()
+	if _overlay:
+		_overlay.queue_redraw()
+
+
+## raw with each claimed shortcode replaced by its placeholder run. first_line is the buffer line
+## raw starts on, which places its chips for their providers.
+func collapse(raw: String, first_line := 0) -> String:
+	if not _is_active():
 		return raw
 	var collapsed := ""
 	var from := 0
+	var line := first_line
+	var counted := 0
 	for found in DialogicChipRegistry.shortcode_regex.search_all(raw):
 		if DialogicChipRegistry.get_provider(found.get_string("command")) == null:
 			continue
 		var id := _intern(found.get_string())
 		if id < 0:
 			continue
-		if not _info_by_id.has(id):
-			_info_by_id[id] = _describe(id, context if context else _get_context_in(raw, found.get_start()))
-		collapsed += raw.substr(from, found.get_start() - from) + _make_run(id)
+		if found.get_start() > counted:
+			line += raw.count("\n", counted, found.get_start())
+			counted = found.get_start()
+		collapsed += raw.substr(from, found.get_start() - from) + _make_run(id, _describe(id, line))
 		from = found.get_end()
 	return collapsed + raw.substr(from)
 
 
-## buffer with every placeholder run back to its raw shortcode.
+## buffer with every placeholder run back to its raw shortcode. An unknown id is an error and
+## expands to nothing; see has_unknown_chips().
 func expand(buffer: String) -> String:
-	if not _active:
+	if _foreign_placeholders:
 		return buffer
 	var raw := ""
 	var from := 0
 	for found in _run_regex.search_all(buffer):
 		raw += buffer.substr(from, found.get_start() - from)
 		var id := buffer.unicode_at(found.get_start()) - _ID_FIRST
-		if id >= 0 and id < _raw_by_id.size():
+		if id < _raw_by_id.size():
 			raw += _raw_by_id[id]
+		elif id != _PAD - _ID_FIRST:
+			push_error("[Dialogic] A chip placeholder (id %d) has no shortcode; its chip is lost from this text." % id)
 		from = found.get_end()
 	return raw + buffer.substr(from)
 
 
-static func _intern(shortcode: String) -> int:
+## The buffer column of raw_column on line, where raw_column counts chips at their raw length.
+## A column inside a chip's shortcode lands after the chip.
+func get_buffer_column(line: int, raw_column: int) -> int:
+	var raw_length := 0
+	var column := 0
+	for run in _get_runs(line):
+		if raw_length + run.x - column >= raw_column:
+			break
+		raw_length += run.x - column
+		var id := _get_run_id(line, run.x)
+		raw_length += _raw_by_id[id].length() if id >= 0 else 0
+		column = run.y
+		if raw_length >= raw_column:
+			return column
+	return mini(column + raw_column - raw_length, edit.get_line(line).length())
+
+
+## text without Private Use Area characters, e.g. a selection copied straight from the buffer.
+static func strip_placeholders(text: String) -> String:
+	return _placeholder_regex.sub(text, "", true)
+
+
+func _is_active() -> bool:
+	return _enabled and not _foreign_placeholders
+
+
+func _intern(shortcode: String) -> int:
 	if _id_by_raw.has(shortcode):
 		return _id_by_raw[shortcode]
 	if _raw_by_id.size() > _ID_LAST - _ID_FIRST:
-		push_error("[Dialogic] Over %d distinct chip shortcodes this session; later ones stay plain text." % _raw_by_id.size())
+		push_error("[Dialogic] Over %d distinct chip shortcodes in one editor; later ones stay plain text." % _raw_by_id.size())
 		return -1
 	_raw_by_id.append(shortcode)
 	_id_by_raw[shortcode] = _raw_by_id.size() - 1
 	return _raw_by_id.size() - 1
 
 
-func _make_run(id: int) -> String:
+func _make_run(id: int, info: DialogicChipInfo) -> String:
 	var font := edit.get_theme_font("font")
 	var font_size := edit.get_theme_font_size("font_size")
 	var id_char := String.chr(_ID_FIRST + id)
-	var needed := _get_chip_width(_info_by_id[id]) - font.get_string_size(id_char, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var needed := _get_chip_width(info) - font.get_string_size(id_char, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
 	var pad_width := maxf(font.get_string_size(String.chr(_PAD), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x, 1.0)
 	return id_char + String.chr(_PAD).repeat(maxi(ceili(needed / pad_width), 0))
 
@@ -154,8 +230,8 @@ func _get_chip_width(info: DialogicChipInfo) -> float:
 #region CONTEXT & INFO
 ################################################################################
 
-func _describe(id: int, context: DialogicChipContext) -> DialogicChipInfo:
-	var info := DialogicChipRegistry.describe(_raw_by_id[id], context)
+func _describe(id: int, line: int) -> DialogicChipInfo:
+	var info := DialogicChipRegistry.describe(_raw_by_id[id], _get_context(line))
 	if info == null:
 		info = DialogicChipInfo.new()
 	if info.label.is_empty():
@@ -164,29 +240,25 @@ func _describe(id: int, context: DialogicChipContext) -> DialogicChipInfo:
 
 
 func _get_info(id: int, line: int) -> DialogicChipInfo:
-	if not _info_by_id.has(id):
-		_info_by_id[id] = _describe(id, _get_line_context(line))
-	return _info_by_id[id]
+	var key := Vector2i(line, id)
+	if not _info_cache.has(key):
+		_info_cache[key] = _describe(id, line)
+	return _info_cache[key]
 
 
-func _get_line_context(line: int, editing := "") -> DialogicChipContext:
-	return _make_context(expand(edit.get_line(line)), editing)
+func _get_context(line: int, editing := "") -> DialogicChipContext:
+	var context: DialogicChipContext = context_source.call(line) if context_source.is_valid() else DialogicChipContext.new()
+	context.editing_shortcode = editing
+	return context
 
 
-# Context for the chip at position in raw, from the line holding it.
-func _get_context_in(raw: String, position: int) -> DialogicChipContext:
-	if event:
-		return DialogicChipContext.new(timeline, event)
-	var start := raw.rfind("\n", position) + 1
-	var end := raw.find("\n", position)
-	return _make_context(raw.substr(start, (raw.length() if end == -1 else end) - start))
-
-
-func _make_context(raw_line: String, editing := "") -> DialogicChipContext:
-	var line_event := event
-	if line_event == null and not raw_line.strip_edges().is_empty():
-		line_event = DialogicTimeline.event_from_string(raw_line.strip_edges(), DialogicResourceUtil.get_event_cache())
-	return DialogicChipContext.new(timeline, line_event, editing)
+func _on_lines_edited(from_line: int, to_line: int) -> void:
+	if from_line != to_line:
+		_info_cache.clear()
+		return
+	for key in _info_cache.keys():
+		if key.x == from_line:
+			_info_cache.erase(key)
 
 #endregion
 
@@ -195,8 +267,12 @@ func _make_context(raw_line: String, editing := "") -> DialogicChipContext:
 ################################################################################
 
 func _get_runs(line: int) -> Array[Vector2i]:
+	return _get_runs_in(edit.get_line(line))
+
+
+static func _get_runs_in(text: String) -> Array[Vector2i]:
 	var runs: Array[Vector2i] = []
-	for found in _run_regex.search_all(edit.get_line(line)):
+	for found in _run_regex.search_all(text):
 		runs.append(Vector2i(found.get_start(), found.get_end()))
 	return runs
 
@@ -239,30 +315,28 @@ func _get_run_id(line: int, start: int) -> int:
 #region ATOMIC EDITING
 ################################################################################
 
-# Keeps carets out of chips: a moving caret jumps over one, a selection grows to whole chips.
+# Keeps carets out of chips. A caret jumps over a chip in the direction it moved; a selection's
+# origin grows to whole chips.
 func _on_caret_changed() -> void:
-	if _snapping or not _active:
+	if _snapping or not _is_active():
 		return
 	_snapping = true
 	for caret in edit.get_caret_count():
 		var line := edit.get_caret_line(caret)
 		var column := edit.get_caret_column(caret)
+		var previous := _last_carets[caret] if caret < _last_carets.size() else Vector2i(-1, -1)
+		var forward := true
 		if edit.has_selection(caret):
 			var origin_line := edit.get_selection_origin_line(caret)
 			var origin_column := edit.get_selection_origin_column(caret)
-			var forward := origin_line < line or (origin_line == line and origin_column <= column)
+			forward = origin_line < line or (origin_line == line and origin_column <= column)
 			var origin_run := _get_run_around(origin_line, origin_column)
 			if origin_run.x >= 0:
 				edit.set_selection_origin_column(origin_run.x if forward else origin_run.y, caret)
-			var caret_run := _get_run_around(line, column)
-			if caret_run.x >= 0:
-				edit.set_caret_column(caret_run.y if forward else caret_run.x, false, caret)
-			continue
 		var run := _get_run_around(line, column)
 		if run.x < 0:
 			continue
-		var previous := _last_carets[caret] if caret < _last_carets.size() else Vector2i(-1, -1)
-		var to_end := column - run.x > run.y - column
+		var to_end := forward if edit.has_selection(caret) else column - run.x > run.y - column
 		if previous.y == line and previous.x <= run.x:
 			to_end = true
 		elif previous.y == line and previous.x >= run.y:
@@ -278,22 +352,18 @@ func _on_caret_changed() -> void:
 func _on_gui_input(input: InputEvent) -> void:
 	var key := input as InputEventKey
 	if key and key.pressed:
-		if _active and key.as_text() == INSERT_SHORTCUT:
+		if _is_active() and not key.echo and key.as_text() == INSERT_SHORTCUT:
 			edit.accept_event()
 			open_insert_popup()
 		elif single_line and edit.get_code_completion_options().is_empty() and (key.is_action("ui_text_newline", true) \
 				or key.is_action("ui_text_newline_blank", true) or key.is_action("ui_text_newline_above", true)):
 			edit.accept_event()
-		elif _active and (key.is_action("ui_text_backspace", true) or key.is_action("ui_text_backspace_word", true) \
-				or key.is_action("ui_text_backspace_all_to_left", true)):
-			select_adjacent_chips(false)
-		elif _active and (key.is_action("ui_text_delete", true) or key.is_action("ui_text_delete_word", true) \
-				or key.is_action("ui_text_delete_all_to_right", true)):
-			select_adjacent_chips(true)
+		elif _is_active() and delete_around_chips(_get_delete_kind(key)):
+			edit.accept_event()
 		return
 
 	var click := input as InputEventMouseButton
-	if _active and click and click.pressed and click.button_index == MOUSE_BUTTON_LEFT \
+	if _is_active() and click and click.pressed and click.button_index == MOUSE_BUTTON_LEFT \
 			and not click.double_click and not click.shift_pressed:
 		var hit := _get_chip_at(click.position)
 		if hit.x < 0:
@@ -307,18 +377,80 @@ func _on_gui_input(input: InputEvent) -> void:
 		open_edit_popup(hit)
 
 
-## Selects the chip each selection-less caret is about to delete, so the native Backspace
-## (forward false) or Delete (forward true) removes it whole.
-func select_adjacent_chips(forward: bool) -> void:
-	for caret in edit.get_caret_count():
+# 1 Backspace, 2 by word, 3 to the line's start; negative for Delete; 0 for other keys.
+func _get_delete_kind(key: InputEventKey) -> int:
+	for kind in [[1, "ui_text_backspace"], [2, "ui_text_backspace_word"], [3, "ui_text_backspace_all_to_left"],
+			[-1, "ui_text_delete"], [-2, "ui_text_delete_word"], [-3, "ui_text_delete_all_to_right"]]:
+		if key.is_action(kind[1], true):
+			return kind[0]
+	return 0
+
+
+## Does the deletion kind (see _get_delete_kind()) for every caret when any caret's deletion
+## touches a chip: whole chips go, never part of one, in one undo step. Returns false, leaving
+## the deletion to TextEdit, when no chip is involved.
+func delete_around_chips(kind: int) -> bool:
+	if kind == 0:
+		return false
+	var carets := edit.get_sorted_carets()
+	var ranges: Array[Vector4i] = []
+	var touches := false
+	for caret in carets:
 		if edit.has_selection(caret):
+			ranges.append(Vector4i(-1, -1, -1, -1))
 			continue
-		var line := edit.get_caret_line(caret)
-		var column := edit.get_caret_column(caret)
-		for run in _get_runs(line):
-			if (run.x if forward else run.y) == column:
-				edit.select(line, run.x, line, run.y, caret)
-				break
+		var span := _get_delete_range(caret, kind < 0, absi(kind))
+		ranges.append(span)
+		if span.x == span.z and _placeholder_regex.search(edit.get_line(span.x).substr(span.y, span.w - span.y)):
+			touches = true
+	if not touches:
+		return false
+	edit.begin_complex_operation()
+	for index in range(carets.size() - 1, -1, -1):
+		var span := ranges[index]
+		if span.x < 0:
+			edit.delete_selection(carets[index])
+		elif span.x != span.z or span.y != span.w:
+			edit.remove_text(span.x, span.y, span.z, span.w)
+	edit.end_complex_operation()
+	return true
+
+
+# From line, from column, to line, to column of what the deletion removes at caret.
+func _get_delete_range(caret: int, forward: bool, mode: int) -> Vector4i:
+	var line := edit.get_caret_line(caret)
+	var column := edit.get_caret_column(caret)
+	var text := edit.get_line(line)
+	if not forward:
+		if column == 0:
+			return Vector4i(line - 1, edit.get_line(line - 1).length(), line, 0) if line > 0 else Vector4i(line, 0, line, 0)
+		return Vector4i(line, 0 if mode == 3 else _step(text, column, false, mode == 2), line, column)
+	if column == text.length():
+		return Vector4i(line, column, line + 1, 0) if line < edit.get_line_count() - 1 else Vector4i(line, column, line, column)
+	return Vector4i(line, column, line, text.length() if mode == 3 else _step(text, column, true, mode == 2))
+
+
+# The column one character, or one word, from column. A chip counts as one character and one word.
+func _step(text: String, column: int, forward: bool, word: bool) -> int:
+	var runs := _get_runs_in(text)
+	var at := column
+	if word:
+		while (at < text.length() if forward else at > 0) and text[at if forward else at - 1] in " \t":
+			at += 1 if forward else -1
+	for run in runs:
+		if (run.x if forward else run.y) == at:
+			return run.y if forward else run.x
+	if (at >= text.length() if forward else at <= 0):
+		return at
+	if not word or not _is_word_char(text[at if forward else at - 1]):
+		return at + (1 if forward else -1)
+	while (at < text.length() if forward else at > 0) and _is_word_char(text[at if forward else at - 1]):
+		at += 1 if forward else -1
+	return at
+
+
+static func _is_word_char(character: String) -> bool:
+	return _placeholder_regex.search(character) == null and _word_regex.search(character) != null
 
 #endregion
 
@@ -331,7 +463,8 @@ func copy(caret: int) -> void:
 	DisplayServer.clipboard_set(get_copy_text(caret))
 
 
-## The host's _cut().
+## The host's _cut(). Without a selection it cuts the carets' whole lines; carets keep their
+## column and merge, as TextEdit's own cut does.
 func cut(caret: int) -> void:
 	if not edit.editable:
 		return
@@ -344,6 +477,9 @@ func cut(caret: int) -> void:
 			if edit.has_selection(carets[index]):
 				edit.delete_selection(carets[index])
 	else:
+		var columns: PackedInt32Array = []
+		for index in edit.get_caret_count():
+			columns.append(edit.get_caret_column(index))
 		var lines: Array[int] = []
 		for index in carets:
 			if not edit.get_caret_line(index) in lines:
@@ -357,6 +493,9 @@ func cut(caret: int) -> void:
 				edit.remove_text(line - 1, edit.get_line(line - 1).length(), line, edit.get_line(line).length())
 			else:
 				edit.remove_text(0, 0, 0, edit.get_line(0).length())
+		for index in edit.get_caret_count():
+			edit.set_caret_column(mini(columns[index], edit.get_line(edit.get_caret_line(index)).length()), false, index)
+		edit.merge_overlapping_carets()
 	edit.end_complex_operation()
 
 
@@ -366,15 +505,18 @@ func paste(caret: int) -> void:
 
 
 ## Pastes pasted at caret (-1: every caret, one line each when the counts match), as _paste() does.
+## Placeholder characters in pasted are dropped: only this helper may put them in the buffer.
 func paste_text(pasted: String, caret: int) -> void:
 	if not edit.editable:
 		return
 	var clipboard := pasted.replace("\r", "")
+	if _is_active() and _placeholder_regex.search(clipboard):
+		push_warning("[Dialogic] Pasted text held Private Use Area characters, which chips use as placeholders; they were removed.")
+		clipboard = strip_placeholders(clipboard)
 	if single_line:
 		clipboard = clipboard.replace("\n", " ")
-	var context := _get_line_context(edit.get_caret_line(maxi(caret, 0)))
 	if edit.get_caret_count() == 1 and not edit.has_selection(0) and not _line_copy.is_empty() and _line_copy == clipboard:
-		edit.insert_text(collapse(clipboard, context), edit.get_caret_line(), 0)
+		edit.insert_text(collapse(clipboard, edit.get_caret_line()), edit.get_caret_line(), 0)
 		return
 	var lines := clipboard.split("\n")
 	var line_per_caret := caret == -1 and edit.get_caret_count() > 1 and lines.size() == edit.get_caret_count()
@@ -385,7 +527,8 @@ func paste_text(pasted: String, caret: int) -> void:
 			continue
 		if edit.has_selection(carets[index]):
 			edit.delete_selection(carets[index])
-		edit.insert_text_at_caret(collapse(lines[index] if line_per_caret else clipboard, context), carets[index])
+		var text := lines[index] if line_per_caret else clipboard
+		edit.insert_text_at_caret(collapse(text, edit.get_caret_line(carets[index])), carets[index])
 	edit.end_complex_operation()
 
 
@@ -427,10 +570,9 @@ func _has_any_selection(carets: PackedInt32Array) -> bool:
 
 ## Opens the search popup to insert a chip at the caret.
 func open_insert_popup() -> void:
-	_editing_run = Vector3i(-1, -1, -1)
 	var height := edit.get_line_height()
 	var anchor := Rect2(edit.get_caret_draw_pos() - Vector2(0, height), Vector2(1, height))
-	_show_popup(anchor, _get_line_context(edit.get_caret_line()))
+	_show_popup(anchor, _get_context(edit.get_caret_line()), PopupTarget.new(Vector3i(-1, -1, -1), "", _generation))
 
 
 ## Opens the search popup on the chip at hit (line, start, end), to replace or edit it.
@@ -438,9 +580,8 @@ func open_edit_popup(hit: Vector3i) -> void:
 	var id := _get_run_id(hit.x, hit.y)
 	if id < 0:
 		return
-	_editing_run = hit
-	_editing_text = edit.get_line(hit.x).substr(hit.y, hit.z - hit.y)
-	_show_popup(_get_run_rect(hit.x, Vector2i(hit.y, hit.z)), _get_line_context(hit.x, _raw_by_id[id]))
+	var target := PopupTarget.new(hit, edit.get_line(hit.x).substr(hit.y, hit.z - hit.y), _generation)
+	_show_popup(_get_run_rect(hit.x, Vector2i(hit.y, hit.z)), _get_context(hit.x, _raw_by_id[id]), target)
 
 
 ## The popup, once opened; null before.
@@ -448,26 +589,29 @@ func get_popup() -> DialogicChipSearchPopup:
 	return _popup
 
 
-func _show_popup(anchor: Rect2, context: DialogicChipContext) -> void:
+func _show_popup(anchor: Rect2, context: DialogicChipContext, target: PopupTarget) -> void:
 	if _popup == null:
 		_popup = DialogicChipSearchPopup.new_from_scene()
 		edit.add_child(_popup, false, Node.INTERNAL_MODE_BACK)
 		_popup.chosen.connect(apply_chosen)
-	_popup.open(Rect2(edit.get_screen_position() + anchor.position, anchor.size), context)
+	_popup.open(Rect2(edit.get_screen_position() + anchor.position, anchor.size), context, target)
 
 
-## Puts shortcode where the popup was opened: over the chip it edits, else at the caret.
-func apply_chosen(shortcode: String) -> void:
+## Puts shortcode where target says: over the chip it edits, else at the caret.
+func apply_chosen(shortcode: String, target: PopupTarget) -> void:
 	if not DialogicChipRegistry.claims(shortcode):
 		push_error("[Dialogic] The chip popup returned '%s', which no chip provider claims." % shortcode)
 		return
-	var run := _editing_run
+	if target.generation != _generation:
+		push_warning("[Dialogic] The text was reloaded while the chip popup was open; '%s' was not inserted." % shortcode)
+		return
+	var run := target.run
 	# The chip may have moved while a create dialog was open; then it inserts at the caret.
-	if run.x >= 0 and (run.x >= edit.get_line_count() or edit.get_line(run.x).substr(run.y, run.z - run.y) != _editing_text):
+	if run.x >= 0 and (run.x >= edit.get_line_count() or edit.get_line(run.x).substr(run.y, run.z - run.y) != target.text):
 		run = Vector3i(-1, -1, -1)
 	edit.begin_complex_operation()
 	if run.x >= 0:
-		var chip := collapse(shortcode, _get_line_context(run.x, shortcode))
+		var chip := collapse(shortcode, run.x)
 		edit.remove_text(run.x, run.y, run.x, run.z)
 		edit.insert_text(chip, run.x, run.y)
 		edit.set_caret_line(run.x, false)
@@ -475,9 +619,8 @@ func apply_chosen(shortcode: String) -> void:
 	else:
 		if edit.has_selection():
 			edit.delete_selection()
-		edit.insert_text_at_caret(collapse(shortcode, _get_line_context(edit.get_caret_line(), shortcode)))
+		edit.insert_text_at_caret(collapse(shortcode, edit.get_caret_line()))
 	edit.end_complex_operation()
-	_editing_run = Vector3i(-1, -1, -1)
 	edit.grab_focus()
 
 #endregion
@@ -488,7 +631,7 @@ func apply_chosen(shortcode: String) -> void:
 
 ## The host's _get_tooltip(): a chip's problem, else its raw shortcode; empty off chips.
 func get_tooltip(at: Vector2) -> String:
-	if not _active:
+	if not _is_active():
 		return ""
 	var hit := _get_chip_at(at)
 	var id := _get_run_id(hit.x, hit.y) if hit.x >= 0 else -1
@@ -499,7 +642,7 @@ func get_tooltip(at: Vector2) -> String:
 
 
 func _draw_chips() -> void:
-	if not _active or edit.get_line_count() == 0:
+	if not _is_active() or edit.get_line_count() == 0:
 		return
 	var last := mini(edit.get_last_full_visible_line() + 1, edit.get_line_count() - 1)
 	for line in range(edit.get_first_visible_line(), last + 1):
@@ -551,12 +694,15 @@ func _is_selected(line: int, run: Vector2i) -> bool:
 ## chips show. line is the text the dictionary colours.
 static func hide_runs(colors: Dictionary, line: String) -> Dictionary:
 	for found in _run_regex.search_all(line):
-		var previous: Color = colors.get(0, {}).get("color", Color.WHITE)
-		for column in colors:
+		var columns := colors.keys()
+		columns.sort()
+		var previous: Color = Color.WHITE
+		var after := Color.WHITE
+		for column in columns:
 			if column <= found.get_start():
 				previous = colors[column].color
-		var after := previous
-		for column in colors.keys():
+		after = previous
+		for column in columns:
 			if column > found.get_start() and column <= found.get_end():
 				after = colors[column].color
 				colors.erase(column)

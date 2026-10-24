@@ -498,6 +498,7 @@ func add_event_node(event_resource:DialogicEvent, at_index:int = -1, auto_select
 	block.resource = event_resource
 	block.settings = settings
 	block.timeline_area = %TimelineArea
+	block.chip_context_source = get_chip_context.bind(block)
 	event_resource.editor_node = block
 	event_resource._enter_visual_editor(timeline_editor)
 	block.content_changed.connect(something_changed)
@@ -1589,6 +1590,15 @@ func _matches_filter(event: DialogicEvent) -> bool:
 	return _filter_query in event.event_name.to_lower() or _filter_query in event.to_text().to_lower()
 
 #endregion
+
+
+## Places a chip in block's fields: the timeline's events as edited, and block's index among them.
+func get_chip_context(block: DialogicEventBlock) -> DialogicChipContext:
+	var events: Array[DialogicEvent] = []
+	for child in %Timeline.get_children():
+		if 'event_name' in child.resource:
+			events.append(child.resource)
+	return DialogicChipContext.new(timeline_editor.current_resource, events, events.find(block.resource))
 
 
 #region SEARCH

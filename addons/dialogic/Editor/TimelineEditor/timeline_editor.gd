@@ -304,7 +304,8 @@ func search_timeline() -> void:
 	%ReplaceSection.hide()
 	if get_viewport().gui_get_focus_owner() is TextEdit:
 		if get_viewport().gui_get_focus_owner().get_selected_text():
-			%Search.text = get_viewport().gui_get_focus_owner().get_selected_text()
+			# Search matches the visible text, so selected chips' placeholders are left out.
+			%Search.text = DialogicChipEditing.strip_placeholders(get_viewport().gui_get_focus_owner().get_selected_text())
 	_on_search_text_changed(%Search.text)
 	%Search.grab_focus()
 
