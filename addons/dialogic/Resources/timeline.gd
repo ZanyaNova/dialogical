@@ -82,7 +82,7 @@ func get_index_from_text_line(text:String, line) -> int:
 ## For events that span multiple lines, it might be random which line is returned.
 func get_text_line_from_index(index:int) -> int:
 	var line: Variant = text_lines_indexed.find_key(index)
-	return line if typeof(line) is int else -1
+	return line if line is int else -1
 
 
 ## Method that loads all the event resources from the strings, if it wasn't done before
@@ -147,6 +147,8 @@ func process() -> void:
 			processed_events.append(end_event.duplicate())
 
 		prev_indent = indent
+		# After the end events above, so the line maps to its own event.
+		text_lines_indexed[idx] = len(processed_events)
 
 		## Now we process the event into a resource
 		## by checking on each event if it recognizes this string
