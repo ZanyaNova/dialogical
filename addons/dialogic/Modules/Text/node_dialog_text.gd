@@ -38,6 +38,9 @@ var reveal_times := PackedFloat32Array()
 var reveal_elapsed: float = 0
 ## [member visible_characters] when the current reveal started (an appended [n+] section starts past 0).
 var reveal_start_index := 0
+## True until the paced reveal's first frame: that frame's delta began before the reveal
+## (often a hitch from building the textbox), so it is not counted.
+var _reveal_clock_waiting := false
 
 
 func _ready() -> void:
@@ -101,6 +104,7 @@ func reveal_text(_text: String, keep_previous:=false) -> void:
 	speed_counter = 0
 	reveal_start_index = visible_characters
 	reveal_elapsed = 0
+	_reveal_clock_waiting = true
 	reveal_times = _get_paced_reveal_times()
 	started_revealing_text.emit()
 
@@ -188,7 +192,10 @@ func _process(delta: float) -> void:
 ## Reveals every character whose time in [member reveal_times] has come. An effect that
 ## holds the reveal (a [pause]) clears [member revealing], which stops the clock with it.
 func _continue_paced_reveal(delta: float) -> void:
-	reveal_elapsed += delta
+	if _reveal_clock_waiting:
+		_reveal_clock_waiting = false
+	else:
+		reveal_elapsed += delta
 	while revealing and !DialogicUtil.autoload().paused:
 		var index := mini(visible_characters - reveal_start_index, reveal_times.size() - 1)
 		if reveal_times[index] > reveal_elapsed:
