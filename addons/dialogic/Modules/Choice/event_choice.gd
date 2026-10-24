@@ -146,7 +146,10 @@ func from_text(string:String) -> void:
 		shortcode.erase("alt_text")
 		shortcode.erase("requirement")
 		shortcode.erase("hover")
-		extra_data = shortcode.duplicate()
+		# Unescaped as load_from_shortcode_parameters() does, so re-saving keeps the value.
+		for key: String in shortcode:
+			shortcode[key] = String(shortcode[key]).replace('\\"', '"')
+		extra_data = shortcode
 	_has_requirement = not requirement_uid.is_empty()
 
 

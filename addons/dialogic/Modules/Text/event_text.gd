@@ -45,6 +45,10 @@ var split_regex := RegEx.create_from_string(r"((\[n\]|\[n\+\])?((?!(\[n\]|\[n\+\
 
 ## Typed in spoken text, a pause: the line waits for input, then continues in the same box, as
 ## [n+] does. Inside [tags] and <random/words> it keeps its usual meaning.
+## The [aa] and [ns] effects, which turn auto-advance on for their line unless their
+## argument ends with "?".
+static var _auto_advance_effect_regex := RegEx.create_from_string(r"\[(aa|ns)(=(?<argument>[^\]]*))?\]")
+
 const PAUSE_MARK := "/"
 ## Opacity of a pause mark in the editor, relative to the text around it.
 const PAUSE_MARK_OPACITY := 0.35
@@ -225,9 +229,17 @@ func _execute() -> void:
 
 
 ## Whether this line waits for the player before advancing, decided as it starts: a
-## line ends a skip until input when it does. Auto-advance must be on by then.
+## line ends a skip until input when it does. enabled_until_next_event is ignored: it
+## still holds the previous line's [aa] until this line's text resets it, and this
+## line's own [aa] or [ns] only fires during its reveal, so its text is read instead.
 func waits_for_input() -> bool:
-	return not dialogic.Inputs.auto_advance.is_enabled()
+	var auto_advance: DialogicAutoAdvance = dialogic.Inputs.auto_advance
+	if auto_advance.enabled_until_user_input or auto_advance.enabled_forced:
+		return false
+	for found in _auto_advance_effect_regex.search_all(get_property_translated('text')):
+		if not found.get_string("argument").ends_with("?"):
+			return false
+	return true
 
 
 ## text with each ":" outside [tags] escaped, so a narrator line never reads as "speaker: text".
