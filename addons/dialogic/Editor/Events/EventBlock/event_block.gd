@@ -866,9 +866,13 @@ func _layout_body_text() -> void:
 	field.size.y = field.get_combined_minimum_size().y
 	_body_text_holder.custom_minimum_size.y = field.size.y
 
-	var header_height: float = %Header.size.y + %VBox.get_theme_constant("separation")
+	# The header's minimum, not its size: rising shrinks the body's minimum, and the VBox stretches
+	# the header into the freed height until its next sort, so its size would flip the decision
+	# back and forth inside one message queue flush.
+	var header_min: float = %Header.get_combined_minimum_size().y
+	var header_height: float = header_min + %VBox.get_theme_constant("separation")
 	var rises: bool = hug and _inline_slot != null and not text_inline and field.is_visible_in_tree() \
-			and field.size.y >= %Header.size.y
+			and field.size.y >= header_min
 	%Body.add_theme_constant_override("margin_top", -int(header_height) if rises else 0)
 	if _inline_slot:
 		_layout_inline()
