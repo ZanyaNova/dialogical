@@ -458,7 +458,7 @@ func _show_popup(anchor: Rect2, context: DialogicChipContext) -> void:
 
 ## Puts shortcode where the popup was opened: over the chip it edits, else at the caret.
 func apply_chosen(shortcode: String) -> void:
-	if DialogicChipRegistry.describe(shortcode, null) == null:
+	if not DialogicChipRegistry.claims(shortcode):
 		push_error("[Dialogic] The chip popup returned '%s', which no chip provider claims." % shortcode)
 		return
 	var run := _editing_run

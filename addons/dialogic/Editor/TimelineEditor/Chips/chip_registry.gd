@@ -41,15 +41,25 @@ static func has_chips(raw: String) -> bool:
 	return false
 
 
+## Whether shortcode is exactly one shortcode some provider claims.
+static func claims(shortcode: String) -> bool:
+	return not _get_command(shortcode).is_empty()
+
+
 ## Describes shortcode through its provider; null when no provider claims it.
 static func describe(shortcode: String, context: DialogicChipContext) -> DialogicChipInfo:
+	var command := _get_command(shortcode)
+	if command.is_empty():
+		return null
+	return get_provider(command).describe(command, shortcode, context)
+
+
+# The command of shortcode when it is exactly one claimed shortcode; empty otherwise.
+static func _get_command(shortcode: String) -> String:
 	var found := shortcode_regex.search(shortcode)
 	if found == null or found.get_start() != 0 or found.get_end() != shortcode.length():
-		return null
-	var provider := get_provider(found.get_string("command"))
-	if provider == null:
-		return null
-	return provider.describe(found.get_string("command"), shortcode, context)
+		return ""
+	return found.get_string("command") if get_provider(found.get_string("command")) else ""
 
 
 ## raw with every claimed shortcode replaced by its chip label, for one-line previews.

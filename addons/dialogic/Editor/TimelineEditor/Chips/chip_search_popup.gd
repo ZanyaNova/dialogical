@@ -93,7 +93,7 @@ func confirm_selected() -> void:
 ## Confirms the edited raw line, unless no provider claims it.
 func submit_raw() -> void:
 	var raw := _raw.text.strip_edges()
-	if DialogicChipRegistry.describe(raw, _context) == null:
+	if not DialogicChipRegistry.claims(raw):
 		return
 	hide()
 	chosen.emit(raw)
