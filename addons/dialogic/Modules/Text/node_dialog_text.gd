@@ -31,6 +31,14 @@ var active_speed: float = 0.01
 
 var speed_counter: float = 0
 
+## Seconds from the reveal's start at which each character shows, from the registered
+## DialogicPaceProvider; empty reveals one character per [member active_speed].
+var reveal_times := PackedFloat32Array()
+## Seconds the current paced reveal has run, not counting effects that hold it ([pause]).
+var reveal_elapsed: float = 0
+## [member visible_characters] when the current reveal started (an appended [n+] section starts past 0).
+var reveal_start_index := 0
+
 
 func _ready() -> void:
 	if Engine.is_editor_hint():
@@ -91,7 +99,25 @@ func reveal_text(_text: String, keep_previous:=false) -> void:
 
 	revealing = true
 	speed_counter = 0
+	reveal_start_index = visible_characters
+	reveal_elapsed = 0
+	reveal_times = _get_paced_reveal_times()
 	started_revealing_text.emit()
+
+
+## Per-character times for the text being revealed, from the registered DialogicPaceProvider.
+## Empty when none is registered or it declines the line.
+func _get_paced_reveal_times() -> PackedFloat32Array:
+	var dialogic := DialogicUtil.autoload()
+	if not dialogic or not dialogic.has_subsystem(DialogicPaceProvider.SUBSYSTEM_NAME):
+		return PackedFloat32Array()
+	var provider := dialogic.get_subsystem(DialogicPaceProvider.SUBSYSTEM_NAME) as DialogicPaceProvider
+	var spoken_text := get_parsed_text().substr(reveal_start_index)
+	var times := provider.get_reveal_times(spoken_text, active_speed)
+	if not times.is_empty() and times.size() != spoken_text.length() + 1:
+		push_error("[Dialogic] PaceProvider returned %d reveal times for %d characters; revealing at the letter speed." % [times.size(), spoken_text.length()])
+		return PackedFloat32Array()
+	return times
 
 
 func set_speed(delay_per_character:float) -> void:
@@ -148,12 +174,26 @@ func _process(delta: float) -> void:
 	if !revealing or DialogicUtil.autoload().paused:
 		return
 
+	if not reveal_times.is_empty():
+		_continue_paced_reveal(delta)
+		return
+
 	speed_counter += delta
 
 	while speed_counter > active_speed and revealing and !DialogicUtil.autoload().paused:
 		speed_counter -= active_speed
 		continue_reveal()
 
+
+## Reveals every character whose time in [member reveal_times] has come. An effect that
+## holds the reveal (a [pause]) clears [member revealing], which stops the clock with it.
+func _continue_paced_reveal(delta: float) -> void:
+	reveal_elapsed += delta
+	while revealing and !DialogicUtil.autoload().paused:
+		var index := mini(visible_characters - reveal_start_index, reveal_times.size() - 1)
+		if reveal_times[index] > reveal_elapsed:
+			return
+		continue_reveal()
 
 
 func _on_meta_hover_started(_meta:Variant) -> void:

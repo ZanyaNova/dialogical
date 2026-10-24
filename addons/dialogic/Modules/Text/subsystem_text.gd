@@ -529,7 +529,9 @@ func collect_text_effects() -> void:
 			else:
 				continue
 			text_effect_names += effect.command +"|"
-	text_effects_regex.compile("(?<!\\\\)\\[\\s*(?<command>"+text_effect_names.trim_suffix("|")+")\\s*(=\\s*(?<value>.+?)\\s*)?\\]")
+	# [command], [command=value] or [command key=value key="value"]; the last hands its
+	# whole argument list to the effect as the value, for the effect to parse.
+	text_effects_regex.compile("(?<!\\\\)\\[\\s*(?<command>"+text_effect_names.trim_suffix("|")+")(\\s*=\\s*(?<value>.+?)|\\s+(?<arguments>[^\\]]+?))?\\s*\\]")
 
 
 ## Returns the string with all text effects removed
@@ -548,7 +550,7 @@ func parse_text_effects(text:String) -> String:
 		rtl.text = text.substr(0, effect_match.get_start()-position_correction)
 		bbcode_correction = effect_match.get_start()-position_correction-len(rtl.get_parsed_text())
 		# append [index] = [command, value] to effects dict
-		parsed_text_effect_info.append({'index':effect_match.get_start()-position_correction-bbcode_correction, 'execution_info':text_effects[effect_match.get_string('command')], 'value': effect_match.get_string('value').strip_edges()})
+		parsed_text_effect_info.append({'index':effect_match.get_start()-position_correction-bbcode_correction, 'execution_info':text_effects[effect_match.get_string('command')], 'value': (effect_match.get_string('value') + effect_match.get_string('arguments')).strip_edges()})
 
 		text = text.substr(0,effect_match.get_start()-position_correction)+text.substr(effect_match.get_start()-position_correction+len(effect_match.get_string()))
 

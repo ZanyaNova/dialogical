@@ -221,6 +221,22 @@ func _execute() -> void:
 	finish()
 
 
+## text with each ":" outside [tags] escaped, so a narrator line never reads as "speaker: text".
+## Colons inside tags stay bare: a tag can't open a speaker name, and cue UIDs stay readable.
+static func escape_colons_outside_tags(text: String) -> String:
+	var result := ""
+	var depth := 0
+	for c in text:
+		if c == "[":
+			depth += 1
+		elif c == "]" and depth > 0:
+			depth -= 1
+		elif c == ":" and depth == 0:
+			result += "\\"
+		result += c
+	return result
+
+
 ## Columns of the PAUSE_MARKs in text: those outside [tags] and <random/words>.
 static func get_pause_mark_columns(text: String) -> PackedInt32Array:
 	var columns := PackedInt32Array()
@@ -351,7 +367,7 @@ func _init() -> void:
 
 func to_text() -> String:
 	var result := text.replace('\n', '\\\n').strip_edges(false).trim_suffix("\\")
-	result = result.replace(':', '\\:')
+	result = escape_colons_outside_tags(result)
 	if result.is_empty():
 		result = "<Empty Text Event>"
 
