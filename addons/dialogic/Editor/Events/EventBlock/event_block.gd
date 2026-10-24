@@ -728,6 +728,8 @@ const INLINE_HYSTERESIS := 12.0
 const INLINE_PREVIEW_OPACITY := 0.5
 ## Room added past the body line's longest line so it doesn't wrap early, in unscaled pixels.
 const BODY_TEXT_SLACK := 8.0
+## TextEdit wraps this far, in pixels, before its right edge (its internal wrap_right_offset).
+const TEXT_EDIT_WRAP_OFFSET := 10.0
 
 
 func _create_inline_text(p: Dictionary) -> void:
@@ -769,7 +771,8 @@ func _create_inline_text(p: Dictionary) -> void:
 	_inline_slot.custom_minimum_size.y = _inline_edit.get_combined_minimum_size().y
 
 	text_inline = _may_inline(_get_inline_value())
-	_inline_slot.resized.connect(_update_inline_text)
+	# The header, not the slot: the slot follows the line, so only the header sees the row change.
+	%Header.resized.connect(_update_inline_text)
 	content_changed.connect(_update_inline_text)
 	resource.ui_update_needed.connect(_update_inline_text)
 	if resource.created_by_button and p.display_info.get('autofocus', false):
@@ -809,11 +812,14 @@ func _update_inline_text() -> void:
 
 
 ## Room the line has in the header. Hugging the right, the slot shrinks to the line and the header
-## fields pack against it, so the room is the slot plus what the fields don't need.
+## fields pack against it, so the room is the header's visible width less what the fields need.
+## Not the slot's own size: that follows the line, so it would keep a wide line's width after the
+## window narrows and hold the whole timeline wider than the panel.
 func _get_header_room() -> float:
 	if not _hugs_right():
 		return _get_line_room(_inline_slot)
-	return _inline_slot.size.x + maxf(%HeaderContent.size.x - %HeaderContent.get_combined_minimum_size().x, 0.0)
+	var others: float = %Header.get_combined_minimum_size().x - _inline_slot.get_combined_minimum_size().x
+	return maxf(_get_line_room(%Header) - others, 0.0)
 
 
 ## Sizes what the slot shows to its text, at most the room and the max width. Hugging the right,
@@ -863,7 +869,9 @@ func _layout_body_text() -> void:
 	var longest := 0.0
 	for line in field.text.split("\n"):
 		longest = maxf(longest, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
-	var padding := field.get_theme_stylebox("normal").get_minimum_size().x + BODY_TEXT_SLACK * DialogicUtil.get_editor_scale()
+	# Everything TextEdit takes from its width before it wraps; short of it, the line wraps a word early.
+	var padding: float = field.get_theme_stylebox("normal").get_minimum_size().x + field.get_total_gutter_width() \
+			+ field.get_theme_constant("caret_width") + TEXT_EDIT_WRAP_OFFSET + BODY_TEXT_SLACK * DialogicUtil.get_editor_scale()
 	var width := minf(longest + padding, minf(room, _get_line_max_width()))
 	field.size.x = width
 	field.position = Vector2(_body_text_holder.size.x - width if hug else 0.0, 0.0)

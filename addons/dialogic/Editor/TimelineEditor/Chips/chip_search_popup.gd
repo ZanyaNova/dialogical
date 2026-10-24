@@ -48,6 +48,8 @@ func _ready() -> void:
 	_query.text_submitted.connect(confirm_selected.unbind(1))
 	_query.gui_input.connect(_on_query_gui_input)
 	_rows.item_activated.connect(confirm_selected)
+	# One click inserts; arrow keys in the query only move the highlight, and Enter confirms.
+	_rows.item_mouse_selected.connect(_on_row_clicked)
 	_raw.text_changed.connect(_validate_raw.unbind(1))
 	_raw.text_submitted.connect(submit_raw.unbind(1))
 	_problem.add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
@@ -91,6 +93,11 @@ func confirm_selected() -> void:
 		_create(entry, weakref(self), _target)
 	else:
 		chosen.emit(entry.row.shortcode, _target)
+
+
+func _on_row_clicked(_position: Vector2, button: int) -> void:
+	if button == MOUSE_BUTTON_LEFT:
+		confirm_selected()
 
 
 ## Confirms the edited raw line, unless no provider claims it.
