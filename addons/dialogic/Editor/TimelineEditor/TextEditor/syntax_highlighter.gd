@@ -97,7 +97,10 @@ func _get_line_syntax_highlighting(line:int) -> Dictionary:
 
 func line_is_shortcode_event(line_idx:int) -> bool:
 	var str_line := get_text_edit().get_line(line_idx)
-	if text_event.text_effects_regex.search(str_line.get_slice(' ', 0)):
+	# A text line may open with an effect, [cam subject="speaker"] included; [signal …] is
+	# both an effect and a shortcode event, and a line opening with it is the event.
+	var opening_effect := text_event.text_effects_regex.search(str_line.strip_edges())
+	if opening_effect and opening_effect.get_start() == 0 and not opening_effect.get_string('command') in shortcode_events:
 		return false
 
 	if str_line.strip_edges().begins_with("["):

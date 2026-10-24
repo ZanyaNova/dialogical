@@ -38,6 +38,10 @@ var reveal_times := PackedFloat32Array()
 var reveal_elapsed: float = 0
 ## [member visible_characters] when the current reveal started (an appended [n+] section starts past 0).
 var reveal_start_index := 0
+## True when the provider fixed this reveal's times (a voice): speed changes leave them.
+var _reveal_times_fixed := false
+## Set once a PaceProvider subsystem of the wrong type has been reported.
+static var _reported_wrong_provider := false
 ## True until the paced reveal's first frame: that frame's delta began before the reveal
 ## (often a hitch from building the textbox), so it is not counted.
 var _reveal_clock_waiting := false
@@ -89,8 +93,9 @@ func reveal_text(_text: String, keep_previous:=false) -> void:
 		visible_characters = 0
 
 	else:
-		base_visible_characters = len(text)
-		visible_characters = len(get_parsed_text())
+		# Effect indices count parsed characters, so bbcode in earlier sections must not shift them.
+		base_visible_characters = len(get_parsed_text())
+		visible_characters = base_visible_characters
 		custom_fx_update()
 		text = text + _text
 
@@ -116,7 +121,13 @@ func _get_paced_reveal_times() -> PackedFloat32Array:
 	if not dialogic or not dialogic.has_subsystem(DialogicPaceProvider.SUBSYSTEM_NAME):
 		return PackedFloat32Array()
 	var provider := dialogic.get_subsystem(DialogicPaceProvider.SUBSYSTEM_NAME) as DialogicPaceProvider
+	if not provider:
+		if not _reported_wrong_provider:
+			_reported_wrong_provider = true
+			push_error("[Dialogic] The %s subsystem does not extend DialogicPaceProvider; revealing at the letter speed." % DialogicPaceProvider.SUBSYSTEM_NAME)
+		return PackedFloat32Array()
 	var spoken_text := get_parsed_text().substr(reveal_start_index)
+	_reveal_times_fixed = provider.are_reveal_times_fixed(spoken_text)
 	var times := provider.get_reveal_times(spoken_text, active_speed)
 	if not times.is_empty() and times.size() != spoken_text.length() + 1:
 		push_error("[Dialogic] PaceProvider returned %d reveal times for %d characters; revealing at the letter speed." % [times.size(), spoken_text.length()])
@@ -125,6 +136,7 @@ func _get_paced_reveal_times() -> PackedFloat32Array:
 
 
 func set_speed(delay_per_character:float) -> void:
+	var previous_speed := active_speed
 	if DialogicUtil.autoload().Text.is_text_voice_synced() and DialogicUtil.autoload().Voice.is_running():
 		var total_characters := get_total_character_count() as float
 		var remaining_time: float = DialogicUtil.autoload().Voice.get_remaining_time()
@@ -133,6 +145,19 @@ func set_speed(delay_per_character:float) -> void:
 
 	else:
 		active_speed = delay_per_character
+	_rescale_reveal_times(previous_speed)
+
+
+## Under a paced reveal, stretches the times still to come by the change in seconds per
+## character, as the letter speed would ([speed], [lspeed], the reader's text speed).
+## Times the provider fixed keep theirs, and a reveal sped to 0 cannot be slowed again.
+func _rescale_reveal_times(previous_speed: float) -> void:
+	if reveal_times.is_empty() or _reveal_times_fixed or previous_speed <= 0 or is_equal_approx(previous_speed, active_speed):
+		return
+	var ratio := active_speed / previous_speed
+	for index in reveal_times.size():
+		if reveal_times[index] > reveal_elapsed:
+			reveal_times[index] = reveal_elapsed + (reveal_times[index] - reveal_elapsed) * ratio
 
 
 ## Reveals one additional character.

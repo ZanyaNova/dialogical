@@ -17,3 +17,10 @@ const SUBSYSTEM_NAME := "PaceProvider"
 ## effects already stripped. [param letter_delay] is the current seconds per character,
 ## user speed included. An empty array keeps the letter-speed reveal for this line.
 @abstract func get_reveal_times(spoken_text: String, letter_delay: float) -> PackedFloat32Array
+
+
+## True when [param spoken_text]'s times are fixed, such as a voice's: a speed change
+## mid-line ([speed], [lspeed], the reader's text speed) leaves them instead of rescaling
+## the rest of the reveal.
+func are_reveal_times_fixed(_spoken_text: String) -> bool:
+	return false

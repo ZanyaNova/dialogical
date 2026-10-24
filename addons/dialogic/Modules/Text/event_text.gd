@@ -602,7 +602,8 @@ func load_text_effects() -> void:
 				text_effects+= effect['command']+'|'
 		text_effects += "b|i|u|s|code|p|center|left|right|fill|n\\+|n|indent|url|img|font|font_size|opentype_features|color|bg_color|fg_color|outline_size|outline_color|table|cell|ul|ol|lb|rb|br"
 	if text_effects_regex.get_pattern().is_empty():
-		text_effects_regex.compile("(?<!\\\\)\\[\\s*/?(?<command>"+text_effects+")\\s*(=\\s*(?<value>.+?)\\s*)?\\]")
+		# The runtime's effect regex (subsystem_text.gd) plus closing tags, so [command key=value] colours too.
+		text_effects_regex.compile("(?<!\\\\)\\[\\s*/?(?<command>"+text_effects+")(\\s*=\\s*(?<value>.+?)|\\s+(?<arguments>[^\\]]+?))?\\s*\\]")
 
 
 var text_random_word_regex := RegEx.new()
