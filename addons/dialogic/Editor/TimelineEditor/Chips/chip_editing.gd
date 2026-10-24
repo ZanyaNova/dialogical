@@ -9,6 +9,10 @@ extends RefCounted
 ## read raw text through get_raw_text(), write it through set_raw_text(), and route _copy(),
 ## _cut(), _paste() and _get_tooltip() here; an overlay draws the chips over their runs.
 
+## A chip from the popup was put on line, inside the edit's undo step, so a handler's own edits
+## join it.
+signal chip_applied(shortcode: String, line: int)
+
 ## Opens the chip search popup at the caret.
 const INSERT_SHORTCUT := "Ctrl+Shift+Space"
 ## Context menu entry that opens the chip search popup at the caret.
@@ -666,6 +670,7 @@ func apply_chosen(shortcode: String, target: PopupTarget) -> void:
 		if edit.has_selection():
 			edit.delete_selection()
 		edit.insert_text_at_caret(collapse(shortcode, edit.get_caret_line()))
+	chip_applied.emit(shortcode, run.x if run.x >= 0 else edit.get_caret_line())
 	edit.end_complex_operation()
 	edit.grab_focus()
 

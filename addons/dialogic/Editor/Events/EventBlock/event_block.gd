@@ -5,6 +5,9 @@ extends DialogicTimelineEntry
 ## Scene that represents an event in the visual timeline editor.
 
 signal content_changed()
+## A chip from the popup went into the field of property_name; emitted inside that field's edit,
+## while the resource still holds the text before it.
+signal chip_applied(shortcode: String, property_name: String)
 
 ## REFERENCES
 var editor_reference
@@ -477,6 +480,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			editor_node.event_resource = resource
 			if editor_node is DialogicVisualEditorFieldTextMultiline:
 				editor_node.chip_context_source = get_chip_context
+				editor_node.chip_applied.connect(chip_applied.emit.bind(p.name))
 
 			editor_node.property_name = p.name
 			field_list[-1]['property'] = p.name

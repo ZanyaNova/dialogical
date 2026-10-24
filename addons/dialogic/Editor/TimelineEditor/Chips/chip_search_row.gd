@@ -6,13 +6,15 @@ extends RefCounted
 
 ## Heading the row is listed under (e.g. "Camera", "Emote").
 var group := ""
-## Text the popup shows and fuzzy-matches the query against.
+## Text the popup shows and matches the query against.
 var label := ""
+## Short remark the popup shows dimmed after the label (e.g. "no clip"); empty shows none.
+var note := ""
 ## Raw shortcode the row inserts (e.g. [cam subject="ingrid" slot=2]). Unused by create rows.
 var shortcode := ""
 ## Preview shown beside the label. Null asks DialogicChipProvider.get_row_thumbnail().
 var thumbnail: Texture2D = null
-## Lists content that is planned but not made yet; the popup marks it.
+## Lists content that is planned but not made yet; the popup shows the row faded.
 var is_planned := false
 ## Confirming the row calls DialogicChipProvider.create() instead of inserting shortcode.
 var is_create_row := false

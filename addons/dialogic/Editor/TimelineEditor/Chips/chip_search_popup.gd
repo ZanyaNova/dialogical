@@ -2,9 +2,9 @@
 class_name DialogicChipSearchPopup
 extends PopupPanel
 
-## Search popup for chips: rows from every DialogicChipProvider, fuzzy-filtered and grouped, with
-## thumbnails, planned markers and create rows. A leading word naming a command or a group
-## ("em shudder") lists only that group. Opened on a chip, it also shows that chip's raw shortcode
+## Search popup for chips: rows from every DialogicChipProvider, filtered and grouped in the
+## provider's order, with thumbnails, notes, faded planned rows and create rows. A leading word
+## naming a command or a group ("em shudder") lists only that group. Opened on a chip, it also shows that chip's raw shortcode
 ## for editing, checked by its provider.
 
 ## A row or an edited shortcode was confirmed, for the target open() was given.
@@ -44,6 +44,10 @@ static func new_from_scene() -> DialogicChipSearchPopup:
 
 
 func _ready() -> void:
+	# Column 1 holds row notes, as wide as the widest one.
+	_rows.columns = 2
+	_rows.set_column_expand(1, false)
+	_rows.select_mode = Tree.SELECT_ROW
 	_query.text_changed.connect(_refresh.unbind(1))
 	_query.text_submitted.connect(confirm_selected.unbind(1))
 	_query.gui_input.connect(_on_query_gui_input)
@@ -143,9 +147,12 @@ func _refresh() -> void:
 			groups[row.group] = _rows.create_item(root)
 			groups[row.group].set_text(0, row.group)
 			groups[row.group].set_selectable(0, false)
+			groups[row.group].set_selectable(1, false)
 			groups[row.group].set_custom_color(0, dimmed)
 		var item := _rows.create_item(groups[row.group])
-		item.set_text(0, row.label + (" (planned)" if row.is_planned else ""))
+		item.set_text(0, row.label)
+		item.set_text(1, row.note)
+		item.set_custom_color(1, dimmed)
 		var thumbnail := row.thumbnail if row.thumbnail else entry.provider.get_row_thumbnail(row)
 		if thumbnail == null and row.is_create_row:
 			thumbnail = get_theme_icon("Add", "EditorIcons")
@@ -178,17 +185,13 @@ func _list(query: String, scope := "") -> Array[Entry]:
 	return listed
 
 
-# Rows whose label holds query's letters in order, best match first; create rows always stay, last.
+# Rows whose label holds query's letters in order, plus create rows. Never reordered: the provider's
+# order is deliberate (e.g. the line's speaker first).
 func _filter(rows: Array[DialogicChipSearchRow], query: String) -> Array[DialogicChipSearchRow]:
 	var kept: Array[DialogicChipSearchRow] = []
 	for row in rows:
 		if row.is_create_row or query.is_empty() or query.is_subsequence_ofn(row.label):
 			kept.append(row)
-	if not query.is_empty():
-		kept.sort_custom(func(a: DialogicChipSearchRow, b: DialogicChipSearchRow) -> bool:
-			if a.is_create_row != b.is_create_row:
-				return b.is_create_row
-			return query.similarity(a.label.to_lower()) > query.similarity(b.label.to_lower()))
 	return kept
 
 

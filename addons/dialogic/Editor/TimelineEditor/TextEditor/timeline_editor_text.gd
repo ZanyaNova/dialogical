@@ -15,10 +15,15 @@ var chips: DialogicChipEditing
 # The text parsed into events, placing chips for their providers; null until next needed.
 var _chip_timeline: DialogicTimeline = null
 var _chip_events: Array[DialogicEvent] = []
+# The blank line Enter just made, while the caret stays on it; its event, once typed, gets the
+# providers' prefill when Enter finishes it. -1 when there is none.
+var _fresh_line := -1
 
 func _ready() -> void:
 	chips = DialogicChipEditing.new(self)
 	chips.context_source = _get_chip_context
+	chips.chip_applied.connect(_on_chip_applied)
+	caret_changed.connect(_on_caret_line_check)
 	if get_parent() is SubViewport or owner.get_parent() is SubViewport:
 		return
 
@@ -126,6 +131,8 @@ func _gui_input(event):
 		"Enter":
 			if get_code_completion_options():
 				return
+			begin_complex_operation()
+			_prefill_finished_line()
 			for caret in range(get_caret_count()):
 				var line := get_line(get_caret_line(caret)).strip_edges()
 				var event_res := DialogicTimeline.event_from_string(line, DialogicResourceUtil.get_event_cache())
@@ -134,6 +141,9 @@ func _gui_input(event):
 					insert_text_at_caret("\n"+indent_format.repeat(get_indent_level(get_caret_line(caret))/4+1), caret)
 				else:
 					insert_text_at_caret("\n"+indent_format.repeat(get_indent_level(get_caret_line(caret))/4), caret)
+			end_complex_operation()
+			var made := get_caret_line()
+			_fresh_line = made if get_caret_count() == 1 and get_line(made).strip_edges().is_empty() else -1
 		_:
 			return
 	get_viewport().set_input_as_handled()
@@ -263,6 +273,64 @@ func _parse_chip_timeline(raw: String) -> void:
 	_chip_timeline.from_text(raw)
 	_chip_timeline.process()
 	_chip_events.assign(_chip_timeline.events)
+
+
+#region CHIP HOOKS
+################################################################################
+
+func _on_caret_line_check() -> void:
+	if get_caret_line() != _fresh_line:
+		_fresh_line = -1
+
+
+# Enter at the end of the fresh line: starts its event's chip field with the providers' prefill
+# (see DialogicChipProvider.get_new_event_prefill()), rewriting the line from its event. Runs in
+# Enter's undo step. Lines continued with "\" are left alone.
+func _prefill_finished_line() -> void:
+	var line := _fresh_line
+	_fresh_line = -1
+	if line < 0 or not DialogicChipRegistry.has_providers() or get_caret_count() != 1 or get_caret_line() != line \
+			or get_caret_column() != get_line(line).length():
+		return
+	var raw := chips.expand(get_line(line))
+	if raw.strip_edges().is_empty() or raw.ends_with("\\") or (line > 0 and get_line(line - 1).ends_with("\\")):
+		return
+	_chip_timeline = null
+	var context := _get_chip_context(line)
+	var event := context.get_event()
+	if event == null:
+		return
+	var prefill := DialogicChipRegistry.get_new_event_prefill(event, context)
+	if prefill.is_empty():
+		return
+	var property := DialogicChipRegistry.get_chip_property(event)
+	event.set(property, prefill + str(event.get(property)))
+	var indent := raw.substr(0, raw.length() - raw.strip_edges(true, false).length())
+	set_line(line, indent + chips.collapse(event._store_as_string(), line))
+	set_caret_column(get_line(line).length())
+	_chip_timeline = null
+
+
+# Adds the events the chip's provider wants as lines above the chip's event, at its indent. Runs
+# inside the chip's edit, so both are one undo step.
+func _on_chip_applied(shortcode: String, line: int) -> void:
+	_chip_timeline = null
+	var context := _get_chip_context(line)
+	var events := DialogicChipRegistry.get_events_before(shortcode, context)
+	if events.is_empty():
+		return
+	var first := line
+	while first > 0 and _chip_timeline.text_lines_indexed.get(first - 1, -1) == context.event_index:
+		first -= 1
+	var text := get_line(first)
+	var indent := text.substr(0, text.length() - text.strip_edges(true, false).length())
+	var inserted := ""
+	for event in events:
+		inserted += indent + event._store_as_string() + "\n"
+	insert_text(chips.collapse(inserted, first), first, 0)
+	_chip_timeline = null
+
+#endregion
 
 
 func update_content_list() -> void:

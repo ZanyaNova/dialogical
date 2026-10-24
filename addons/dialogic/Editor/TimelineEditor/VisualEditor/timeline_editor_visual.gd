@@ -499,6 +499,8 @@ func add_event_node(event_resource:DialogicEvent, at_index:int = -1, auto_select
 	block.settings = settings
 	block.timeline_area = %TimelineArea
 	block.chip_context_source = get_chip_context.bind(block)
+	block.chip_applied.connect(_on_chip_applied.bind(block))
+	block.content_changed.connect(_refresh_fresh_prefill.bind(block))
 	event_resource.editor_node = block
 	event_resource._enter_visual_editor(timeline_editor)
 	block.content_changed.connect(something_changed)
@@ -551,6 +553,7 @@ func add_event_with_end_branch(resource, at_index:int=-1, auto_select:bool = fal
 
 ## Adds an event (either single nodes or with end branches) to the timeline with UndoRedo support
 func add_event_undoable(event_resource: DialogicEvent, at_index: int = -1) -> void:
+		_prefill_new_event(event_resource, at_index)
 		TimelineUndoRedo.create_action("[D] Add "+event_resource.event_name+" event.")
 		if event_resource.can_contain_events:
 			TimelineUndoRedo.add_do_method(add_event_with_end_branch.bind(event_resource, at_index, true, true))
@@ -559,6 +562,8 @@ func add_event_undoable(event_resource: DialogicEvent, at_index: int = -1) -> vo
 			TimelineUndoRedo.add_do_method(add_event_node.bind(event_resource, at_index, true, true))
 			TimelineUndoRedo.add_undo_method(delete_events_at_index.bind(at_index, 1))
 		TimelineUndoRedo.commit_action()
+		if not _fresh_property.is_empty():
+			_fresh_block = event_resource.editor_node as DialogicEventBlock
 #endregion
 
 
@@ -1592,13 +1597,100 @@ func _matches_filter(event: DialogicEvent) -> bool:
 #endregion
 
 
+#region CHIP HOOKS
+################################################################################
+
+# The newest block while its chip field holds only what providers prefilled it with; see
+# _refresh_fresh_prefill(). Null once the writer edits that field or adds another event this way.
+var _fresh_block: DialogicEventBlock = null
+var _fresh_property := ""
+var _fresh_prefill := ""
+
+
 ## Places a chip in block's fields: the timeline's events as edited, and block's index among them.
 func get_chip_context(block: DialogicEventBlock) -> DialogicChipContext:
+	var events := _get_timeline_events()
+	return DialogicChipContext.new(timeline_editor.current_resource, events, events.find(block.resource))
+
+
+func _get_timeline_events() -> Array[DialogicEvent]:
 	var events: Array[DialogicEvent] = []
 	for child in %Timeline.get_children():
 		if 'event_name' in child.resource:
 			events.append(child.resource)
-	return DialogicChipContext.new(timeline_editor.current_resource, events, events.find(block.resource))
+	return events
+
+
+# Starts event's chip field, empty or not, with the providers' prefill for it at at_index, before
+# it is added, so the add's undo step carries it.
+func _prefill_new_event(event: DialogicEvent, at_index: int) -> void:
+	_fresh_block = null
+	_fresh_property = ""
+	if not DialogicChipRegistry.has_providers():
+		return
+	var property := DialogicChipRegistry.get_chip_property(event)
+	if property.is_empty():
+		return
+	var events := _get_timeline_events()
+	var index := at_index if at_index >= 0 and at_index <= events.size() else events.size()
+	events.insert(index, event)
+	var prefill := DialogicChipRegistry.get_new_event_prefill(event, DialogicChipContext.new(timeline_editor.current_resource, events, index))
+	var value := str(event.get(property))
+	event.set(property, prefill + value)
+	if value.is_empty():
+		_fresh_property = property
+		_fresh_prefill = prefill
+
+
+# A change to the fresh block's other fields (e.g. the speaker picked after Ctrl+T) asks the
+# providers again, replacing their prefill. Editing the chip field itself ends freshness.
+func _refresh_fresh_prefill(block: DialogicEventBlock) -> void:
+	if not is_instance_valid(_fresh_block) or block != _fresh_block:
+		return
+	if str(block.resource.get(_fresh_property)) != _fresh_prefill:
+		_fresh_block = null
+		return
+	var prefill := DialogicChipRegistry.get_new_event_prefill(block.resource, get_chip_context(block))
+	if prefill == _fresh_prefill:
+		return
+	_fresh_prefill = prefill
+	block.set_property(_fresh_property, prefill)
+	var field := block.get_field_node(_fresh_property) as DialogicVisualEditorField
+	if field:
+		field.set_value(prefill)
+
+
+# Adds the events the chip's provider wants before block, in one undo step that also restores
+# the field's text. Runs inside the field's edit, while the resource still holds the old text.
+func _on_chip_applied(shortcode: String, property_name: String, block: DialogicEventBlock) -> void:
+	var texts: Array = []
+	for event in DialogicChipRegistry.get_events_before(shortcode, get_chip_context(block)):
+		if event.can_contain_events:
+			push_error("[Dialogic] A chip provider returned a '%s' event to add before a cue; only single-row events can be." % event.event_name)
+			continue
+		texts.append(event._store_as_string())
+	if texts.is_empty():
+		return
+	var field := block.get_field_node(property_name) as DialogicVisualEditorFieldTextMultiline
+	var at_index := block.get_index()
+	TimelineUndoRedo.create_action("[D] Add events before a cue.")
+	TimelineUndoRedo.add_do_method(add_events_at_index.bind(texts, at_index))
+	TimelineUndoRedo.add_do_method(_set_chip_text.bind(at_index + texts.size(), property_name, field.chips.get_raw_text()))
+	TimelineUndoRedo.add_undo_method(delete_events_at_index.bind(at_index, texts.size()))
+	TimelineUndoRedo.add_undo_method(_set_chip_text.bind(at_index, property_name, block.resource.get(property_name)))
+	TimelineUndoRedo.commit_action()
+
+
+# Sets the chip field of the block at index, leaving a field that already shows raw untouched so
+# its caret stays.
+func _set_chip_text(index: int, property_name: String, raw: String) -> void:
+	var block := %Timeline.get_child(index) as DialogicEventBlock
+	block.set_property(property_name, raw)
+	var field := block.get_field_node(property_name) as DialogicVisualEditorFieldTextMultiline
+	if field and field.chips.get_raw_text() != raw:
+		field.set_value(raw)
+
+#endregion
 
 
 #region SEARCH

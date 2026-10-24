@@ -55,6 +55,34 @@ static func describe(shortcode: String, context: DialogicChipContext) -> Dialogi
 	return get_provider(command).describe(command, shortcode, context)
 
 
+## What every provider prefills event's chip field with; see DialogicChipProvider.get_new_event_prefill().
+## Empty when event has no chip field.
+static func get_new_event_prefill(event: DialogicEvent, context: DialogicChipContext) -> String:
+	if not has_providers() or get_chip_property(event).is_empty():
+		return ""
+	var prefill := ""
+	for provider in get_providers():
+		prefill += provider.get_new_event_prefill(event, context)
+	return prefill
+
+
+## The events shortcode's provider adds before its event; see DialogicChipProvider.get_events_before().
+static func get_events_before(shortcode: String, context: DialogicChipContext) -> Array[DialogicEvent]:
+	var command := _get_command(shortcode)
+	if command.is_empty() or context.get_event() == null:
+		return []
+	return get_provider(command).get_events_before(shortcode, context)
+
+
+## The property of event's chip field, its first multiline text field (where the visual editor
+## draws chips); empty when it has none.
+static func get_chip_property(event: DialogicEvent) -> String:
+	for field in event.get_event_editor_info():
+		if field.get("field_type", -1) == DialogicEvent.ValueType.MULTILINE_TEXT:
+			return field.name
+	return ""
+
+
 # The command of shortcode when it is exactly one claimed shortcode; empty otherwise.
 static func _get_command(shortcode: String) -> String:
 	var found := shortcode_regex.search(shortcode)

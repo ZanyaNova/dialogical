@@ -16,7 +16,8 @@ extends RefCounted
 @abstract func describe(command: String, shortcode: String, context: DialogicChipContext) -> DialogicChipInfo
 
 
-## Rows for the search popup; the popup fuzzy-filters them by label, except create rows.
+## Rows for the search popup, in the order shown within each group. The popup only filters them by
+## label (create rows always stay); query is given so the provider can narrow them itself.
 @abstract func search(query: String, context: DialogicChipContext) -> Array[DialogicChipSearchRow]
 
 
@@ -29,3 +30,18 @@ func get_row_thumbnail(_row: DialogicChipSearchRow) -> Texture2D:
 ## an empty string means the writer cancelled.
 func create(_row: DialogicChipSearchRow) -> String:
 	return ""
+
+
+## Chip text to start a new event's chip field with (its first multiline text field), e.g. a camera
+## cue. Asked when the visual editor adds the event, again while that field still holds only the
+## answer and another of its fields changes (e.g. the speaker), and when the text editor finishes a
+## new line. context places event; empty adds nothing.
+func get_new_event_prefill(_event: DialogicEvent, _context: DialogicChipContext) -> String:
+	return ""
+
+
+## Events to add right before the chip's event after shortcode, one of this provider's commands,
+## was inserted or edited there (e.g. a Join for a character not cast yet). Added in order, in the
+## same undo step as the chip.
+func get_events_before(_shortcode: String, _context: DialogicChipContext) -> Array[DialogicEvent]:
+	return []

@@ -5,6 +5,9 @@ extends DialogicVisualEditorField
 ## Event block field that allows entering multiline text (mainly text event).
 ## display_info {'single_line': true} keeps it to one line, for fields that host chips.
 
+## A chip from the popup went into this field; emitted inside its edit, before value_changed.
+signal chip_applied(shortcode: String)
+
 @onready var code_completion_helper: Node = find_parent('EditorsManager').get_node('CodeCompletionHelper')
 
 ## Shows provider-claimed shortcodes as chips; every read of the text goes through it.
@@ -24,6 +27,7 @@ func _ready() -> void:
 	chips = DialogicChipEditing.new(self as Node as CodeEdit)
 	chips.context_source = _get_chip_context
 	chips.single_line = _single_line
+	chips.chip_applied.connect(chip_applied.emit.unbind(1))
 	self.text_changed.connect(_on_text_changed)
 	self.syntax_highlighter = code_completion_helper.text_syntax_highlighter
 
