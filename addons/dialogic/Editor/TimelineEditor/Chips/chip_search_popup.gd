@@ -4,8 +4,8 @@ extends PopupPanel
 
 ## Search popup for chips: rows from every DialogicChipProvider, filtered and grouped in the
 ## provider's order, with thumbnails, notes, faded planned rows and create rows. A leading word
-## naming a command or a group ("em shudder") lists only that group. Opened on a chip, it also shows that chip's raw shortcode
-## for editing, checked by its provider.
+## naming a command or a group ("em shudder") lists only that group. Opened on a chip, it also
+## shows that chip's raw shortcode for editing, checked by its provider.
 
 ## A row or an edited shortcode was confirmed, for the target open() was given.
 signal chosen(shortcode: String, target: DialogicChipEditing.PopupTarget)
