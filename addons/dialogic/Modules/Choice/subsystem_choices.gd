@@ -9,6 +9,12 @@ signal choice_selected(info:Dictionary)
 signal question_shown(info:Dictionary)
 ## Emitted when a question was reached that has no usable choice (all hidden or disabled).
 signal invalid_question_reached
+## Emitted when the player hovers or focuses a choice button by mouse, keyboard or
+## controller; the automatic focus of the first choice does not count. Info is the
+## choice's (see [method get_current_question_info]); its 'hover_cue' is the event's.
+signal choice_hovered(info:Dictionary)
+## Emitted when the hovered choice button loses focus, including when the choices hide.
+signal choice_unhovered(info:Dictionary)
 
 ## Contains information on the latest question. See [method get_current_question_info] for info on content.
 var last_question_info := {}
@@ -36,6 +42,10 @@ var hotkey_behaviour := HotkeyBehaviour.NONE
 enum InvalidChoiceBehaviour {NOTHING, AUTO_SKIP}
 var invalid_choice_behaviour := InvalidChoiceBehaviour.AUTO_SKIP
 ### INTERNALS
+
+## The button choice_hovered was last emitted for, so a mouse entering a button that
+## takes focus reports it once.
+var _hovered_button: DialogicNode_ChoiceButton = null
 
 ## Used to block choices from being clicked for a couple of seconds (if delay is set in settings).
 var _choice_blocker := Timer.new()
@@ -75,6 +85,8 @@ func hide_all_choices() -> void:
 		node.hide()
 		if node.choice_selected.is_connected(_on_choice_selected):
 			node.choice_selected.disconnect(_on_choice_selected)
+		_disconnect_hover(node)
+	_hovered_button = null
 
 
 ## Collects information on all the choices of the current question.
@@ -128,6 +140,7 @@ func get_current_question_info() -> Dictionary:
 
 		choice_info.text = dialogic.Text.parse_text(choice_info.text, 1)
 
+		choice_info['hover_cue'] = choice_event.hover_cue
 		choice_info.merge(choice_event.extra_data)
 
 		if dialogic.has_subsystem('History'):
@@ -175,6 +188,7 @@ func show_current_question(instant:=true) -> void:
 	var missing_button := false
 
 	var question_info := get_current_question_info()
+	dialogic.Inputs.auto_skip.reach_input_wait()
 
 	for choice in question_info.choices:
 		var node: DialogicNode_ChoiceButton = get_choice_button(choice.button_index)
@@ -207,6 +221,8 @@ func show_current_question(instant:=true) -> void:
 		if node.choice_selected.is_connected(_on_choice_selected):
 			node.choice_selected.disconnect(_on_choice_selected)
 		node.choice_selected.connect(_on_choice_selected.bind(choice))
+		# After the autofocus above, so the first choice is not hovered until the player is there.
+		_connect_hover(node, choice)
 
 	_choice_blocker.start(block_delay)
 	question_shown.emit(question_info)
@@ -283,6 +299,36 @@ func _on_choice_selected(choice_info := {}) -> void:
 	hide_all_choices()
 	dialogic.current_state = dialogic.States.IDLE
 	dialogic.handle_event(choice_info.event_index + 1)
+
+
+func _connect_hover(node: DialogicNode_ChoiceButton, choice_info: Dictionary) -> void:
+	_disconnect_hover(node)
+	node.focus_entered.connect(_on_choice_hovered.bind(node, choice_info))
+	node.mouse_entered.connect(_on_choice_hovered.bind(node, choice_info))
+	node.focus_exited.connect(_on_choice_unhovered.bind(node, choice_info))
+
+
+func _disconnect_hover(node: DialogicNode_ChoiceButton) -> void:
+	if node.focus_entered.is_connected(_on_choice_hovered):
+		node.focus_entered.disconnect(_on_choice_hovered)
+	if node.mouse_entered.is_connected(_on_choice_hovered):
+		node.mouse_entered.disconnect(_on_choice_hovered)
+	if node.focus_exited.is_connected(_on_choice_unhovered):
+		node.focus_exited.disconnect(_on_choice_unhovered)
+
+
+func _on_choice_hovered(node: DialogicNode_ChoiceButton, choice_info: Dictionary) -> void:
+	if node == _hovered_button:
+		return
+	_hovered_button = node
+	choice_hovered.emit(choice_info)
+
+
+func _on_choice_unhovered(node: DialogicNode_ChoiceButton, choice_info: Dictionary) -> void:
+	if node != _hovered_button:
+		return
+	_hovered_button = null
+	choice_unhovered.emit(choice_info)
 
 
 ## Returns the indexes of the choice events related to the current question.

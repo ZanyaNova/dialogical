@@ -382,7 +382,7 @@ func value_to_string(value: Variant, suggestions := Callable()) -> String:
 			value_as_string = var_to_str(value)
 
 	if not ((value_as_string.begins_with("[") and value_as_string.ends_with("]")) or (value_as_string.begins_with("{") and value_as_string.ends_with("}"))):
-		value_as_string.replace('"', '\\"')
+		value_as_string = value_as_string.replace('"', '\\"')
 
 	return value_as_string
 

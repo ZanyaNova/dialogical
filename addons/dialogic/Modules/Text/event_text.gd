@@ -121,6 +121,9 @@ func _execute() -> void:
 
 	_connect_signals()
 
+	if waits_for_input():
+		dialogic.Inputs.auto_skip.reach_input_wait()
+
 	var character_name_text := dialogic.Text.get_character_name_parsed(character)
 	var final_text: String = expand_pause_marks(get_property_translated('text'))
 	if ProjectSettings.get_setting('dialogic/text/split_at_new_lines', false):
@@ -219,6 +222,12 @@ func _execute() -> void:
 
 
 	finish()
+
+
+## Whether this line waits for the player before advancing, decided as it starts: a
+## line ends a skip until input when it does. Auto-advance must be on by then.
+func waits_for_input() -> bool:
+	return not dialogic.Inputs.auto_advance.is_enabled()
 
 
 ## text with each ":" outside [tags] escaped, so a narrator line never reads as "speaker: text".

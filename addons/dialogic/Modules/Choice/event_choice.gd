@@ -27,6 +27,9 @@ enum ElseActions {HIDE=0, DISABLE=1, DEFAULT=2}
 		requirement_uid = _normalize_to_uid(value)
 		requirement_display_name = _get_requirement_label()
 		ui_update_needed.emit()
+## An opaque cue the game runs while this choice is hovered or focused, handed over by
+## the Choices subsystem's choice_hovered signal. Dialogic never reads it.
+@export var hover_cue := ""
 
 
 ## UI helper
@@ -142,6 +145,7 @@ func from_text(string:String) -> void:
 		shortcode.erase("else")
 		shortcode.erase("alt_text")
 		shortcode.erase("requirement")
+		shortcode.erase("hover")
 		extra_data = shortcode.duplicate()
 	_has_requirement = not requirement_uid.is_empty()
 
@@ -155,6 +159,7 @@ func get_shortcode_parameters() -> Dictionary:
 										"Disable"	:{'value':ElseActions.DISABLE,'text_alt':['disable']}}},
 		"alt_text"		: {"property": "disabled_text", 	"default": ""},
 		"requirement"	: {"property": "requirement_uid", 	"default": ""},
+		"hover"			: {"property": "hover_cue", 		"default": ""},
 		"extra_data"	: {"property": "extra_data", 		"default": {}, "custom_stored":true},
 		}
 
@@ -221,6 +226,11 @@ func build_event_editor() -> void:
 	add_body_edit("disabled_text", ValueType.SINGLELINE_TEXT, {
 			'left_text':'Disabled text:',
 			'placeholder':'(Empty for same)'}, 'allow_alt_text()')
+	add_body_line_break()
+	add_body_edit("hover_cue", ValueType.SINGLELINE_TEXT, {
+			"left_text": "Hover:",
+			"placeholder": "(None)",
+			"tooltip_text": "A cue the game runs while this choice is hovered or focused."})
 	add_body_line_break()
 	add_body_edit("extra_data", ValueType.DICTIONARY, {"left_text":"Extra Data:"})
 
