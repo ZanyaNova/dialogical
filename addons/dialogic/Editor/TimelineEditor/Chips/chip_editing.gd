@@ -11,22 +11,27 @@ extends RefCounted
 
 ## Opens the chip search popup at the caret.
 const INSERT_SHORTCUT := "Ctrl+Shift+Space"
+## Context menu entry that opens the chip search popup at the caret.
+const INSERT_MENU_LABEL := "Insert cue…"
+## Id of that entry in a text field's context menu, past the built-in ones.
+const INSERT_MENU_ID := TextEdit.MENU_MAX + 1
 ## Chip background when its provider sets no colour.
 const DEFAULT_COLOR := Color("3d4f66")
 ## Chip background when it can't resolve.
 const PROBLEM_COLOR := Color("7a1f1f")
 ## Opacity of a chip naming planned content.
 const PLANNED_ALPHA := 0.55
-## Room between a chip's edge and its label, in unscaled pixels.
-const CHIP_PADDING := 4.0
+## Room between a chip's edge and its content, and between its icon and label, in unscaled pixels.
+const CHIP_PADDING := 6.0
 
 const _ID_FIRST := 0xE000
 const _ID_LAST := 0xF8FE
 const _PAD := 0xF8FF
 
 
-## Where the popup was opened: the chip it edits (run x is -1 when inserting at the caret), that
-## chip's buffer text, and the buffer generation, so a reloaded buffer drops the result.
+## Where the popup was opened: the chip or typed command it replaces (run x is -1 when inserting
+## at the caret), that run's buffer text, and the buffer generation, so a reloaded buffer drops
+## the result.
 class PopupTarget:
 	extends RefCounted
 	var run: Vector3i
@@ -86,6 +91,10 @@ func _init(code_edit: CodeEdit) -> void:
 	edit.add_child(_overlay, false, Node.INTERNAL_MODE_BACK)
 	_overlay.draw.connect(_draw_chips)
 	edit.draw.connect(_overlay.queue_redraw)
+	var menu := edit.get_menu()
+	menu.add_separator()
+	menu.add_item(INSERT_MENU_LABEL, INSERT_MENU_ID)
+	menu.id_pressed.connect(_on_menu_id_pressed)
 
 
 #region RAW TEXT
@@ -216,13 +225,26 @@ func _make_run(id: int, info: DialogicChipInfo) -> String:
 	return id_char + String.chr(_PAD).repeat(maxi(ceili(needed / pad_width), 0))
 
 
+# The chip's content, which _get_chip_width() measures and _draw_chip() draws: the label shaped
+# in the edit's font, and the icon's side (0 without one).
+func _shape_label(info: DialogicChipInfo) -> TextLine:
+	var label := TextLine.new()
+	label.add_string(info.label, edit.get_theme_font("font"), edit.get_theme_font_size("font_size"))
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	return label
+
+
+func _get_icon_side(info: DialogicChipInfo) -> float:
+	return edit.get_theme_font("font").get_height(edit.get_theme_font_size("font_size")) if info.icon else 0.0
+
+
+func _get_content_width(info: DialogicChipInfo, label: TextLine) -> float:
+	var icon_side := _get_icon_side(info)
+	return label.get_size().x + (icon_side + CHIP_PADDING * DialogicUtil.get_editor_scale() if icon_side > 0.0 else 0.0)
+
+
 func _get_chip_width(info: DialogicChipInfo) -> float:
-	var font := edit.get_theme_font("font")
-	var font_size := edit.get_theme_font_size("font_size")
-	var width := font.get_string_size(info.label, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-	if info.icon:
-		width += font.get_height(font_size) + CHIP_PADDING * DialogicUtil.get_editor_scale()
-	return width + 2.0 * CHIP_PADDING * DialogicUtil.get_editor_scale()
+	return _get_content_width(info, _shape_label(info)) + 2.0 * CHIP_PADDING * DialogicUtil.get_editor_scale()
 
 #endregion
 
@@ -286,9 +308,11 @@ func _get_run_around(line: int, column: int) -> Vector2i:
 
 
 # The chip's rect in edit's coordinates; empty when it isn't fully on screen on one row.
+# get_rect_at_line_column() gives the grapheme that ends at the column, so a run's first character
+# is at run.x + 1 and its last at run.y.
 func _get_run_rect(line: int, run: Vector2i) -> Rect2:
-	var first := edit.get_rect_at_line_column(line, run.x)
-	var last := edit.get_rect_at_line_column(line, run.y - 1)
+	var first := edit.get_rect_at_line_column(line, run.x + 1)
+	var last := edit.get_rect_at_line_column(line, run.y)
 	if first.position.x < 0 or last.position.x < 0 or first.position.y != last.position.y:
 		return Rect2()
 	return Rect2(first.position, Vector2(last.end.x - first.position.x, first.size.y))
@@ -360,6 +384,9 @@ func _on_gui_input(input: InputEvent) -> void:
 			edit.accept_event()
 		elif _is_active() and delete_around_chips(_get_delete_kind(key)):
 			edit.accept_event()
+		elif _is_active() and key.unicode > 0:
+			# TextEdit inserts the character after this handler.
+			_open_popup_on_typed_command.call_deferred()
 		return
 
 	var click := input as InputEventMouseButton
@@ -568,11 +595,30 @@ func _has_any_selection(carets: PackedInt32Array) -> bool:
 #region POPUP
 ################################################################################
 
-## Opens the search popup to insert a chip at the caret.
+## Opens the search popup to insert a chip at the caret. A command typed before the caret ("[em",
+## see DialogicChipRegistry.get_typed_command()) starts the query and is replaced by the chip.
 func open_insert_popup() -> void:
 	var height := edit.get_line_height()
 	var anchor := Rect2(edit.get_caret_draw_pos() - Vector2(0, height), Vector2(1, height))
-	_show_popup(anchor, _get_context(edit.get_caret_line()), PopupTarget.new(Vector3i(-1, -1, -1), "", _generation))
+	var line := edit.get_caret_line()
+	var column := edit.get_caret_column()
+	var command := DialogicChipRegistry.get_typed_command(edit.get_line(line).left(column))
+	var start := column - command.length() - 1
+	var target := PopupTarget.new(Vector3i(-1, -1, -1), "", _generation)
+	if not command.is_empty() and not edit.has_selection():
+		target = PopupTarget.new(Vector3i(line, start, column), edit.get_line(line).substr(start, column - start), _generation)
+	_show_popup(anchor, _get_context(line), target, command + " " if target.run.x >= 0 else "")
+
+
+func _on_menu_id_pressed(id: int) -> void:
+	if id == INSERT_MENU_ID:
+		open_insert_popup()
+
+
+func _open_popup_on_typed_command() -> void:
+	if edit.get_caret_count() == 1 and not edit.has_selection() and edit.has_focus() \
+			and not DialogicChipRegistry.get_typed_command(edit.get_line(edit.get_caret_line()).left(edit.get_caret_column())).is_empty():
+		open_insert_popup()
 
 
 ## Opens the search popup on the chip at hit (line, start, end), to replace or edit it.
@@ -589,15 +635,15 @@ func get_popup() -> DialogicChipSearchPopup:
 	return _popup
 
 
-func _show_popup(anchor: Rect2, context: DialogicChipContext, target: PopupTarget) -> void:
+func _show_popup(anchor: Rect2, context: DialogicChipContext, target: PopupTarget, query := "") -> void:
 	if _popup == null:
 		_popup = DialogicChipSearchPopup.new_from_scene()
 		edit.add_child(_popup, false, Node.INTERNAL_MODE_BACK)
 		_popup.chosen.connect(apply_chosen)
-	_popup.open(Rect2(edit.get_screen_position() + anchor.position, anchor.size), context, target)
+	_popup.open(Rect2(edit.get_screen_position() + anchor.position, anchor.size), context, target, query)
 
 
-## Puts shortcode where target says: over the chip it edits, else at the caret.
+## Puts shortcode where target says: over the chip or typed command it replaces, else at the caret.
 func apply_chosen(shortcode: String, target: PopupTarget) -> void:
 	if not DialogicChipRegistry.claims(shortcode):
 		push_error("[Dialogic] The chip popup returned '%s', which no chip provider claims." % shortcode)
@@ -666,17 +712,18 @@ func _draw_chip(rect: Rect2, info: DialogicChipInfo, selected: bool) -> void:
 	_style.border_color = edit.get_theme_color("caret_color")
 	_overlay.draw_style_box(_style, rect.grow_individual(-1, 0, -1, 0))
 
-	var font := edit.get_theme_font("font")
-	var font_size := edit.get_theme_font_size("font_size")
-	var height := font.get_height(font_size)
-	var top := rect.position.y + (rect.size.y - height) / 2.0
-	var x := rect.position.x + CHIP_PADDING * scale
+	# Centred in the run, which rounds up to whole pads; a run narrower than the content (a font
+	# change since it was made) trims the label rather than spilling over the neighbouring text.
+	var label := _shape_label(info)
+	var padding := CHIP_PADDING * scale
+	var x := rect.position.x + maxf((rect.size.x - _get_content_width(info, label)) / 2.0, padding)
 	var text_color := Color(1, 1, 1, PLANNED_ALPHA if info.is_planned else 0.95)
-	if info.icon:
-		_overlay.draw_texture_rect(info.icon, Rect2(x, top, height, height), false, text_color)
-		x += height + CHIP_PADDING * scale
-	_overlay.draw_string(font, Vector2(x, top + font.get_ascent(font_size)), info.label,
-			HORIZONTAL_ALIGNMENT_LEFT, maxf(rect.end.x - x, 1.0), font_size, text_color)
+	var icon_side := _get_icon_side(info)
+	if icon_side > 0.0:
+		_overlay.draw_texture_rect(info.icon, Rect2(x, rect.get_center().y - icon_side / 2.0, icon_side, icon_side), false, text_color)
+		x += icon_side + padding
+	label.width = maxf(rect.end.x - padding - x, 1.0)
+	label.draw(_overlay.get_canvas_item(), Vector2(x, rect.get_center().y - label.get_size().y / 2.0), text_color)
 
 
 func _is_selected(line: int, run: Vector2i) -> bool:

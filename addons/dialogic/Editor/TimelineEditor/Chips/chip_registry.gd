@@ -9,7 +9,8 @@ extends RefCounted
 ## values may hold "]"; an escaped "\[" is text.
 static var shortcode_regex := RegEx.create_from_string(r'(?<!\\)\[(?<command>\w+)(?:[^\]"\n]|"[^"\n]*")*\]')
 
-static var _by_command: Dictionary[String, DialogicChipProvider] = {}
+static var _typed_command_regex := RegEx.create_from_string(r'(?<!\\)\[(?<command>\w+)$')
+static var _by_command:Dictionary[String, DialogicChipProvider] = {}
 static var _providers: Array[DialogicChipProvider] = []
 static var _loaded := false
 
@@ -60,6 +61,19 @@ static func _get_command(shortcode: String) -> String:
 	if found == null or found.get_start() != 0 or found.get_end() != shortcode.length():
 		return ""
 	return found.get_string("command") if get_provider(found.get_string("command")) else ""
+
+
+## The command typed at the end of before_caret, an unescaped "[" and a claimed command (e.g.
+## "[em"); empty when there is none, or while another claimed command still extends it.
+static func get_typed_command(before_caret: String) -> String:
+	var found := _typed_command_regex.search(before_caret)
+	if found == null or get_provider(found.get_string("command")) == null:
+		return ""
+	var command := found.get_string("command")
+	for other in _by_command:
+		if other.length() > command.length() and other.begins_with(command):
+			return ""
+	return command
 
 
 ## raw with every claimed shortcode replaced by its chip label, for one-line previews.

@@ -3,8 +3,9 @@ class_name DialogicChipSearchPopup
 extends PopupPanel
 
 ## Search popup for chips: rows from every DialogicChipProvider, fuzzy-filtered and grouped, with
-## thumbnails, planned markers and create rows. Opened on a chip, it also shows that chip's raw
-## shortcode for editing, checked by its provider.
+## thumbnails, planned markers and create rows. A leading word naming a command or a group
+## ("em shudder") lists only that group. Opened on a chip, it also shows that chip's raw shortcode
+## for editing, checked by its provider.
 
 ## A row or an edited shortcode was confirmed, for the target open() was given.
 signal chosen(shortcode: String, target: DialogicChipEditing.PopupTarget)
@@ -52,12 +53,13 @@ func _ready() -> void:
 	_problem.add_theme_color_override("font_color", get_theme_color("error_color", "Editor"))
 
 
-## Shows the popup below anchor, in screen coordinates. context.editing_shortcode, when set,
-## shows the raw line. target comes back with chosen.
-func open(anchor: Rect2, context: DialogicChipContext, target: DialogicChipEditing.PopupTarget) -> void:
+## Shows the popup below anchor, in screen coordinates, starting from query. context.editing_shortcode,
+## when set, shows the raw line. target comes back with chosen.
+func open(anchor: Rect2, context: DialogicChipContext, target: DialogicChipEditing.PopupTarget, query := "") -> void:
 	_context = context
 	_target = target
-	_query.text = ""
+	_query.text = query
+	_query.caret_column = query.length()
 	_raw_section.visible = not context.editing_shortcode.is_empty()
 	_raw.text = context.editing_shortcode
 	_validate_raw()
@@ -117,33 +119,56 @@ func _refresh() -> void:
 	_entries.clear()
 	var root := _rows.create_item()
 	var groups: Dictionary[String, TreeItem] = {}
-	var typed := _query.text.strip_edges()
-	var query := typed.to_lower()
+	# A trailing space counts: "em " is the em group, unfiltered.
+	var typed := _query.text.strip_edges(true, false)
+	var scope := typed.get_slice(" ", 0)
+	var listed: Array[Entry] = []
+	if typed.contains(" "):
+		listed = _list(typed.substr(scope.length()).strip_edges(), scope.to_lower())
+	if listed.is_empty():
+		listed = _list(typed.strip_edges())
 	var dimmed := get_theme_color("font_placeholder_color", "Editor")
 	var thumbnail_width := int(THUMBNAIL_WIDTH * DialogicUtil.get_editor_scale())
 	var first: TreeItem = null
-	for provider in DialogicChipRegistry.get_providers():
-		for row in _filter(provider.search(typed, _context), query):
-			if not groups.has(row.group):
-				groups[row.group] = _rows.create_item(root)
-				groups[row.group].set_text(0, row.group)
-				groups[row.group].set_selectable(0, false)
-				groups[row.group].set_custom_color(0, dimmed)
-			var item := _rows.create_item(groups[row.group])
-			item.set_text(0, row.label + (" (planned)" if row.is_planned else ""))
-			var thumbnail := row.thumbnail if row.thumbnail else provider.get_row_thumbnail(row)
-			if thumbnail == null and row.is_create_row:
-				thumbnail = get_theme_icon("Add", "EditorIcons")
-			item.set_icon(0, thumbnail)
-			item.set_icon_max_width(0, thumbnail_width)
-			if row.is_planned:
-				item.set_custom_color(0, dimmed)
-			item.set_metadata(0, _entries.size())
-			_entries.append(Entry.new(row, provider))
-			if first == null:
-				first = item
+	for entry in listed:
+		var row := entry.row
+		if not groups.has(row.group):
+			groups[row.group] = _rows.create_item(root)
+			groups[row.group].set_text(0, row.group)
+			groups[row.group].set_selectable(0, false)
+			groups[row.group].set_custom_color(0, dimmed)
+		var item := _rows.create_item(groups[row.group])
+		item.set_text(0, row.label + (" (planned)" if row.is_planned else ""))
+		var thumbnail := row.thumbnail if row.thumbnail else entry.provider.get_row_thumbnail(row)
+		if thumbnail == null and row.is_create_row:
+			thumbnail = get_theme_icon("Add", "EditorIcons")
+		item.set_icon(0, thumbnail)
+		item.set_icon_max_width(0, thumbnail_width)
+		if row.is_planned:
+			item.set_custom_color(0, dimmed)
+		item.set_metadata(0, _entries.size())
+		_entries.append(entry)
+		if first == null:
+			first = item
 	if first:
 		first.select(0)
+
+
+# Every provider's rows for query, filtered. A scope keeps the groups it names: a group whose name
+# starts with it, or one holding a row of the command scope.
+func _list(query: String, scope := "") -> Array[Entry]:
+	var listed: Array[Entry] = []
+	for provider in DialogicChipRegistry.get_providers():
+		var rows := provider.search(query, _context)
+		var groups: Array[String] = []
+		for row in rows:
+			var found := DialogicChipRegistry.shortcode_regex.search(row.shortcode)
+			if row.group.to_lower().begins_with(scope) or found and found.get_string("command").to_lower() == scope:
+				groups.append(row.group)
+		for row in _filter(rows, query.to_lower()):
+			if scope.is_empty() or row.group in groups:
+				listed.append(Entry.new(row, provider))
+	return listed
 
 
 # Rows whose label holds query's letters in order, best match first; create rows always stay, last.

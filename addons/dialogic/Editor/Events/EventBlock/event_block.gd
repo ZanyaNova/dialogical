@@ -39,8 +39,8 @@ var _inline_slot: Control = null
 var _inline_edit: LineEdit = null
 var _inline_preview: Label = null
 var _inline_property := ""
-# Set by the chip hotkey in the header edit, which can't hold chips; cleared once the body
-# editor is left with no chip in the line.
+# Set when the header edit, which can't hold chips, asks for the chip popup; holds the line in
+# the body editor until that editor loses focus.
 var _inline_needs_chips := false
 # The line's last chip scan, so resizes don't rescan: its raw text, whether it holds chips, and
 # its one-line preview.
@@ -280,7 +280,7 @@ func update_group_bar() -> void:
 		return
 	var summaries := PackedStringArray()
 	for member in group_members:
-		summaries.append(member.resource._get_group_summary())
+		summaries.append(member.get_display_text(member.resource._get_group_summary()))
 	var count_text := "%ss · %d" % [resource.event_name, group_members.size()]
 	%GroupBar.refresh(resource.event_color, count_text, group_folded, summaries)
 
@@ -476,7 +476,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		if editor_node is DialogicVisualEditorField:
 			editor_node.event_resource = resource
 			if editor_node is DialogicVisualEditorFieldTextMultiline:
-				editor_node.chip_context_source = _get_chip_context
+				editor_node.chip_context_source = get_chip_context
 
 			editor_node.property_name = p.name
 			field_list[-1]['property'] = p.name
@@ -752,6 +752,11 @@ func _create_inline_text(p: Dictionary) -> void:
 	_inline_edit.expand_to_text_length = false
 	_inline_edit.text_submitted.connect(_on_inline_text_submitted.unbind(1))
 	_inline_edit.gui_input.connect(_on_inline_gui_input)
+	if DialogicChipRegistry.has_providers():
+		var menu := _inline_edit.get_menu()
+		menu.add_separator()
+		menu.add_item(DialogicChipEditing.INSERT_MENU_LABEL, DialogicChipEditing.INSERT_MENU_ID)
+		menu.id_pressed.connect(_on_inline_menu_id_pressed)
 	_inline_slot.add_child(_inline_edit)
 	_style_field(_inline_edit, p.display_info.get('dialogue', false))
 
@@ -946,8 +951,6 @@ func _focus_text(caret: int) -> void:
 ## Whether the line may show in the header edit, a LineEdit: it holds neither line breaks nor chips.
 func _may_inline(text: String) -> bool:
 	_scan_chips(text)
-	if _inline_needs_chips and not _chip_scan_has_chips and not (_get_body_text_field() and _get_body_text_field().has_focus()):
-		_inline_needs_chips = false
 	return not "\n" in text and not _inline_needs_chips and not _chip_scan_has_chips
 
 
@@ -956,36 +959,68 @@ func _scan_chips(text: String) -> void:
 		return
 	_chip_scan_raw = text
 	_chip_scan_has_chips = DialogicChipRegistry.has_chips(text)
-	_chip_scan_preview = DialogicChipRegistry.to_display_text(text.replace("\n", " "), _get_chip_context()) \
-			if _chip_scan_has_chips else text.replace("\n", " ")
+	_chip_scan_preview = get_display_text(text.replace("\n", " "))
 
 
-func _get_chip_context() -> DialogicChipContext:
+## raw with its chips shown as their labels, for previews of this block's text.
+func get_display_text(raw: String) -> String:
+	return DialogicChipRegistry.to_display_text(raw, get_chip_context()) if DialogicChipRegistry.has_chips(raw) else raw
+
+
+## Places this block's chips in the timeline.
+func get_chip_context() -> DialogicChipContext:
 	if chip_context_source.is_valid():
 		return chip_context_source.call()
 	var events: Array[DialogicEvent] = [resource]
 	return DialogicChipContext.new(null, events, 0)
 
 
-## The chip hotkey in the header moves the line to the body editor, which opens the chip popup.
+## The chip hotkey, or a typed claimed command ("[em"), in the header moves the line to the body
+## editor, which opens the chip popup.
 func _on_inline_gui_input(input: InputEvent) -> void:
 	var key := input as InputEventKey
-	if key == null or not key.pressed or key.echo or key.as_text() != DialogicChipEditing.INSERT_SHORTCUT \
-			or not DialogicChipRegistry.has_providers():
+	if key == null or not key.pressed or not DialogicChipRegistry.has_providers():
 		return
-	_inline_edit.accept_event()
+	if not key.echo and key.as_text() == DialogicChipEditing.INSERT_SHORTCUT:
+		_inline_edit.accept_event()
+		_open_chips_in_body()
+	elif key.unicode > 0:
+		# The LineEdit inserts the character after this handler.
+		_open_chips_on_typed_command.call_deferred()
+
+
+func _on_inline_menu_id_pressed(id: int) -> void:
+	if id == DialogicChipEditing.INSERT_MENU_ID:
+		_open_chips_in_body()
+
+
+func _open_chips_on_typed_command() -> void:
+	if _inline_edit.has_focus() and not _inline_edit.has_selection() \
+			and not DialogicChipRegistry.get_typed_command(_inline_edit.text.left(_inline_edit.caret_column)).is_empty():
+		_open_chips_in_body()
+
+
+## Moves the line to the body editor and opens the chip popup at its caret.
+func _open_chips_in_body() -> void:
 	_inline_needs_chips = true
 	# Moves the line to the body editor, which takes focus at the caret.
 	_update_inline_text()
 	var body_field := _get_body_text_field()
 	if body_field == null:
 		return
-	if not body_field.focus_exited.is_connected(_update_inline_text):
-		body_field.focus_exited.connect(_update_inline_text)
+	if not body_field.focus_exited.is_connected(_on_chip_body_focus_exited):
+		body_field.focus_exited.connect(_on_chip_body_focus_exited)
 	# Focus lands next frame and layout the one after; the popup anchors at the laid-out caret.
 	await get_tree().process_frame
 	await get_tree().process_frame
 	(body_field as Node as DialogicVisualEditorFieldTextMultiline).chips.open_insert_popup()
+
+
+## Leaving the body ends the hold _open_chips_in_body() put on the line; it returns to the header
+## if it still has room and no chip.
+func _on_chip_body_focus_exited() -> void:
+	_inline_needs_chips = false
+	_update_inline_text()
 
 
 ## Enter in the header starts a new line, which only the body editor holds.

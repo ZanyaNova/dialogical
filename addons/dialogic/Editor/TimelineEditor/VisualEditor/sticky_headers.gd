@@ -325,7 +325,7 @@ func _update_previews(top_entry: DialogicTimelineEntry) -> void:
 		for index in range(row.branch.get_index() + 1, limit):
 			var entry := _timeline.get_child(index) as DialogicTimelineEntry
 			if entry.parent_block == row.branch and entry.resource is DialogicTextEvent:
-				lines.append(get_spoken_line(entry.resource))
+				lines.append((entry as DialogicEventBlock).get_display_text(get_spoken_line(entry.resource)))
 		row.preview_text = PREVIEW_SEPARATOR.join(lines)
 		row.preview.queue_redraw()
 
