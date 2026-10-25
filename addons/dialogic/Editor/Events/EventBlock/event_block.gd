@@ -171,10 +171,7 @@ func initialize_ui() -> void:
 
 
 func initialize_logic() -> void:
-	resized.connect(func() -> void:
-		await get_tree().process_frame
-		if timeline_area:
-			timeline_area.queue_redraw())
+	resized.connect(_on_resized)
 
 	resource.ui_update_needed.connect(_on_resource_ui_update_needed)
 	resource.ui_update_warning.connect(set_warning)
@@ -184,6 +181,13 @@ func initialize_logic() -> void:
 #endregion
 
 
+# queue_redraw() already draws after this frame's layout, so no await: a block freed while
+# waiting would resume with its instance gone.
+func _on_resized() -> void:
+	if timeline_area:
+		timeline_area.queue_redraw()
+
+
 #region VISUAL METHODS
 ################################################################################
 
@@ -191,6 +195,7 @@ func initialize_logic() -> void:
 const ROW_STYLE := "res://addons/dialogic/Editor/Events/styles/selected_styleboxflat.tres"
 
 var _row_style: StyleBoxFlat
+var _redraw_frames_left := 0
 var _hovered := false
 ## Opacity of a row shown only as context for a filter match, while not hovered or selected.
 const FILTER_CONTEXT_OPACITY := 0.4
@@ -933,9 +938,19 @@ func _style_properties_panel() -> void:
 	%PropertiesPanel.add_theme_stylebox_override("panel", style)
 
 
+## Redraws two frames on, once layout has settled. Counted on process_frame rather than
+## awaited, so a block freed meanwhile just drops the connection.
 func _redraw_lines() -> void:
-	await get_tree().process_frame
-	await get_tree().process_frame
+	_redraw_frames_left = 2
+	if not get_tree().process_frame.is_connected(_on_redraw_frame):
+		get_tree().process_frame.connect(_on_redraw_frame)
+
+
+func _on_redraw_frame() -> void:
+	_redraw_frames_left -= 1
+	if _redraw_frames_left > 0:
+		return
+	get_tree().process_frame.disconnect(_on_redraw_frame)
 	queue_redraw()
 	if timeline_area:
 		timeline_area.queue_redraw()
