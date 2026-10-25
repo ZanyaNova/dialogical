@@ -144,7 +144,7 @@ static func measure(entry: DialogicTimelineEntry, next: DialogicTimelineEntry, t
 	descriptor.selected = entry.selected
 	var end_marker := entry as DialogicBranchEndBlock
 	if end_marker != null:
-		var parent_color := end_marker.parent_node.resource.event_color
+		var parent_color := end_marker.parent_event.event_color
 		descriptor.color = Color(parent_color, parent_color.a * END_MARKER_ALPHA)
 		descriptor.is_end_marker = true
 		return descriptor

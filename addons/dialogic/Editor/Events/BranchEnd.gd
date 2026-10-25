@@ -8,6 +8,10 @@ extends DialogicTimelineEntry
 var parent_node: DialogicEventBlock:
 	get:
 		return row.opener.entry as DialogicEventBlock if row and row.opener else null
+## The event of the branch this marker closes, built or not.
+var parent_event: DialogicEvent:
+	get:
+		return row.opener.event if row and row.opener else null
 var visual_editor: DialogicVisualTimelineEditor = null
 var end_control: DialogicEndBranchControl = null
 
@@ -31,20 +35,20 @@ func visual_select() -> void:
 
 ## Called by the visual timeline editor
 func visual_deselect() -> void:
-	if !parent_node:return
+	if !parent_event:return
 	_own_selected = false
-	modulate = parent_node.resource.event_color.lerp(get_theme_color("font_color", "Editor"), 0.3)
+	modulate = parent_event.event_color.lerp(get_theme_color("font_color", "Editor"), 0.3)
 
 
 ## Called by the visual timeline editor
 func highlight() -> void:
-	if !parent_node:return
-	modulate = parent_node.resource.event_color.lerp(get_theme_color("font_color", "Editor"), 0.6)
+	if !parent_event:return
+	modulate = parent_event.event_color.lerp(get_theme_color("font_color", "Editor"), 0.6)
 
 
 ## Called by the visual timeline editor
 func unhighlight() -> void:
-	modulate = parent_node.resource.event_color
+	modulate = parent_event.event_color
 
 
 ## Called by the visual timeline editor
@@ -66,9 +70,9 @@ func get_content_end_x() -> float:
 
 ## Called by the visual timeline editor if something was edited on the parent event block
 func parent_node_changed() -> void:
-	if parent_node and end_control:
+	if parent_event and end_control:
 		# Moving the marker can pair it with another branch.
-		end_control.parent_resource = parent_node.resource
+		end_control.parent_resource = parent_event
 		end_control.refresh()
 
 
@@ -77,11 +81,11 @@ func add_end_control(control:Control) -> void:
 	if !control:
 		return
 	if not control is DialogicEndBranchControl:
-		push_error("[Dialogic] %s's end branch control must extend DialogicEndBranchControl." % parent_node.resource.event_name)
+		push_error("[Dialogic] %s's end branch control must extend DialogicEndBranchControl." % parent_event.event_name)
 		control.free()
 		return
 	end_control = control
-	end_control.parent_resource = parent_node.resource
+	end_control.parent_resource = parent_event
 	end_control.visual_editor = visual_editor
 	add_child(end_control)
 	end_control.size_flags_vertical = SIZE_SHRINK_CENTER

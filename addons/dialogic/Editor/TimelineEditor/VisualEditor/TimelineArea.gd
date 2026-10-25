@@ -113,10 +113,13 @@ var _dwell_time := 0.0
 var _drop_on_sticky_row := false
 # Sections this drag opened, outermost first. Each opened while hovering inside the one before.
 var _drag_opened: Array[DragOpenedSection] = []
-# The row that was under the mouse when sections above it closed, and its offset after. The rows'
-# measured heights catch up a frame later, when the scroll is corrected for what they changed.
+# The row whose place in the view a change in the heights of rows above it must not move, and its
+# top's y in the view; see anchor_row(). Rows built or measured above the view differ from their
+# predictions, and the scroll follows them in the same frame.
 var _scroll_anchor: DialogicTimelineRowModel.Row = null
 var _scroll_anchor_y := 0.0
+# Set while update_extent() scrolls to the anchor, so that scroll doesn't move the anchor.
+var _anchoring := false
 var _extent_queued := false
 # The row under the mouse; see _update_hover().
 var _hovered_block: DialogicEventBlock = null
@@ -135,6 +138,7 @@ func _ready() -> void:
 	resized.connect(_queue_extent_update)
 	_add_minimap()
 	get_v_scroll_bar().value_changed.connect(_update_hover.unbind(1))
+	get_v_scroll_bar().value_changed.connect(_on_scrolled.unbind(1))
 
 	# This prevents the view to turn black if you are editing this scene in Godot
 	if find_parent("EditorView"):
@@ -252,10 +256,6 @@ func _process(delta:float) -> void:
 	if !dragging or reorder_locked:
 		return
 
-	if _scroll_anchor:
-		scroll_vertical += int(rows.get_offset(_scroll_anchor) - _scroll_anchor_y)
-		_scroll_anchor = null
-
 	var mouse := get_global_mouse_position()
 	_auto_scroll(delta, mouse)
 
@@ -284,7 +284,7 @@ func finish_dragging(release_at: Vector2) -> void:
 	dragging = false
 	_drop_on_sticky_row = false
 	_dwell_hit = null
-	_scroll_anchor = null
+	anchor_row(null)
 	if sticky_headers:
 		sticky_headers.show_drop_line(NAN)
 	var dropped := drag_to_position_updated and get_global_rect().has_point(release_at)
@@ -381,8 +381,8 @@ func _close_left_sections(hit: DropHit) -> void:
 		closed = true
 	if closed:
 		scroll_vertical += int(rows.get_offset(row) - offset)
-		_scroll_anchor = row
-		_scroll_anchor_y = rows.get_offset(row)
+		# The closed blocks' heights catch up a frame later; the row under the mouse stays put.
+		anchor_row(row)
 
 
 ## Scrolls while the mouse is near or past the top or bottom edge, faster the deeper it is.
@@ -645,6 +645,40 @@ func _queue_extent_update() -> void:
 
 func _update_extent() -> void:
 	_extent_queued = false
-	%Timeline.custom_minimum_size.y = get_scroll_extent()
+	update_extent()
+
+
+## Keeps %Timeline as tall as get_scroll_extent(), then scrolls so the anchor row stays where it was
+## in the view (see anchor_row()).
+func update_extent() -> void:
+	var extent := get_scroll_extent()
+	%Timeline.custom_minimum_size.y = extent
+	var anchor := _scroll_anchor
+	if anchor == null or rows.get_row(anchor.event) != anchor or not anchor.is_shown():
+		return
+	var target := roundi(rows.get_offset(anchor) - _scroll_anchor_y)
+	if target == scroll_vertical:
+		return
+	# The scroll bar takes the new extent on the next sort; until then it would clamp the scroll.
+	var bar := get_v_scroll_bar()
+	bar.max_value = maxf(bar.max_value, extent)
+	_anchoring = true
+	scroll_vertical = target
+	_anchoring = false
+
+
+## Holds row where it is in the view while rows above it change height, until the next scroll; null
+## holds the row at the view's top. A scroll anchors the row at the view's top.
+func anchor_row(row: DialogicTimelineRowModel.Row) -> void:
+	if row == null:
+		row = rows.get_row_at_y(scroll_vertical) if rows else null
+	_scroll_anchor = row
+	if row:
+		_scroll_anchor_y = rows.get_offset(row) - scroll_vertical
+
+
+func _on_scrolled() -> void:
+	if not _anchoring:
+		anchor_row(null)
 
 #endregion

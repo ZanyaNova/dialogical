@@ -570,8 +570,15 @@ func _get_property_original_translation(property:String) -> String:
 #region EVENT EDITOR
 ################################################################################
 
+# Called each time a block is built for this event; the visual editor frees and builds blocks as
+# they scroll in and out of view, so the connection is made once.
 func _enter_visual_editor(editor:DialogicEditor):
-	editor.opened.connect(func(): ui_update_needed.emit())
+	if not editor.opened.is_connected(_on_editor_opened):
+		editor.opened.connect(_on_editor_opened)
+
+
+func _on_editor_opened() -> void:
+	ui_update_needed.emit()
 
 
 func build_event_editor() -> void:

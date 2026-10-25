@@ -50,6 +50,9 @@ class Row:
 	var filter := Filter.OFF
 	## Whether the row is selected; its entry, when built, draws to match.
 	var selected := false
+	## Whether the properties panel is open (see DialogicEventBlock.properties_open). Held here so
+	## a block freed out of view and built again opens it again.
+	var properties_open := false
 	## On a branch opener: the events directly inside it, nested end events included.
 	var contained_events: Array[DialogicEvent] = []
 	## Whether a line (a text event's) shows in the header rather than the body. Starts true, so a
@@ -63,6 +66,10 @@ class Row:
 	var predicted_height := -1.0
 	## The built block's height, or -1 without one.
 	var measured_height := -1.0
+	## The height a block with its properties panel open last measured, kept once that block is
+	## freed: prediction can't know the panel. -1 when none; forgotten once anything it depends on
+	## changes (see forget_kept_heights()).
+	var kept_height := -1.0
 	## The row's minimap span (see DialogicEventBlock.get_content_span()) from the timeline's left
 	## edge, as predict_heights() gave it and as the built block last showed it; -1 until set.
 	var predicted_span := -Vector2.ONE
@@ -109,6 +116,8 @@ class Row:
 			return 0.0
 		if entry and measured_height >= 0.0:
 			return measured_height
+		if entry == null and kept_height >= 0.0:
+			return kept_height
 		if predicted_height >= 0.0:
 			return predicted_height
 		return DialogicRowMetrics.ESTIMATED_ROW_HEIGHT * DialogicUtil.get_editor_scale()
@@ -349,13 +358,16 @@ func clear() -> void:
 
 ## Attaches entry to row, or with null drops its entry. Either way the row has no measured layout
 ## until the new block is laid out, and a new block starts unstyled (see take_changed_rows()); a
-## dropped one leaves the row to be predicted again.
+## dropped one leaves the row to be predicted again. A dropped block with its properties open
+## leaves its height as kept_height.
 func set_entry(row: Row, entry: DialogicTimelineEntry) -> void:
+	row.kept_height = row.measured_height if entry == null and row.entry and row.properties_open else -1.0
 	row.entry = entry
 	row.measured_height = -1.0
 	row.measured_span = -Vector2.ONE
-	row._taken_signature = []
-	if entry == null and _rows_by_event.get(row.event) == row:
+	if entry:
+		row._taken_signature = []
+	elif _rows_by_event.get(row.event) == row:
 		_to_predict[row] = true
 	mark_layout_changed()
 
@@ -364,6 +376,18 @@ func set_entry(row: Row, entry: DialogicTimelineEntry) -> void:
 ## such as its chips' context.
 func mark_for_prediction(row: Row) -> void:
 	_to_predict[row] = true
+	row.kept_height = -1.0
+
+
+## Drops every row's kept_height: the width, a setting or the theme changed.
+func forget_kept_heights() -> void:
+	var forgot := false
+	for row in rows:
+		if row.kept_height >= 0.0:
+			row.kept_height = -1.0
+			forgot = true
+	if forgot:
+		mark_layout_changed()
 
 
 ## The rows to predict again since the last call: those marked, those whose block was dropped, and
@@ -583,4 +607,11 @@ func take_changed_rows() -> Array[Row]:
 			changed.append(row)
 		else:
 			_to_predict[row] = true
+			row.kept_height = -1.0
 	return changed
+
+
+## Marks row's layout as applied to its new entry, as take_changed_rows() does for the rows it
+## returns.
+func mark_applied(row: Row) -> void:
+	row._taken_signature = row._signature(rows[row.index + 1] if row.index + 1 < rows.size() else null)

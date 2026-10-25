@@ -39,8 +39,17 @@ var _has_enabled_content := false
 var _was_group_starter := false
 var _has_enabled_properties := false
 ## Whether the properties panel is open: the body fields that aren't content (a choice's condition,
-## requirement, Else). Closed on every load and never saved, so bubbles stay easy to browse.
-var properties_open := false
+## requirement, Else). Closed on every load and never saved, so bubbles stay easy to browse. Held by
+## the block's row, like collapsed, so it survives the block being freed out of view.
+var properties_open: bool:
+	get:
+		return row.properties_open if row else _own_properties_open
+	set(value):
+		if row:
+			row.properties_open = value
+		else:
+			_own_properties_open = value
+var _own_properties_open := false
 ## Whether this block's content is collapsed: its contained events (a choice's or condition's
 ## branch), or a content body, which a line slims to a one-line preview. The chevron toggles it.
 ## Held by the block's row; a block without one (a preview, a sticky copy) holds its own.

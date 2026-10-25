@@ -52,7 +52,6 @@ var settings := DialogicVisualEditorSettings.load_saved()
 ################## SIGNALS #####################################################
 ################################################################################
 signal selection_updated
-signal batch_loaded
 signal timeline_loaded
 ## The filter's match count changed, after set_filter() or an edit while filtered.
 signal filter_matches_changed(count: int)
@@ -60,10 +59,8 @@ signal filter_matches_changed(count: int)
 
 ################## TIMELINE LOADING ############################################
 ################################################################################
-var _batches := []
 var _building_timeline := false
-var _cancel_loading := false
-## Bumped by each load_timeline() call; see there.
+## Bumped by each load_timeline() and cancel_loading() call; see load_timeline().
 var _load_generation := 0
 
 ################## TIMELINE EVENT MANAGEMENT ###################################
@@ -91,6 +88,27 @@ var _predict_all := false
 var _settled_widths := -Vector2.ONE
 # Restarted by each width change; see WIDTH_SETTLE_DELAY.
 var _width_timer := Timer.new()
+## Only the rows near the view have blocks: those within OVERSCAN views above and below it are
+## built, and a block is freed once its row is more than KEEP_OVERSCAN views away, so a row at
+## the edge doesn't churn. See _update_window().
+const OVERSCAN := 1.0
+const KEEP_OVERSCAN := 1.5
+## Frames a row stays built after ensure_entry(), wherever the view goes.
+const ENSURED_FRAMES := 2
+## Builds every row and frees none, for probes that compare every block with the model.
+var builds_every_row := false
+# Rows ensure_entry() built or kept, with the frame it did.
+var _pins: Dictionary[DialogicTimelineRowModel.Row, int] = {}
+# Hold the height of the rows without blocks above, below and between the built ones, so each
+# block sits at its model offset. The top and bottom ones are internal children of %Timeline.
+var _top_spacer: Control = null
+var _bottom_spacer: Control = null
+var _gap_spacers: Array[Control] = []
+var _window_queued := false
+# The row whose field last had focus, and the frame its focus was found released, or -1; see
+# _get_kept_rows().
+var _focus_row: DialogicTimelineRowModel.Row = null
+var _focus_released_frame := -1
 var drag_allowed := false
 ## Where the left button went down on a block; a drag starts only once the mouse
 ## moves DialogicTimelineArea.DRAG_THRESHOLD away.
@@ -146,13 +164,10 @@ func _notification(what:int) -> void:
 
 
 func load_timeline(resource:DialogicTimeline) -> void:
-	# A newer load_timeline() call that starts during an await below takes over; this one stops.
+	# A newer load_timeline() or cancel_loading() call during an await below takes over; this one stops.
 	_load_generation += 1
 	var generation := _load_generation
-	# In case another timeline is still loading; its last batch lands before the clear.
-	await cancel_loading()
-	if generation != _load_generation:
-		return
+	timeline_editor.set_progress(1)
 	_fold_state = {}
 	_indented_events.clear()
 	DialogicTimelineRowModel.forget_event_fields()
@@ -160,89 +175,49 @@ func load_timeline(resource:DialogicTimeline) -> void:
 	clear_timeline_nodes()
 	# Undo steps name rows by index, which only hold for the timeline they were made in.
 	TimelineUndoRedo.clear_history()
-
-	if resource.events.size() != 0:
-		await resource.process()
-		if generation != _load_generation:
-			return
-
-		if resource.events.size() == 0:
-			return
-
-		var events: Array[DialogicEvent] = []
-		events.assign(resource.events)
-		_row_model.load_events(events)
-		# Before any block is built: rows whose type was never shown get the estimate.
-		predict_row_heights()
-		var data := _row_model.rows
-		var page := 1
-		var batch_size := 10
-		_batches = []
-		_building_timeline = true
-		while batch_events(data, batch_size, page).size() != 0:
-			_batches.append(batch_events(data, batch_size, page))
-			page += 1
-		set_meta("batch_count", len(_batches))
-		batch_loaded.emit()
-
-	# Reset the scroll position
 	%TimelineArea.scroll_vertical = 0
+
+	if resource.events.size() == 0:
+		return
+	_building_timeline = true
+	await resource.process()
+	if generation != _load_generation:
+		return
+	if resource.events.size() == 0:
+		_building_timeline = false
+		return
+
+	var events: Array[DialogicEvent] = []
+	events.assign(resource.events)
+	_row_model.load_events(events)
+	# Folds and predictions run over the model, so only the rows in view get blocks.
+	_restore_fold_state()
+	predict_row_heights()
+	indent_events()
+	_update_window()
+	%TimelineArea.anchor_row(null)
+	update_content_list()
+	_building_timeline = false
+	_queue_settle()
+	# A frame for the first blocks to lay out; a caller awaits timeline_loaded after this returns.
+	await get_tree().process_frame
+	if generation != _load_generation:
+		return
+	timeline_loaded.emit()
+	# Drops saved entries that no longer matched; the save in indent_events() skipped while loading.
+	_save_fold_state()
 
 
 func is_loading_timeline() -> bool:
 	return _building_timeline
 
+
+## Stops a load_timeline() still waiting on its timeline's processing.
 func cancel_loading() -> void:
 	timeline_editor.set_progress(1)
 	if _building_timeline:
-		_cancel_loading = true
-		await batch_loaded
-		_cancel_loading = false
+		_load_generation += 1
 		_building_timeline = false
-
-
-func batch_events(array: Array, size: int, batch_number: int) -> Array:
-	return array.slice((batch_number - 1) * size, batch_number * size)
-
-
-func load_batch(data:Array) -> void:
-	# Don't try to cast it to Array immedietly, as the item may have become null and will throw a useless error
-	var current_batch = _batches.pop_front()
-	if current_batch:
-		var current_batch_items: Array = current_batch
-		for row: DialogicTimelineRowModel.Row in current_batch_items:
-			# An edit during loading builds every row at once, and may remove rows still queued.
-			if row.entry == null and _row_model.get_row(row.event) == row:
-				_build_entry(row)
-	batch_loaded.emit()
-
-
-func _on_batch_loaded() -> void:
-	if _cancel_loading:
-		return
-
-	if _batches.size() > 0:
-		indent_events()
-		var progress: float = 1-(1.0/get_meta("batch_count")*len(_batches))
-		timeline_editor.set_progress(progress)
-		await get_tree().process_frame
-		load_batch(_batches)
-		return
-
-	# This hides the progress bar again
-	timeline_editor.set_progress(1)
-
-	timeline_loaded.emit()
-
-	_restore_fold_state()
-	indent_events()
-	update_content_list()
-	_building_timeline = false
-	# Every type has now shown its blocks; predict again from what they taught.
-	_predict_all = true
-	_queue_settle()
-	# Drops saved entries that no longer matched; the save in indent_events() skipped while loading.
-	_save_fold_state()
 
 
 func clear_timeline_nodes() -> void:
@@ -251,8 +226,14 @@ func clear_timeline_nodes() -> void:
 	_row_model.clear()
 	_unsettled_rows.clear()
 	_unlearned_rows.clear()
-	for event in %Timeline.get_children():
-		event.free()
+	_pins.clear()
+	_focus_row = null
+	for child in %Timeline.get_children():
+		child.free()
+	_gap_spacers.clear()
+	if _top_spacer:
+		_top_spacer.hide()
+		_bottom_spacer.hide()
 #endregion
 
 
@@ -285,8 +266,13 @@ func _ready() -> void:
 	%SettingsPanel.setup(settings)
 	_set_settings_panel_open(DialogicUtil.get_editor_setting(SETTINGS_PANEL_OPEN_SETTING, false), false)
 	get_viewport().gui_focus_changed.connect(_on_gui_focus_changed)
-
-	batch_loaded.connect(_on_batch_loaded)
+	_top_spacer = _new_spacer()
+	%Timeline.add_child(_top_spacer, false, INTERNAL_MODE_FRONT)
+	_bottom_spacer = _new_spacer()
+	%Timeline.add_child(_bottom_spacer, false, INTERNAL_MODE_BACK)
+	_row_model.layout_changed.connect(_queue_window)
+	%TimelineArea.get_v_scroll_bar().value_changed.connect(_queue_window.unbind(1))
+	%TimelineArea.resized.connect(_queue_window)
 
 	await find_parent('EditorView').ready
 	timeline_editor.editors_manager.sidebar.content_item_activated.connect(_on_content_item_clicked)
@@ -586,33 +572,28 @@ func _insert_event(event_resource: DialogicEvent, with_end: bool, at_index: int,
 	var row: DialogicTimelineRowModel.Row = _row_model.insert_events(at_index, [event_resource], with_end)[0]
 	_sync_entries()
 	if auto_select:
+		# The writer sees and edits it next, wherever it went.
+		ensure_entry(row)
 		select_row(row, false)
 	if indent:
 		indent_events()
 	return row.entry
 
 
-# Makes %Timeline's children the model's rows in order: frees entries whose rows left, builds
-# missing ones, re-adds detached ones, and moves the rest into place. Moving one entry shifts every
-# child between, so a move detaches its entries first (see move_events_by_indexes()).
+# Frees the entries whose rows left the model, then builds and places the rows around the view
+# (see _update_window()). Entries detached by a move (see move_events_by_indexes()) go back in.
 func _sync_entries() -> void:
-	for entry: DialogicTimelineEntry in %Timeline.get_children():
-		if entry.row == null or _row_model.get_row(entry.resource) != entry.row:
-			if entry.row:
+	for child in %Timeline.get_children():
+		var entry := child as DialogicTimelineEntry
+		if entry and (entry.row == null or _row_model.get_row(entry.resource) != entry.row):
+			if entry.row and entry.row.entry == entry:
 				_row_model.set_entry(entry.row, null)
-			%Timeline.remove_child(entry)
-			entry.queue_free()
-	for row in _row_model.rows:
-		if row.entry == null:
-			_build_entry(row)
-		elif row.entry.get_parent() == null:
-			%Timeline.add_child(row.entry)
-			%Timeline.move_child(row.entry, row.index)
-		elif %Timeline.get_child(row.index) != row.entry:
-			%Timeline.move_child(row.entry, row.index)
+			_free_entry_node(entry)
+	_update_window()
 
 
-# Builds row's entry, an event block or an end marker bound to the row, and places it at its index.
+# Builds row's entry, an event block or an end marker bound to the row, laid out as its row is.
+# _place_entries() moves it to its place among the built rows.
 func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	var event_resource := row.event
 	var entry: DialogicTimelineEntry
@@ -643,7 +624,6 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	entry.row = row
 	_row_model.set_entry(row, entry)
 	%Timeline.add_child(entry)
-	%Timeline.move_child(entry, row.index)
 	entry.resized.connect(_on_entry_resized.bind(entry))
 	# Content edits, re-layouts and reveals change the span or what the row teaches.
 	entry.sort_children.connect(_queue_settle.bind(entry))
@@ -652,19 +632,177 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 		(entry as DialogicEventBlock).content_changed.connect(_queue_settle.bind(entry))
 	entry.gui_input.connect(_on_event_block_gui_input.bind(entry))
 	if entry is DialogicEventBlock:
-		(entry as DialogicEventBlock).build_editor()
-		_highlight_search(entry as DialogicEventBlock)
+		var block := entry as DialogicEventBlock
+		block.build_editor()
+		if block.properties_open:
+			block.set_properties_open(true)
+		_highlight_search(block)
 	elif row.opener:
-		# Added once the marker is placed, so the control's first refresh() sees its neighbours.
+		# Added once the marker is in the tree, so the control's first refresh() sees its neighbours.
 		(entry as DialogicBranchEndBlock).add_end_control(row.opener.event._get_end_branch_control())
+	_row_model.mark_applied(row)
+	_apply_row_layout(row)
 	_draw_selection(row)
 	return entry
 
 
-## row's block, for code that needs a node for any row: to focus a field, open chips, select text.
-## Everything that only draws or hit-tests reads the row model and skips rows without one.
+# Drops row's entry: its row keeps everything the block showed (see DialogicTimelineRowModel.Row).
+func _free_entry(row: DialogicTimelineRowModel.Row) -> void:
+	var entry := row.entry
+	_row_model.set_entry(row, null)
+	_free_entry_node(entry)
+
+
+func _free_entry_node(entry: DialogicTimelineEntry) -> void:
+	if entry.resource and entry.resource.editor_node == entry:
+		entry.resource.editor_node = null
+	if entry.get_parent():
+		entry.get_parent().remove_child(entry)
+	entry.queue_free()
+
+
+## row's block, built now if it isn't, for code that needs a node for any row: to focus a field,
+## open chips, select text. It is kept for ENSURED_FRAMES frames even out of view; a focused field
+## keeps it longer (see _get_kept_rows()). Everything that only draws or hit-tests reads the row
+## model and skips rows without one.
 func ensure_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
+	_pins[row] = Engine.get_process_frames()
+	if row.entry == null:
+		_update_window()
 	return row.entry
+
+
+func _queue_window() -> void:
+	if not _window_queued:
+		_window_queued = true
+		_update_window.call_deferred()
+
+
+# Builds the shown rows within OVERSCAN views of the view and the rows ensure_entry() holds, frees
+# the blocks of rows past KEEP_OVERSCAN views unless _get_kept_rows() keeps them, and places what
+# is built. Runs after every scroll, resize and layout change, once the scroll anchor has followed
+# what the change moved.
+func _update_window() -> void:
+	_window_queued = false
+	if not is_inside_tree() or _top_spacer == null:
+		return
+	var area: DialogicTimelineArea = %TimelineArea
+	_row_model.separation = %Timeline.get_theme_constant("separation")
+	area.update_extent()
+	var rows := _row_model.rows
+	var frame := Engine.get_process_frames()
+	var wanted: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
+	for row: DialogicTimelineRowModel.Row in _pins.keys():
+		if frame - _pins[row] > ENSURED_FRAMES or _row_model.get_row(row.event) != row:
+			_pins.erase(row)
+		else:
+			wanted[row] = true
+	var view := area.size.y
+	var top := float(area.scroll_vertical)
+	if builds_every_row:
+		for row in rows:
+			wanted[row] = true
+	elif rows:
+		for index in range(_row_model.get_row_at_y(top - view * OVERSCAN).index,
+				_row_model.get_row_at_y(top + view * (1.0 + OVERSCAN)).index + 1):
+			if rows[index].is_shown():
+				wanted[rows[index]] = true
+	var kept := _get_kept_rows()
+	var built: Array[DialogicTimelineRowModel.Row] = []
+	for row in rows:
+		if row.entry == null:
+			if wanted.has(row):
+				_build_entry(row)
+				built.append(row)
+			continue
+		if not (wanted.has(row) or kept.has(row) or builds_every_row):
+			var y := _row_model.get_offset(row)
+			if y > top + view * (1.0 + KEEP_OVERSCAN) or y + row.get_height() < top - view * KEEP_OVERSCAN:
+				_free_entry(row)
+				continue
+		built.append(row)
+	_place_entries(built)
+
+
+# Rows whose blocks hold what a free would lose: the focused field's (its caret and undo history),
+# the context menu's, and those being dragged. Focus moving between a row's own fields (the header
+# line to the body) passes through nothing for a frame, so the row stays kept for ENSURED_FRAMES
+# frames after its focus is released; focus taken elsewhere lets it go at once.
+func _get_kept_rows() -> Dictionary[DialogicTimelineRowModel.Row, bool]:
+	var kept: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
+	var focus := get_viewport().gui_get_focus_owner()
+	var frame := Engine.get_process_frames()
+	if focus and %Timeline.is_ancestor_of(focus):
+		var node: Node = focus
+		while node.get_parent() != %Timeline:
+			node = node.get_parent()
+		_focus_row = (node as DialogicTimelineEntry).row if node is DialogicTimelineEntry else null
+		_focus_released_frame = -1
+	elif focus:
+		_focus_row = null
+	elif _focus_row:
+		if _focus_released_frame < 0:
+			_focus_released_frame = frame
+		elif frame - _focus_released_frame > ENSURED_FRAMES:
+			_focus_row = null
+	if _focus_row:
+		kept[_focus_row] = true
+	if event_popup_menu.visible and is_instance_valid(event_popup_menu.current_event):
+		var menu_entry := event_popup_menu.current_event as DialogicTimelineEntry
+		if menu_entry and menu_entry.row:
+			kept[menu_entry.row] = true
+	if %TimelineArea.dragging and %TimelineArea.drag_type == DialogicTimelineArea.DragTypes.EXISTING_EVENTS:
+		for row: DialogicTimelineRowModel.Row in %TimelineArea.drag_data:
+			kept[row] = true
+	return kept
+
+
+# Orders built's entries (in timeline order) as %Timeline's children, with spacers for the shown
+# rows without blocks between them: each spacer is one more child with separation on both sides,
+# so it is two separations shorter than the gap from the row above's bottom to the row below's top.
+func _place_entries(built: Array[DialogicTimelineRowModel.Row]) -> void:
+	var separation := _row_model.separation
+	var child := 0
+	var gaps := 0
+	var bottom := NAN
+	_top_spacer.hide()
+	for row in built:
+		var entry := row.entry
+		if entry.get_parent() == null:
+			%Timeline.add_child(entry)
+		if row.is_shown():
+			var top := _row_model.get_offset(row)
+			var gap_top := 0.0 if is_nan(bottom) else bottom + separation
+			if top - gap_top > 0.25:
+				var spacer := _top_spacer
+				if not is_nan(bottom):
+					if gaps == _gap_spacers.size():
+						_gap_spacers.append(_new_spacer())
+						%Timeline.add_child(_gap_spacers[-1])
+					spacer = _gap_spacers[gaps]
+					gaps += 1
+					if spacer.get_index() != child:
+						%Timeline.move_child(spacer, child)
+					child += 1
+				spacer.custom_minimum_size.y = roundf(maxf(top - gap_top - separation, 0.0))
+				spacer.show()
+			bottom = top + row.get_height()
+		if entry.get_index() != child:
+			%Timeline.move_child(entry, child)
+		child += 1
+	while _gap_spacers.size() > gaps:
+		_gap_spacers.pop_back().free()
+	var content := _row_model.get_content_height()
+	var rest := content - bottom if not is_nan(bottom) else content
+	_bottom_spacer.visible = rest > 0.25
+	if _bottom_spacer.visible:
+		_bottom_spacer.custom_minimum_size.y = roundf(maxf(rest - (0.0 if is_nan(bottom) else separation), 0.0))
+
+
+func _new_spacer() -> Control:
+	var spacer := Control.new()
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return spacer
 
 
 ## A sticky copy edited row's event. Its block, when built, re-reads it and reports the change as
@@ -708,7 +846,7 @@ func add_event_undoable(event_resource: DialogicEvent, at_index: int = -1) -> vo
 			TimelineUndoRedo.add_undo_method(delete_events_at_index.bind(at_index, 1))
 		TimelineUndoRedo.commit_action()
 		if not _fresh_property.is_empty():
-			_fresh_block = event_resource.editor_node as DialogicEventBlock
+			_fresh_row = _row_model.get_row(event_resource)
 #endregion
 
 
@@ -917,6 +1055,8 @@ func _draw_selection(row: DialogicTimelineRowModel.Row) -> void:
 ## A field gaining focus selects its row alone, so the caret is never in an unselected row.
 ## The row itself takes focus on click; that click already went through select_item().
 func _on_gui_focus_changed(control: Control) -> void:
+	# A row that lost focus out of view can be freed now.
+	_queue_window()
 	var block: DialogicEventBlock = null
 	var node: Node = control.get_parent()
 	while node != null and node != self and block == null:
@@ -1222,6 +1362,7 @@ func _on_settings_changed(key: StringName) -> void:
 # Settings, the theme or the editor scale changed: what was learned no longer holds.
 func _forget_row_metrics() -> void:
 	row_metrics.clear()
+	_row_model.forget_kept_heights()
 	_relearn_all = true
 	_predict_all = true
 	_queue_settle()
@@ -1267,6 +1408,7 @@ func _settle_rows() -> void:
 	if width_moved:
 		_settled_widths = widths
 		_width_timer.start()
+		_row_model.forget_kept_heights()
 	var version := row_metrics.get_version()
 	var timeline_x: float = %Timeline.global_position.x
 	for row: DialogicTimelineRowModel.Row in _unsettled_rows:
@@ -1309,18 +1451,7 @@ func indent_events() -> void:
 	_refresh_search()
 
 	for row in _row_model.take_changed_rows():
-		var entry := row.entry
-		var shown := row.is_shown()
-		if entry.visible != shown:
-			entry.visible = shown
-		var block := entry as DialogicEventBlock
-		if block:
-			block.set_filter_context(row.filter == DialogicTimelineRowModel.Filter.CONTEXT)
-			if not row.is_group_starter():
-				block.update_group_bar()
-		else:
-			(entry as DialogicBranchEndBlock).parent_node_changed()
-		entry.set_indent.call_deferred(row.depth)
+		_apply_row_layout(row, false)
 	# A starter's bar summarizes its members from their rows, whose text may have changed without
 	# their layout changing.
 	for row in _row_model.rows:
@@ -1334,6 +1465,23 @@ func indent_events() -> void:
 	await get_tree().process_frame
 	%TimelineArea.queue_redraw()
 	%StickyHeaders.refresh()
+
+
+# Applies row's layout to its entry: visibility, indent, the filter and the group bar, which
+# with_starter_bar skips on a group starter (indent_events() updates every starter's bar).
+func _apply_row_layout(row: DialogicTimelineRowModel.Row, with_starter_bar := true) -> void:
+	var entry := row.entry
+	var shown := row.is_shown()
+	if entry.visible != shown:
+		entry.visible = shown
+	var block := entry as DialogicEventBlock
+	if block:
+		block.set_filter_context(row.filter == DialogicTimelineRowModel.Filter.CONTEXT)
+		if with_starter_bar or not row.is_group_starter():
+			block.update_group_bar()
+	else:
+		(entry as DialogicBranchEndBlock).parent_node_changed()
+	entry.set_indent.call_deferred(row.depth)
 
 
 ## Remembers collapsed content (branches, slim lines) and folded groups, per user and per
@@ -1421,6 +1569,8 @@ func _get_saved_rows(entries: Variant, indexes_by_fingerprint: Dictionary) -> Ar
 func collapse_content(row: DialogicTimelineRowModel.Row, value: bool, with_siblings := false) -> void:
 	_set_collapsed(row, value)
 	if with_siblings:
+		# Siblings without blocks answer can_collapse() from text_inline, which prediction settles.
+		_settle_rows()
 		for other in _row_model.rows:
 			if other.parent == row.parent and not other.is_end() and other.can_collapse() \
 					and other.collapses_branch() == row.collapses_branch():
@@ -1443,6 +1593,8 @@ func fold_group(starter: DialogicTimelineRowModel.Row, folded: bool, with_siblin
 
 ## Collapse all and Expand all in the toolbar: every row's content and every group.
 func collapse_all(value: bool) -> void:
+	# Rows without blocks answer can_collapse() from text_inline, which prediction settles.
+	_settle_rows()
 	for row in _row_model.rows:
 		if row.is_end():
 			continue
@@ -1505,11 +1657,13 @@ func _on_event_popup_menu_id_pressed(id:int) -> void:
 		indent_events()
 
 
-# Godot's quick open, filtered to audio; the pick becomes block's voice.
+# Godot's quick open, filtered to audio; the pick becomes the voice of block's row, whose block may
+# have been freed and built again meanwhile.
 func _pick_voice(block: DialogicEventBlock) -> void:
+	var row := block.row
 	EditorInterface.popup_quick_open(func(path: String) -> void:
-		if not path.is_empty() and is_instance_valid(block):
-			bind_voice(block, path)
+		if not path.is_empty() and _row_model.get_row(row.event) == row:
+			bind_voice(ensure_entry(row) as DialogicEventBlock, path)
 	, [&"AudioStream"])
 
 
@@ -1887,9 +2041,9 @@ func _matches_filter(event: DialogicEvent) -> bool:
 #region CHIP HOOKS
 ################################################################################
 
-# The newest block while its chip field holds only what providers prefilled it with; see
+# The newest row while its chip field holds only what providers prefilled it with; see
 # _refresh_fresh_prefill(). Null once the writer edits that field or adds another event this way.
-var _fresh_block: DialogicEventBlock = null
+var _fresh_row: DialogicTimelineRowModel.Row = null
 var _fresh_property := ""
 var _fresh_prefill := ""
 # Rows _refit_chips() refits, from _chip_refit_from (-1 when none is queued) up to but excluding
@@ -1918,7 +2072,7 @@ func _get_timeline_events() -> Array[DialogicEvent]:
 # Starts event's chip field, empty or not, with the providers' prefill for it at at_index, before
 # it is added, so the add's undo step carries it.
 func _prefill_new_event(event: DialogicEvent, at_index: int) -> void:
-	_fresh_block = null
+	_fresh_row = null
 	_fresh_property = ""
 	if not DialogicChipRegistry.has_providers():
 		return
@@ -1942,10 +2096,10 @@ func _prefill_new_event(event: DialogicEvent, at_index: int) -> void:
 # it, one that declines a field already holding a cue would take the prefill back, and this
 # handler's own set_property() would put it back, recursing without end.
 func _refresh_fresh_prefill(block: DialogicEventBlock) -> void:
-	if not is_instance_valid(_fresh_block) or block != _fresh_block:
+	if _fresh_row == null or block.row != _fresh_row:
 		return
 	if str(block.resource.get(_fresh_property)) != _fresh_prefill:
-		_fresh_block = null
+		_fresh_row = null
 		return
 	block.resource.set(_fresh_property, "")
 	var prefill := DialogicChipRegistry.get_new_event_prefill(block.resource, get_chip_context(block.resource))
