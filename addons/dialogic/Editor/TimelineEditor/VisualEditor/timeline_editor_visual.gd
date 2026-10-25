@@ -1881,6 +1881,9 @@ func _refit_after_structural_change() -> void:
 func _refit_chips() -> void:
 	if _chip_refit_from < 0:
 		return
+	# Rows never built predict from their own chip layout, which the same context change outdates.
+	for index in range(_chip_refit_from, mini(_chip_refit_to, _row_model.rows.size())):
+		row_metrics.forget_chip_layout(_row_model.rows[index])
 	for index in range(_chip_refit_from, mini(_chip_refit_to, %Timeline.get_child_count())):
 		var block := %Timeline.get_child(index) as DialogicEventBlock
 		if block:

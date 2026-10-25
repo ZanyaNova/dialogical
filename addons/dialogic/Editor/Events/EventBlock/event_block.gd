@@ -1252,7 +1252,9 @@ func _layout_body_text() -> void:
 	if hug and _inline_slot:
 		room = minf(room, _get_header_room())
 	var style := DialogicRowMetrics.TextStyle.of_text_edit(field)
-	var width := style.get_body_width(field.text, minf(room, _get_line_max_width()))
+	# Empty, it shows its placeholder whole.
+	var shown := field.text if not field.text.is_empty() else field.placeholder_text
+	var width := style.get_body_width(shown, minf(room, _get_line_max_width()))
 	field.size.x = width
 	# Hugging, it ends where the header slot does, before the chevron, as a line in the header
 	# does; so it meets the speaker with no gap and never covers the chevron.
@@ -1261,9 +1263,13 @@ func _layout_body_text() -> void:
 		right = clampf(_inline_slot.get_global_rect().end.x - _body_text_holder.global_position.x, width, right)
 	field.position = Vector2(right - field.size.x if hug else 0.0, 0.0)
 	# Its height fits the wrapped text only once its width is set. Counted from the wraps, as TextEdit
-	# sizes its content: its fitted minimum can still hold the previous width's wraps here.
-	field.size.y = field.get_total_visible_line_count() * field.get_line_height() \
-			+ field.get_theme_stylebox("normal").get_minimum_size().y
+	# sizes its content: its fitted minimum can still hold the previous width's wraps here. Its line
+	# count leaves out a wrapped placeholder.
+	if field.text.is_empty():
+		field.size.y = style.get_body_height(field.placeholder_text, width)
+	else:
+		field.size.y = field.get_total_visible_line_count() * field.get_line_height() \
+				+ field.get_theme_stylebox("normal").get_minimum_size().y
 	_body_text_holder.custom_minimum_size.y = field.size.y
 
 	# The header's minimum, not its size: rising shrinks the body's minimum, and the VBox stretches
@@ -1296,9 +1302,10 @@ func _get_line_max_width() -> float:
 func sample_metrics() -> DialogicRowMetrics.Sample:
 	var sample := DialogicRowMetrics.Sample.new()
 	sample.height = size.y
+	sample.properties_open = %PropertiesPanel.visible
 	if _inline_slot == null:
 		return sample
-	var indent := DialogicRowMetrics.get_indent_width(current_indent_level)
+	var indent := DialogicRowMetrics.get_indent_width(current_indent_level, is_group_starter())
 	var header_min: float = %Header.get_combined_minimum_size().y
 	# Offsets from the unclipped rooms: the visible edge clips them only in a row wider than the view.
 	sample.header_offset = size.x - indent - (%Header.size.x - _get_header_others())
@@ -1311,9 +1318,10 @@ func sample_metrics() -> DialogicRowMetrics.Sample:
 	if field == null or _body_text_holder == null:
 		return sample
 	sample.body_style = DialogicRowMetrics.TextStyle.of_text_edit(field)
-	sample.layout_text = field.text
-	# A hidden body keeps its last size, which no longer fits the row.
+	sample.placeholder = field.placeholder_text
+	# A hidden body keeps its last size and text, which no longer fit the row.
 	if not text_inline and field.is_visible_in_tree():
+		sample.layout_text = field.text
 		sample.body_offset = size.x - indent - _body_text_holder.size.x
 		sample.text_height = DialogicRowMetrics.get_body_extent(field.size.y, -%Body.get_theme_constant("margin_top"))
 	return sample

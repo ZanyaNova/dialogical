@@ -53,6 +53,8 @@ class Row:
 	var text_inline := true
 	## What the row's block last showed of its own layout, for predicting it once freed.
 	var shape: DialogicRowMetrics.RowShape = null
+	## The row's last height prediction and its inputs; see DialogicRowMetrics.predict().
+	var memo: DialogicRowMetrics.Memo = null
 	## Height predict_heights() gave the row, shown or not.
 	var predicted_height := 0.0
 	## The built block's height, or -1 without one.

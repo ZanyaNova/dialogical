@@ -311,9 +311,13 @@ func _make_run(id: int, info: DialogicChipInfo) -> String:
 
 
 ## raw with each claimed shortcode replaced by a placeholder run as wide as its chip in font, as
-## an editor's buffer would hold it: for laying out a line no editor shows. context places the
-## chips, as the editor's context source would.
-static func collapse_for_layout(raw: String, context: DialogicChipContext, font: Font, font_size: int) -> String:
+## the buffer of an editor of property would hold it: for laying out a line no editor shows.
+## context places the chips, as the editor's context source would. Raw where chips are off.
+static func collapse_for_layout(raw: String, context: DialogicChipContext, property: String, font: Font,
+		font_size: int) -> String:
+	if not DialogicChipRegistry.has_providers() or _placeholder_regex.search(raw) != null:
+		return raw
+	context.property = property
 	var collapsed := ""
 	var from := 0
 	var ids: Dictionary[String, int] = {}

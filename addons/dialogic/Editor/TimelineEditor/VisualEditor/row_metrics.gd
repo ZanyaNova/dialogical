@@ -120,7 +120,12 @@ class Sample:
 	## The property the line edits.
 	var property := ""
 	## The body editor's buffer: the line with its chips as placeholder runs as wide as their labels.
+	## Empty while the body is hidden, when it may lag the line.
 	var layout_text := ""
+	## What the body editor shows while empty.
+	var placeholder := ""
+	## Whether the properties panel shows, whose height no state key tracks.
+	var properties_open := false
 
 
 ## What a built block showed of one row that its type doesn't share: its header fields' widths
@@ -128,49 +133,65 @@ class Sample:
 class RowShape:
 	extends RefCounted
 
+	## The clear() count it was learned in; an older shape was measured in another theme or scale.
+	var epoch := 0
 	var header_offset := -1.0
 	var body_offset := -1.0
-	## The raw line layout_text was taken for: a later edit outdates it.
+	## The raw line layout_text was taken for: a later edit outdates it. Empty while the shape has
+	## no layout text: the body was hidden, or a chip refit outdated it.
 	var raw_text := ""
 	var layout_text := ""
 
 
-# A row's last prediction and the inputs it came from; see predict().
+## A row's last prediction and the inputs it came from; see predict(). Kept on the row, so it goes
+## with it.
 class Memo:
 	extends RefCounted
 
 	var inputs := []
 	var height := 0.0
-	## The raw line layout_text was built for.
+	## The raw line layout_text was built for; empty when a chip refit outdated it.
 	var raw_text := ""
 	var layout_text := ""
+
+
+# What a type's blocks showed in one state (see _get_key()): its fixed height and line geometry.
+class StateShape:
+	extends RefCounted
+
+	## Height less the body line, with the line in the header and in the body; -1 until seen.
+	var base_inline := -1.0
+	var base_body := -1.0
+	var header_offset := -1.0
+	var body_offset := -1.0
+	var right_margin := 0.0
+	var rise := 0.0
+	var header_height := 0.0
 
 
 # What one event type shows of its layout, from its blocks.
 class TypeShape:
 	extends RefCounted
 
-	## Height less the body line, per state key; see _get_key().
-	var base_heights: Dictionary[String, float] = {}
-	## Offsets of the latest block, for rows of the type never built.
-	var header_offset := -1.0
+	var states: Dictionary[String, StateShape] = {}
+	## The latest state learned, whose geometry stands in for states never seen.
+	var latest: StateShape = null
+	## The latest body offset, for states whose line never showed in the body.
 	var body_offset := -1.0
-	var right_margin := 0.0
-	var rise := 0.0
-	var header_height := 0.0
 	var inline_style: TextStyle = null
 	var body_style: TextStyle = null
 	var property := ""
+	## What the body editor shows while the line is empty.
+	var placeholder := ""
 
 
 var _types: Dictionary[String, TypeShape] = {}
 # Per event script, its fields' visibility conditions, parsed: Array[Expression].
 var _conditions: Dictionary[Script, Array] = {}
-# Per row instance id: an id keeps a removed row's freed memo harmless, and the inputs check
-# catches a reused id.
-var _memos: Dictionary[int, Memo] = {}
 # Bumped by everything learned, which outdates every memo.
 var _generation := 0
+# Bumped by clear(), which outdates every row's shape.
+var _epoch := 0
 
 
 #region SHARED LAYOUT DECISIONS
@@ -206,9 +227,12 @@ static func get_body_extent(field_height: float, rise: float) -> float:
 	return maxf(field_height - rise, 0.0)
 
 
-## Indent of a row at depth, in pixels.
-static func get_indent_width(depth: int) -> float:
-	return DialogicEventBlock.indent_size * depth * DialogicUtil.get_editor_scale()
+## Indent of a row at depth, in whole pixels as DialogicEventBlock.set_indent() applies it: a group
+## starter's bar takes one level of it, and each part truncates on its own.
+static func get_indent_width(depth: int, group_starter: bool) -> float:
+	var bar := 1 if group_starter and depth > 0 else 0
+	var unit := DialogicEventBlock.indent_size * DialogicUtil.get_editor_scale()
+	return int(unit * (depth - bar)) + int(unit * bar)
 
 #endregion
 
@@ -219,48 +243,79 @@ static func get_indent_width(depth: int) -> float:
 ## Drops everything learned, for when settings, the theme or the editor scale changed.
 func clear() -> void:
 	_types.clear()
-	_memos.clear()
 	_generation += 1
+	_epoch += 1
 
 
 ## Learns row's type layout from its built block's sample, and the row's own shape. next is the
-## row after it, or null.
+## row after it, or null. A block with its properties panel open teaches only the row's shape: the
+## panel's height belongs to no state.
 func learn(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, sample: Sample) -> void:
 	_generation += 1
+	if sample.inline_style:
+		if row.shape == null or row.shape.epoch != _epoch:
+			row.shape = RowShape.new()
+			row.shape.epoch = _epoch
+		row.shape.header_offset = sample.header_offset
+		row.shape.raw_text = str(row.event.get(sample.property)) if sample.body_offset >= 0.0 else ""
+		row.shape.layout_text = sample.layout_text
+		if sample.body_offset >= 0.0:
+			row.shape.body_offset = sample.body_offset
+	if sample.properties_open:
+		return
 	var type_key := _get_type_key(row)
 	var type: TypeShape = _types.get(type_key)
 	if type == null:
 		type = TypeShape.new()
 		_types[type_key] = type
-	type.base_heights[_get_key(row, next)] = sample.height - sample.text_height
-	if sample.inline_style:
-		type.inline_style = sample.inline_style
-		type.property = sample.property
-		type.header_offset = sample.header_offset
-		type.right_margin = sample.right_margin
-		type.rise = sample.rise
-		type.header_height = sample.header_height
-		if row.shape == null:
-			row.shape = RowShape.new()
-		row.shape.header_offset = sample.header_offset
-		row.shape.raw_text = str(row.event.get(sample.property))
-		row.shape.layout_text = row.shape.raw_text
-		if sample.body_style:
-			type.body_style = sample.body_style
-			row.shape.layout_text = sample.layout_text
-		if sample.body_offset >= 0.0:
-			type.body_offset = sample.body_offset
-			row.shape.body_offset = sample.body_offset
+	var key := _get_key(row, next)
+	var state: StateShape = type.states.get(key)
+	if state == null:
+		state = StateShape.new()
+		type.states[key] = state
+	type.latest = state
+	var base := sample.height - sample.text_height
+	if sample.inline_style == null or row.text_inline:
+		state.base_inline = base
+	else:
+		state.base_body = base
+	if sample.inline_style == null:
+		return
+	type.inline_style = sample.inline_style
+	type.property = sample.property
+	state.header_offset = sample.header_offset
+	state.right_margin = sample.right_margin
+	state.rise = sample.rise
+	state.header_height = sample.header_height
+	if sample.body_style:
+		type.body_style = sample.body_style
+		type.placeholder = sample.placeholder
+	if sample.body_offset >= 0.0:
+		state.body_offset = sample.body_offset
+		type.body_offset = sample.body_offset
 
 
 ## Whether a built block of row's type has shown the state row is in.
 func knows(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row) -> bool:
 	var type: TypeShape = _types.get(_get_type_key(row))
-	return type != null and type.base_heights.has(_get_key(row, next))
+	var state: StateShape = type.states.get(_get_key(row, next)) if type else null
+	if state == null:
+		return false
+	return (state.base_inline if row.text_inline or type.inline_style == null else state.base_body) >= 0.0
+
+
+## Drops the chip layout row keeps, for when its chips' context changed (a speaker or cast before
+## it), so labels and widths change while its text does not.
+func forget_chip_layout(row: DialogicTimelineRowModel.Row) -> void:
+	if row.shape:
+		row.shape.raw_text = ""
+	if row.memo:
+		row.memo.raw_text = ""
+		row.memo.inputs = []
 
 
 ## row's height in rows width wide, of which visible_width shows, shown or not. On a row without
-## a block it also settles text_inline, as its block would. chips holds the timeline and events
+## a block it first settles text_inline, as its block would. chips holds the timeline and events
 ## the row's chips resolve in, its event_index unused. Repeated with the same inputs, it returns
 ## the memoized height.
 func predict(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, width: float,
@@ -268,44 +323,43 @@ func predict(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.R
 	var type_key := _get_type_key(row)
 	var type: TypeShape = _types.get(type_key)
 	var key := _get_key(row, next)
-	var raw: String = str(row.event.get(type.property)) if type and type.inline_style else ""
-	var inputs := [_generation, type_key, key, raw, row.shape, row.depth, width, visible_width, row.text_inline,
-			row.entry == null, hugs_right(row.event, settings), settings.dialogue_max_width, DialogicUtil.get_editor_scale()]
-	var memo: Memo = _memos.get(row.get_instance_id())
-	if memo and memo.inputs == inputs:
-		return memo.height
-	if memo == null:
-		memo = Memo.new()
-		_memos[row.get_instance_id()] = memo
+	var has_line := type != null and type.inline_style != null
+	var raw: String = str(row.event.get(type.property)) if has_line else ""
+	var shape := row.shape if row.shape and row.shape.epoch == _epoch else null
+	var inputs := [_generation, type_key, key, raw, shape, row.depth, row.is_group_starter(), width, visible_width,
+			row.text_inline, row.entry == null, hugs_right(row.event, settings), settings.dialogue_max_width,
+			DialogicUtil.get_editor_scale()]
+	if row.memo and row.memo.inputs == inputs:
+		return row.memo.height
+	if row.memo == null:
+		row.memo = Memo.new()
+	var state: StateShape = type.states.get(key) if type else null
 	var text_height := 0.0
-	if type and type.inline_style:
-		text_height = _predict_line(row, type, raw, width, visible_width, settings, chips, memo)
-	var base: float = type.base_heights.get(key, -1.0) if type else -1.0
-	memo.height = base + text_height if base >= 0.0 else ESTIMATED_ROW_HEIGHT * DialogicUtil.get_editor_scale() + text_height
+	if has_line:
+		text_height = _predict_line(row, type, state if state else type.latest, shape, raw, width, visible_width,
+				settings, chips)
+	var base := -1.0
+	if state:
+		base = state.base_inline if row.text_inline or not has_line else state.base_body
+	row.memo.height = (base if base >= 0.0 else ESTIMATED_ROW_HEIGHT * DialogicUtil.get_editor_scale()) + text_height
 	# Settling text_inline changed an input; the memo keeps the settled one.
-	inputs[8] = row.text_inline
-	memo.inputs = inputs
-	return memo.height
+	inputs[9] = row.text_inline
+	row.memo.inputs = inputs
+	return row.memo.height
 
 
-# Settles where row's line shows and returns the height it adds in the body.
-func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, raw: String, width: float,
-		visible_width: float, settings: DialogicVisualEditorSettings, chips: DialogicChipContext, memo: Memo) -> float:
-	var shape := row.shape
-	var header_offset := shape.header_offset if shape else type.header_offset
-	var body_offset := shape.body_offset if shape and shape.body_offset >= 0.0 else type.body_offset
+# Settles where row's line shows and returns the height it adds in the body. geometry is the
+# row's state, or the type's latest one.
+func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, geometry: StateShape, shape: RowShape,
+		raw: String, width: float, visible_width: float, settings: DialogicVisualEditorSettings,
+		chips: DialogicChipContext) -> float:
+	var header_offset := shape.header_offset if shape else geometry.header_offset
+	var body_offset := geometry.body_offset if geometry.body_offset >= 0.0 else type.body_offset
+	if shape and shape.body_offset >= 0.0:
+		body_offset = shape.body_offset
 	var has_chips := DialogicChipRegistry.has_chips(raw)
-	var text := raw
-	if shape and shape.raw_text == raw:
-		text = shape.layout_text
-	elif has_chips and type.body_style:
-		if memo.raw_text != raw or memo.layout_text.is_empty():
-			memo.raw_text = raw
-			memo.layout_text = DialogicChipEditing.collapse_for_layout(raw,
-					DialogicChipContext.new(chips.timeline, chips.events, row.index), type.body_style.font, type.body_style.font_size)
-		text = memo.layout_text
-	var indent := get_indent_width(row.depth)
-	var header_room := _get_room(width, visible_width, indent + header_offset, type.right_margin)
+	var indent := get_indent_width(row.depth, row.is_group_starter())
+	var header_room := _get_room(width, visible_width, indent + header_offset, geometry.right_margin)
 	var max_width := get_line_max_width(settings)
 	var inline := row.text_inline
 	if header_room > 0.0:
@@ -315,14 +369,33 @@ func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, raw: Stri
 			row.text_inline = inline
 	if inline or row.collapsed or type.body_style == null:
 		return 0.0
+	var text := _get_layout_text(row, type, shape, raw, has_chips, chips)
 	var hug := hugs_right(row.event, settings)
-	var room := _get_room(width, visible_width, indent + body_offset, type.right_margin)
+	var room := _get_room(width, visible_width, indent + body_offset, geometry.right_margin)
 	if hug:
 		room = minf(room, header_room)
 	var field_width := type.body_style.get_body_width(text, minf(room, max_width))
 	var field_height := type.body_style.get_body_height(text, field_width)
-	var rises := decide_rise(hug, room, type.body_style.get_min_rise_room(), field_height, type.header_height)
-	return get_body_extent(field_height, type.rise if rises else 0.0)
+	var rises := decide_rise(hug, room, type.body_style.get_min_rise_room(), field_height, geometry.header_height)
+	return get_body_extent(field_height, geometry.rise if rises else 0.0)
+
+
+# What row's body editor lays out: its placeholder while empty, else its buffer, chips as runs as
+# wide as their labels. A built block's buffer wins; else the chips are laid out from the registry.
+func _get_layout_text(row: DialogicTimelineRowModel.Row, type: TypeShape, shape: RowShape, raw: String,
+		has_chips: bool, chips: DialogicChipContext) -> String:
+	if raw.is_empty():
+		return type.placeholder
+	if shape and shape.raw_text == raw:
+		return shape.layout_text
+	if not has_chips:
+		return raw
+	if row.memo.raw_text != raw:
+		row.memo.raw_text = raw
+		row.memo.layout_text = DialogicChipEditing.collapse_for_layout(raw,
+				DialogicChipContext.new(chips.timeline, chips.events, row.index), type.property,
+				type.body_style.font, type.body_style.font_size)
+	return row.memo.layout_text
 
 
 # A line's room offset from a row's left, as DialogicEventBlock._get_line_room() gives it: cut at
@@ -339,15 +412,15 @@ func _get_type_key(row: DialogicTimelineRowModel.Row) -> String:
 
 
 # The row state that changes its type's fixed parts: group bar and fold, collapse, the empty
-# branch margin, where the line shows; and an end marker's controls, which offer what the next
-# row allows.
+# branch margin; and an end marker's controls, which offer what the next row allows. Where the
+# line shows is settled per prediction, so it picks between a state's two bases instead.
 func _get_key(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row) -> String:
 	if row.is_end():
 		return "next " + (next.event.event_name if next else "")
 	var contained := not row.contained_events.is_empty()
 	var end_margin := row.end != null and (contained == row.collapsed)
-	return "%d%d%d%d%d %d" % [int(row.is_group_starter()), int(row.is_group_folded()), int(row.collapsed),
-			int(end_margin), int(row.text_inline), _get_shown_fields(row.event)]
+	return "%d%d%d%d %d" % [int(row.is_group_starter()), int(row.is_group_folded()), int(row.collapsed),
+			int(end_margin), _get_shown_fields(row.event)]
 
 
 # Which of event's conditional fields show, as bits: a speaker field, say, sets the header height.
