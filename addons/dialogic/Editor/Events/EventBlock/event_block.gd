@@ -11,6 +11,8 @@ signal chip_applied(shortcode: String, property_name: String)
 ## A property outside the chip fields changed; chips here and on later rows may describe
 ## themselves differently now.
 signal chip_context_changed()
+## A click on this block's sticky copy, which stands in for it.
+signal select_requested(block: DialogicEventBlock)
 
 ## REFERENCES
 var editor_reference
@@ -156,7 +158,6 @@ func initialize_ui() -> void:
 	# Collapse Button
 	%CollapseButton.toggled.connect(_on_collapse_toggled)
 	%CollapseButton.icon = DialogicUtil.get_chevron_icon(self, false)
-	%CollapseButton.hide()
 
 	%GroupBar.settings = settings
 	%GroupBar.fold_toggled.connect(_on_group_fold_toggled)
@@ -368,13 +369,22 @@ func post_indent_update() -> void:
 ## Whether the chevron has anything to collapse: contained events, or a content body that shows
 ## (a line in the header has nothing to slim).
 func can_collapse() -> bool:
-	return end_node != null and not contained_events.is_empty() \
-			or _has_enabled_content
+	return collapses_branch() or _has_enabled_content
 
 
+## Whether the chevron collapses contained events rather than a content body.
+func collapses_branch() -> bool:
+	return end_node != null and not contained_events.is_empty()
+
+
+## With nothing to collapse the chevron keeps its slot, unseen and inert, so right-justified
+## bubbles line up across rows.
 func _update_collapse_button() -> void:
 	# A sticky copy has no end node of its own; it shows the button while its block has one.
-	%CollapseButton.visible = can_collapse() or mirror_of != null and mirror_of.end_node != null
+	var active := can_collapse() or mirror_of != null and mirror_of.end_node != null
+	%CollapseButton.disabled = not active
+	%CollapseButton.mouse_filter = MOUSE_FILTER_STOP if active else MOUSE_FILTER_IGNORE
+	%CollapseButton.modulate.a = 1.0 if active else 0.0
 
 
 ## Ends the row with the chevron: it takes the free room unless a field already does, since
@@ -1341,13 +1351,14 @@ func _on_group_fold_toggled(folded: bool) -> void:
 	_fold_in_editor(folded, Input.is_key_pressed(KEY_CTRL))
 
 
-func set_group_folded(folded: bool) -> void:
-	_fold_in_editor(folded, false)
+## Folds or unfolds this block's group, as the pill's chevron does; with_siblings as Ctrl-click.
+func set_group_folded(folded: bool, with_siblings := false) -> void:
+	_fold_in_editor(folded, with_siblings)
 
 
-## Collapses or expands this block's content, as the chevron does.
-func set_collapsed(value: bool) -> void:
-	_collapse_in_editor(value, false)
+## Collapses or expands this block's content, as the chevron does; with_siblings as Ctrl-click.
+func set_collapsed(value: bool, with_siblings := false) -> void:
+	_collapse_in_editor(value, with_siblings)
 
 
 func _collapse_in_editor(value: bool, with_siblings: bool) -> void:

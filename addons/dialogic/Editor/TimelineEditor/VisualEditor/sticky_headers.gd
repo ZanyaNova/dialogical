@@ -403,8 +403,10 @@ func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
 			_press_position = get_global_mouse_position()
 			_press_armed = true
 		elif _press_armed:
+			# Only the chevrons collapse; a click elsewhere selects the block the row stands for.
 			_press_armed = false
-			_close_and_reveal(row, on_pill)
+			var block := row.starter if on_pill else row.branch
+			block.select_requested.emit(block)
 	elif event is InputEventMouseMotion and _press_armed \
 			and DialogicTimelineArea.is_past_drag_threshold(_press_position, get_global_mouse_position()):
 		_press_armed = false
@@ -421,10 +423,11 @@ func _on_header_collapse_toggled(_collapsed: bool, row: Row) -> void:
 
 func _close_and_reveal(row: Row, on_pill: bool) -> void:
 	var block := row.starter if on_pill else row.branch
+	var with_siblings := Input.is_key_pressed(KEY_CTRL)
 	if on_pill:
-		block.set_group_folded(true)
+		block.set_group_folded(true, with_siblings)
 	else:
-		block.set_collapsed(true)
+		block.set_collapsed(true, with_siblings)
 	# indent_events() lays the timeline out over the next two frames.
 	await get_tree().process_frame
 	await get_tree().process_frame
