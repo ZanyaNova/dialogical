@@ -283,8 +283,9 @@ func build_event_editor() -> void:
 		'tooltip'			: 'Use an existing channel or type the name for a new channel.',
 	})
 
+	# Editor info is also read for events without a block (the row model parses fields per script).
 	add_header_button('', _open_audio_settings, 'Edit Audio Channels',
-		editor_node.get_theme_icon("ExternalLink", "EditorIcons"))
+		editor_node.get_theme_icon("ExternalLink", "EditorIcons") if is_instance_valid(editor_node) else null)
 
 	add_body_edit("set_fade_length", ValueType.BOOL_BUTTON,{
 			"editor_icon"	: ["FadeCross", "EditorIcons"],

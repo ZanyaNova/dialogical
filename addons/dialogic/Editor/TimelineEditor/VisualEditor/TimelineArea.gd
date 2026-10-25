@@ -198,12 +198,19 @@ func get_rows_between(local_top: float, local_bottom: float) -> Vector2i:
 
 ## Scrolls the least that shows row whole, or its top when it is taller than the view.
 func ensure_row_visible(row: DialogicTimelineRowModel.Row) -> void:
+	# A reveal grows the content before the deferred extent update; the scroll bar would clamp.
+	var extent := get_scroll_extent()
+	%Timeline.custom_minimum_size.y = extent
+	var bar := get_v_scroll_bar()
+	bar.max_value = maxf(bar.max_value, extent)
 	var top := rows.get_offset(row)
 	var bottom := top + row.get_height()
 	if bottom > scroll_vertical + size.y:
 		scroll_vertical = int(bottom - size.y)
 	if top < scroll_vertical:
 		scroll_vertical = int(top)
+	# Rows built between the old view and row may measure taller than predicted; row stays put.
+	anchor_row(row)
 
 
 ## Highlights the row whose whole rect holds the mouse. Tracked here from every mouse motion,

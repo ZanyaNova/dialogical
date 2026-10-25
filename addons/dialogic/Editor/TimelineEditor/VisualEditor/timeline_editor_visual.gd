@@ -195,6 +195,8 @@ func load_timeline(resource:DialogicTimeline) -> void:
 	_restore_fold_state()
 	predict_row_heights()
 	indent_events()
+	# indent_events() queues every unbuilt row for prediction, which predict_row_heights() just did.
+	_row_model.take_rows_to_predict()
 	_update_window()
 	%TimelineArea.anchor_row(null)
 	update_content_list()
@@ -230,6 +232,10 @@ func clear_timeline_nodes() -> void:
 	_pins.clear()
 	_focus_row = null
 	for child in %Timeline.get_children():
+		# A reload reuses its events, most of which never get a block again.
+		var entry := child as DialogicTimelineEntry
+		if entry and entry.resource and entry.resource.editor_node == entry:
+			entry.resource.editor_node = null
 		child.free()
 	_gap_spacers.clear()
 	if _top_spacer:
@@ -652,11 +658,18 @@ func _free_entry(row: DialogicTimelineRowModel.Row) -> void:
 	var entry := row.entry
 	_row_model.set_entry(row, null)
 	_free_entry_node(entry)
+	# Built, the row was measured, not predicted; its prediction may predate edits in the block.
+	_queue_settle()
 
 
 func _free_entry_node(entry: DialogicTimelineEntry) -> void:
 	if entry.resource and entry.resource.editor_node == entry:
 		entry.resource.editor_node = null
+	# It leaves the tree now but frees at the frame's end; an edit to its event before then
+	# mustn't reach it.
+	var block := entry as DialogicEventBlock
+	if block and block.resource.ui_update_needed.is_connected(block._on_resource_ui_update_needed):
+		block.resource.ui_update_needed.disconnect(block._on_resource_ui_update_needed)
 	if entry.get_parent():
 		entry.get_parent().remove_child(entry)
 	entry.queue_free()
