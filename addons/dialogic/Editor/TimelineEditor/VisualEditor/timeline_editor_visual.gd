@@ -605,6 +605,8 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	entry.resource = event_resource
 	entry.row = row
 	row.entry = entry
+	# A rebuilt entry starts unstyled, so indent_events() applies its row again.
+	row._taken_signature = []
 	%Timeline.add_child(entry)
 	%Timeline.move_child(entry, row.index)
 	entry.gui_input.connect(_on_event_block_gui_input.bind(entry))
@@ -613,10 +615,7 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	elif row.opener:
 		# Added once the marker is placed, so the control's first refresh() sees its neighbours.
 		(entry as DialogicBranchEndBlock).add_end_control(row.opener.event._get_end_branch_control())
-		if row.opener.selected:
-			(entry as DialogicBranchEndBlock).highlight()
-	if row.selected:
-		entry.visual_select()
+	_draw_selection(row)
 	return entry
 
 
@@ -678,6 +677,7 @@ func select_events_indexed(indexed_events:Dictionary) -> void:
 	_row_model.deselect_all()
 	for event_index: int in indexed_events.keys():
 		_row_model.rows[event_index].selected = true
+	visual_update_selection()
 
 
 ## Adds events based on an indexed dictionary
@@ -725,21 +725,17 @@ func delete_events_indexed(indexed_events:Dictionary) -> void:
 
 func delete_selected_events() -> void:
 	# try to find which item to select afterwards
-	var selection := _selected_entries()
-	var next_node := %Timeline.get_child(mini(%Timeline.get_child_count() - 1, get_entry_index(selection[-1]) + 1))
-	if _is_item_selected(next_node):
-		next_node = null
+	var indexed := get_events_indexed(_selected_entries())
+	if indexed.is_empty():
+		return
+	# The row after the last deleted one, else the last row.
+	var next_index: int = indexed.keys().max() + 1 - indexed.size()
+	delete_events_indexed(indexed)
 
-	delete_events_indexed(get_events_indexed(selection))
-
-	# select next
-	if next_node != null:
-		select_item(next_node, false)
-	elif %Timeline.get_child_count() > 0:
-		next_node = %Timeline.get_child(max(0, %Timeline.get_child_count() - 1))
-		select_item(next_node, false)
-	else:
+	if _row_model.rows.is_empty():
 		deselect_all_items()
+	else:
+		select_item(_row_model.rows[mini(next_index, _row_model.rows.size() - 1)].entry, false)
 
 
 func cut_events_indexed(indexed_events:Dictionary) -> void:
@@ -846,19 +842,20 @@ func select_item(item: Node, multi_possible:bool = true) -> void:
 # checks all the events and sets their styles (selected/deselected)
 func visual_update_selection() -> void:
 	for row in _row_model.rows:
-		if row.entry == null:
-			continue
-		if row.selected:
-			row.entry.visual_select()
-		else:
-			row.entry.visual_deselect()
-		if row.end and row.end.entry:
-			if row.selected:
-				(row.end.entry as DialogicBranchEndBlock).highlight()
-			else:
-				(row.end.entry as DialogicBranchEndBlock).unhighlight()
+		if row.entry:
+			_draw_selection(row)
 	%TimelineArea.update_selection()
 	%StickyHeaders.sync_selection()
+
+
+# An end marker of a selected branch is highlighted rather than selected.
+func _draw_selection(row: DialogicTimelineRowModel.Row) -> void:
+	if row.selected:
+		row.entry.visual_select()
+	elif row.opener and row.opener.selected:
+		(row.entry as DialogicBranchEndBlock).highlight()
+	else:
+		row.entry.visual_deselect()
 
 
 ## A field gaining focus selects its row alone, so the caret is never in an unselected row.
