@@ -1195,15 +1195,17 @@ func _update_inline_text() -> void:
 	_layout_inline()
 
 
-## Room the line has in the header. Hugging the right, the slot shrinks to the line and the header
-## fields pack against it, so the room is the header's visible width less what the fields need.
-## Not the slot's own size: that follows the line, so it would keep a wide line's width after the
-## window narrows and hold the whole timeline wider than the panel.
+## Room the line has in the header: the header's visible width less what its other fields need.
+## Not the slot's own size: hugging, that follows the line, so it would keep a wide line's width
+## after the window narrows; filling, it is stale when %Header.resized fires, so a line moved to
+## the body would never return.
 func _get_header_room() -> float:
-	if not _hugs_right():
-		return _get_line_room(_inline_slot)
-	var others: float = %Header.get_combined_minimum_size().x - _inline_slot.get_combined_minimum_size().x
-	return maxf(_get_line_room(%Header) - others, 0.0)
+	return maxf(_get_line_room(%Header) - _get_header_others(), 0.0)
+
+
+# Width the header's fields other than the slot need, separations included.
+func _get_header_others() -> float:
+	return %Header.get_combined_minimum_size().x - _inline_slot.get_combined_minimum_size().x
 
 
 ## Sizes what the slot shows to its text, at most the room and the max width. Hugging the right,
@@ -1258,8 +1260,10 @@ func _layout_body_text() -> void:
 	if hug and _inline_slot:
 		right = clampf(_inline_slot.get_global_rect().end.x - _body_text_holder.global_position.x, width, right)
 	field.position = Vector2(right - field.size.x if hug else 0.0, 0.0)
-	# Its height fits the wrapped text only once its width is set.
-	field.size.y = field.get_combined_minimum_size().y
+	# Its height fits the wrapped text only once its width is set. Counted from the wraps, as TextEdit
+	# sizes its content: its fitted minimum can still hold the previous width's wraps here.
+	field.size.y = field.get_total_visible_line_count() * field.get_line_height() \
+			+ field.get_theme_stylebox("normal").get_minimum_size().y
 	_body_text_holder.custom_minimum_size.y = field.size.y
 
 	# The header's minimum, not its size: rising shrinks the body's minimum, and the VBox stretches
@@ -1296,7 +1300,9 @@ func sample_metrics() -> DialogicRowMetrics.Sample:
 		return sample
 	var indent := DialogicRowMetrics.get_indent_width(current_indent_level)
 	var header_min: float = %Header.get_combined_minimum_size().y
-	sample.header_offset = size.x - indent - _get_header_room()
+	# Offsets from the unclipped rooms: the visible edge clips them only in a row wider than the view.
+	sample.header_offset = size.x - indent - (%Header.size.x - _get_header_others())
+	sample.right_margin = get_global_rect().end.x - %Header.get_global_rect().end.x
 	sample.header_height = header_min
 	sample.rise = int(header_min + %VBox.get_theme_constant("separation"))
 	sample.inline_style = DialogicRowMetrics.TextStyle.of_line_edit(_inline_edit)
@@ -1308,8 +1314,8 @@ func sample_metrics() -> DialogicRowMetrics.Sample:
 	sample.layout_text = field.text
 	# A hidden body keeps its last size, which no longer fits the row.
 	if not text_inline and field.is_visible_in_tree():
-		sample.body_offset = size.x - indent - _get_line_room(_body_text_holder)
-		sample.text_height = field.size.y + %Body.get_theme_constant("margin_top")
+		sample.body_offset = size.x - indent - _body_text_holder.size.x
+		sample.text_height = DialogicRowMetrics.get_body_extent(field.size.y, -%Body.get_theme_constant("margin_top"))
 	return sample
 
 

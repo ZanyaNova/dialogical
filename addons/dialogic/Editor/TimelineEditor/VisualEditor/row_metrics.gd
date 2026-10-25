@@ -102,10 +102,13 @@ class Sample:
 
 	## The block's height.
 	var height := 0.0
-	## Row width less indent less the line's header room; -1 without a header line.
+	## Row width less indent less the line's header room, unclipped; -1 without a header line.
 	var header_offset := -1.0
-	## Row width less indent less the body editor's room; -1 while the line's body is hidden.
+	## Row width less indent less the body editor's room, unclipped; -1 while the line's body is hidden.
 	var body_offset := -1.0
+	## Width right of the header and the body, which the view's edge clips first in a row wider than
+	## the view.
+	var right_margin := 0.0
 	## Height the body line adds to the row, its rise subtracted; 0 while it isn't in the body.
 	var text_height := 0.0
 	## Height a rising line takes back: the header and the separation under it.
@@ -141,6 +144,7 @@ class TypeShape:
 	## Offsets of the latest block, for rows of the type never built.
 	var header_offset := -1.0
 	var body_offset := -1.0
+	var right_margin := 0.0
 	var rise := 0.0
 	var header_height := 0.0
 	var inline_style: TextStyle = null
@@ -180,6 +184,12 @@ static func decide_rise(hug: bool, room: float, min_room: float, text_height: fl
 	return hug and room >= min_room and text_height >= header_height
 
 
+## Height a body line field_height tall adds to its row when it rises by rise: a one-line box
+## rising past its own height would give the body a negative minimum, which clamps to 0.
+static func get_body_extent(field_height: float, rise: float) -> float:
+	return maxf(field_height - rise, 0.0)
+
+
 ## Indent of a row at depth, in pixels.
 static func get_indent_width(depth: int) -> float:
 	return DialogicEventBlock.indent_size * depth * DialogicUtil.get_editor_scale()
@@ -208,6 +218,7 @@ func learn(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row
 		type.inline_style = sample.inline_style
 		type.property = sample.property
 		type.header_offset = sample.header_offset
+		type.right_margin = sample.right_margin
 		type.rise = sample.rise
 		type.header_height = sample.header_height
 		if row.shape == null:
@@ -229,14 +240,14 @@ func knows(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row
 	return type != null and type.base_heights.has(_get_key(row, next))
 
 
-## row's height in a timeline width wide, shown or not. On a row without a block it also settles
-## text_inline, as its block would.
+## row's height in rows width wide, of which visible_width shows, shown or not. On a row without
+## a block it also settles text_inline, as its block would.
 func predict(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, width: float,
-		settings: DialogicVisualEditorSettings) -> float:
+		visible_width: float, settings: DialogicVisualEditorSettings) -> float:
 	var type: TypeShape = _types.get(_get_type_key(row))
 	var text_height := 0.0
 	if type and type.inline_style:
-		text_height = _predict_line(row, type, width, settings)
+		text_height = _predict_line(row, type, width, visible_width, settings)
 	var base: float = type.base_heights.get(_get_key(row, next), -1.0) if type else -1.0
 	if base < 0.0:
 		return ESTIMATED_ROW_HEIGHT * DialogicUtil.get_editor_scale() + text_height
@@ -245,7 +256,7 @@ func predict(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.R
 
 # Settles where row's line shows and returns the height it adds in the body.
 func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, width: float,
-		settings: DialogicVisualEditorSettings) -> float:
+		visible_width: float, settings: DialogicVisualEditorSettings) -> float:
 	var raw := str(row.event.get(type.property))
 	var shape := row.shape
 	var header_offset := shape.header_offset if shape else type.header_offset
@@ -254,7 +265,7 @@ func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, width: fl
 	# shortcodes stand in until then.
 	var text := shape.layout_text if shape and shape.raw_text == raw else raw
 	var indent := get_indent_width(row.depth)
-	var header_room := maxf(width - indent - header_offset, 0.0)
+	var header_room := _get_room(width, visible_width, indent + header_offset, type.right_margin)
 	var max_width := get_line_max_width(settings)
 	var inline := row.text_inline
 	if header_room > 0.0:
@@ -265,13 +276,20 @@ func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, width: fl
 	if inline or row.collapsed or type.body_style == null:
 		return 0.0
 	var hug := hugs_right(row.event, settings)
-	var room := maxf(width - indent - body_offset, 0.0)
+	var room := _get_room(width, visible_width, indent + body_offset, type.right_margin)
 	if hug:
 		room = minf(room, header_room)
 	var field_width := type.body_style.get_body_width(text, minf(room, max_width))
 	var field_height := type.body_style.get_body_height(text, field_width)
 	var rises := decide_rise(hug, room, type.body_style.get_min_rise_room(), field_height, type.header_height)
-	return field_height - (type.rise if rises else 0.0)
+	return get_body_extent(field_height, type.rise if rises else 0.0)
+
+
+# A line's room offset from a row's left, as DialogicEventBlock._get_line_room() gives it: cut at
+# the view's edge, which lies right_margin further right than the room's end in a row as wide as
+# the view.
+static func _get_room(width: float, visible_width: float, offset: float, right_margin: float) -> float:
+	return maxf(minf(width - offset, visible_width - offset + right_margin), 0.0)
 
 
 func _get_type_key(row: DialogicTimelineRowModel.Row) -> String:
