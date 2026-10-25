@@ -1152,7 +1152,7 @@ func learn_row_metrics() -> void:
 ## Predicts every row's height in rows width wide, of which visible_width shows, into each row's
 ## predicted_height.
 func predict_row_heights(width: float, visible_width: float) -> void:
-	_row_model.predict_heights(row_metrics, width, visible_width, settings)
+	_row_model.predict_heights(row_metrics, width, visible_width, settings, timeline_editor.current_resource)
 
 
 func indent_events() -> void:

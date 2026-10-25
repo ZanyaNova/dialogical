@@ -330,10 +330,14 @@ func apply_filter(matches: Callable) -> void:
 
 ## Predicts every row's height in a timeline width wide; see DialogicRowMetrics.predict().
 func predict_heights(metrics: DialogicRowMetrics, width: float, visible_width: float,
-		settings: DialogicVisualEditorSettings) -> void:
+		settings: DialogicVisualEditorSettings, timeline: DialogicTimeline) -> void:
+	var events: Array[DialogicEvent] = []
+	for row in rows:
+		events.append(row.event)
+	var chips := DialogicChipContext.new(timeline, events)
 	for index in rows.size():
 		var next: Row = rows[index + 1] if index + 1 < rows.size() else null
-		rows[index].predicted_height = metrics.predict(rows[index], next, width, visible_width, settings)
+		rows[index].predicted_height = metrics.predict(rows[index], next, width, visible_width, settings, chips)
 
 
 ## The selected rows, in timeline order.

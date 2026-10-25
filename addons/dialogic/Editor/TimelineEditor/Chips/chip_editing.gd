@@ -172,7 +172,7 @@ func refit() -> void:
 			var info := _get_info(id, line)
 			var key := "%d %s %d" % [id, info.label, info.icon.get_instance_id() if info.icon else 0]
 			if not pad_counts.has(key):
-				pad_counts[key] = _get_pad_count(id, info)
+				pad_counts[key] = _get_pad_count(id, info, _font(), _font_size())
 			var delta := pad_counts[key] - (run.y - run.x - 1)
 			if delta == 0:
 				continue
@@ -307,21 +307,56 @@ func _intern(shortcode: String) -> int:
 # _get_run_rect() reads those, so a run draws as floor(advances) wide at worst; it gets pads until
 # that still holds the chip.
 func _make_run(id: int, info: DialogicChipInfo) -> String:
-	return String.chr(_ID_FIRST + id) + String.chr(_PAD).repeat(_get_pad_count(id, info))
+	return String.chr(_ID_FIRST + id) + String.chr(_PAD).repeat(_get_pad_count(id, info, _font(), _font_size()))
+
+
+## raw with each claimed shortcode replaced by a placeholder run as wide as its chip in font, as
+## an editor's buffer would hold it: for laying out a line no editor shows. context places the
+## chips, as the editor's context source would.
+static func collapse_for_layout(raw: String, context: DialogicChipContext, font: Font, font_size: int) -> String:
+	var collapsed := ""
+	var from := 0
+	var ids: Dictionary[String, int] = {}
+	for found in DialogicChipRegistry.shortcode_regex.search_all(raw):
+		var shortcode := found.get_string()
+		var command := found.get_string("command")
+		var provider := DialogicChipRegistry.get_provider(command)
+		if provider == null:
+			continue
+		if not ids.has(shortcode):
+			ids[shortcode] = ids.size()
+		var info := provider.describe(command, shortcode, context)
+		if info == null:
+			info = DialogicChipInfo.new()
+		if info.label.is_empty():
+			info.label = shortcode
+		var id: int = ids[shortcode]
+		collapsed += raw.substr(from, found.get_start() - from) + String.chr(_ID_FIRST + id) \
+				+ String.chr(_PAD).repeat(_get_pad_count(id, info, font, font_size))
+		from = found.get_end()
+	return collapsed + raw.substr(from)
+
+
+func _font() -> Font:
+	return edit.get_theme_font("font")
+
+
+func _font_size() -> int:
+	return edit.get_theme_font_size("font_size")
 
 
 # Pads after id's character that make its run hold the chip.
-func _get_pad_count(id: int, info: DialogicChipInfo) -> int:
-	var pad_width := maxf(_get_advance(String.chr(_PAD)), 1.0)
-	var needed := ceilf(_get_chip_width(info)) - _get_advance(String.chr(_ID_FIRST + id))
+static func _get_pad_count(id: int, info: DialogicChipInfo, font: Font, font_size: int) -> int:
+	var pad_width := maxf(_get_advance(String.chr(_PAD), font, font_size), 1.0)
+	var needed := ceilf(_get_chip_width(info, font, font_size)) - _get_advance(String.chr(_ID_FIRST + id), font, font_size)
 	return maxi(ceili(needed / pad_width), 0)
 
 
-# text's width in the edit's font, summed from its glyphs: every whole-text width the text server
-# reports is rounded up.
-func _get_advance(text: String) -> float:
+# text's width in font, summed from its glyphs: every whole-text width the text server reports is
+# rounded up.
+static func _get_advance(text: String, font: Font, font_size: int) -> float:
 	var line := TextLine.new()
-	line.add_string(text, edit.get_theme_font("font"), edit.get_theme_font_size("font_size"))
+	line.add_string(text, font, font_size)
 	var advance := 0.0
 	for glyph in TextServerManager.get_primary_interface().shaped_text_get_glyphs(line.get_rid()):
 		advance += glyph["advance"] * glyph["repeat"]
@@ -330,24 +365,24 @@ func _get_advance(text: String) -> float:
 
 # The chip's content, which _get_chip_width() measures and _draw_chip() draws: the label shaped
 # in the edit's font, and the icon's side (0 without one). Both read the label's rounded-up size.
-func _shape_label(info: DialogicChipInfo) -> TextLine:
+static func _shape_label(info: DialogicChipInfo, font: Font, font_size: int) -> TextLine:
 	var label := TextLine.new()
-	label.add_string(info.label, edit.get_theme_font("font"), edit.get_theme_font_size("font_size"))
+	label.add_string(info.label, font, font_size)
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	return label
 
 
-func _get_icon_side(info: DialogicChipInfo) -> float:
-	return edit.get_theme_font("font").get_height(edit.get_theme_font_size("font_size")) if info.icon else 0.0
+static func _get_icon_side(info: DialogicChipInfo, font: Font, font_size: int) -> float:
+	return font.get_height(font_size) if info.icon else 0.0
 
 
-func _get_content_width(info: DialogicChipInfo, label: TextLine) -> float:
-	var icon_side := _get_icon_side(info)
+static func _get_content_width(info: DialogicChipInfo, label: TextLine, font: Font, font_size: int) -> float:
+	var icon_side := _get_icon_side(info, font, font_size)
 	return label.get_size().x + (icon_side + CHIP_PADDING * DialogicUtil.get_editor_scale() if icon_side > 0.0 else 0.0)
 
 
-func _get_chip_width(info: DialogicChipInfo) -> float:
-	return _get_content_width(info, _shape_label(info)) + 2.0 * CHIP_PADDING * DialogicUtil.get_editor_scale()
+static func _get_chip_width(info: DialogicChipInfo, font: Font, font_size: int) -> float:
+	return _get_content_width(info, _shape_label(info, font, font_size), font, font_size) + 2.0 * CHIP_PADDING * DialogicUtil.get_editor_scale()
 
 #endregion
 
@@ -827,11 +862,11 @@ func _draw_chip(rect: Rect2, info: DialogicChipInfo, selected: bool) -> void:
 
 	# Centred in the run, which rounds up to whole pads; a run narrower than the content (a font
 	# change since it was made) trims the label rather than spilling over the neighbouring text.
-	var label := _shape_label(info)
+	var label := _shape_label(info, _font(), _font_size())
 	var padding := CHIP_PADDING * scale
-	var x := rect.position.x + maxf((rect.size.x - _get_content_width(info, label)) / 2.0, padding)
+	var x := rect.position.x + maxf((rect.size.x - _get_content_width(info, label, _font(), _font_size())) / 2.0, padding)
 	var text_color := Color(1, 1, 1, PLANNED_ALPHA if info.is_planned else 0.95)
-	var icon_side := _get_icon_side(info)
+	var icon_side := _get_icon_side(info, _font(), _font_size())
 	if icon_side > 0.0:
 		_overlay.draw_texture_rect(info.icon, Rect2(x, rect.get_center().y - icon_side / 2.0, icon_side, icon_side), false, text_color)
 		x += icon_side + padding
