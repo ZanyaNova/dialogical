@@ -214,6 +214,8 @@ func _add_timeline_action_buttons() -> void:
 			toolbar_row.move_child(button, play_timeline_button.get_index() + 1 + after_play_count)
 			after_play_count += 1
 		button.pressed.connect(_run_timeline_action.bind(action))
+		if action.status.is_valid():
+			button.mouse_entered.connect(_update_action_tooltip.bind(button, action, tooltip))
 		timeline_action_buttons.append(button)
 
 
@@ -242,7 +244,16 @@ func _run_timeline_action(action: DialogicTimelineAction) -> void:
 		return
 	var selected_event_index := get_selected_event_index()
 	_save()
-	await action.run.call(current_resource, selected_event_index)
+	var timeline := current_resource
+	await action.run.call(timeline, selected_event_index)
+	if action.changes_timeline and current_resource == timeline:
+		_open_resource(timeline)
+
+
+func _update_action_tooltip(button: Button, action: DialogicTimelineAction, tooltip: String) -> void:
+	var status: String = action.status.call(current_resource) if current_resource else ""
+	button.tooltip_text = tooltip if status.is_empty() else "%s
+%s" % [tooltip, status]
 
 
 ## The event "play from here" starts at in the active editor: the topmost selected event in

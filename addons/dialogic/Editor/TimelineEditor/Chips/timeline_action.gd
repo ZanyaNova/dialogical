@@ -19,6 +19,11 @@ var icon_color := Color.WHITE
 var run: Callable
 ## Where the button sits: START is the leftmost toolbar button, AFTER_PLAY is right of the play button.
 var placement := Placement.AFTER_PLAY
+## Optional; called with the open DialogicTimeline as the pointer enters the button. A
+## non-empty String it returns is added to the tooltip, such as how much work is waiting.
+var status: Callable
+## When true, the editor reloads the timeline after run, since run rewrote its events.
+var changes_timeline := false
 
 
 func _init(action_label: String, action_run: Callable, action_tooltip := "", action_icon: Texture2D = null, action_icon_color := Color.WHITE) -> void:
