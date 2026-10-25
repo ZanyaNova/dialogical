@@ -77,11 +77,12 @@ class Row:
 		return true
 
 	# Everything that changes how the row's entry is laid out; a collapsed branch draws an icon per
-	# contained event. An end row also shows the row after it (a condition's end offers Else only
+	# contained event, and an opener shows its chevron only once its end is built. An end row also shows the row after it (a condition's end offers Else only
 	# when no Elif or Else follows).
 	func _signature(next: Row) -> Array:
 		return [depth, hidden, filter, parent, group_starter, group_members, group_folded,
-				collapsed, contained_events.duplicate(), next.event if next and is_end() else null]
+				collapsed, contained_events.duplicate(), end != null and end.entry != null,
+				next.event if next and is_end() else null]
 
 	# Rows link to each other in cycles; a row leaving the model drops its links so it can free.
 	func _clear_links() -> void:
@@ -135,6 +136,20 @@ func insert_events(at: int, events: Array[DialogicEvent], close_branches := fals
 	return added
 
 
+## Inserts events at their final indexes, {index: event}, in one rebuild; returns their rows in
+## index order.
+func insert_events_at(indexed: Dictionary[int, DialogicEvent]) -> Array[Row]:
+	var indexes := indexed.keys()
+	indexes.sort()
+	var order := rows.duplicate()
+	var added: Array[Row] = []
+	for index: int in indexes:
+		added.append(Row.new(indexed[index]))
+		order.insert(index, added[-1])
+	set_order(order)
+	return added
+
+
 ## Removes the rows and rebuilds.
 func remove_rows(removed: Array[Row]) -> void:
 	var removed_set := {}
@@ -149,7 +164,7 @@ func remove_rows(removed: Array[Row]) -> void:
 
 ## Moves rows by index, moves mapping {from: to}: every moved row leaves first, then each goes in at
 ## its target in from order. A target past its row's old index counts the moved rows before it.
-func move_rows(moves: Dictionary) -> void:
+func move_rows(moves: Dictionary) -> Array[Row]:
 	var from_indexes := moves.keys()
 	from_indexes.sort()
 	var order := rows.duplicate()
@@ -165,6 +180,7 @@ func move_rows(moves: Dictionary) -> void:
 	for i in moved.size():
 		order.insert(targets[i], moved[i])
 	set_order(order)
+	return moved
 
 
 ## Replaces the timeline order and rebuilds. Rows not in order leave the model.

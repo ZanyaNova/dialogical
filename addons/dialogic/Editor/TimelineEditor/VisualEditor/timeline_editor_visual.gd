@@ -135,6 +135,8 @@ func load_timeline(resource:DialogicTimeline) -> void:
 	_indented_events.clear()
 
 	clear_timeline_nodes()
+	# Undo steps name rows by index, which only hold for the timeline they were made in.
+	TimelineUndoRedo.clear_history()
 
 	if resource.events.size() != 0:
 		await resource.process()
@@ -184,7 +186,9 @@ func load_batch(data:Array) -> void:
 	if current_batch:
 		var current_batch_items: Array = current_batch
 		for row: DialogicTimelineRowModel.Row in current_batch_items:
-			_build_entry(row)
+			# An edit during loading builds every row at once, and may remove rows still queued.
+			if row.entry == null and _row_model.get_row(row.event) == row:
+				_build_entry(row)
 	batch_loaded.emit()
 
 
@@ -554,7 +558,8 @@ func _insert_event(event_resource: DialogicEvent, with_end: bool, at_index: int,
 
 
 # Makes %Timeline's children the model's rows in order: frees entries whose rows left, builds
-# missing ones, and moves the rest into place.
+# missing ones, re-adds detached ones, and moves the rest into place. Moving one entry shifts every
+# child between, so a move detaches its entries first (see move_events_by_indexes()).
 func _sync_entries() -> void:
 	for entry: DialogicTimelineEntry in %Timeline.get_children():
 		if entry.row == null or _row_model.get_row(entry.resource) != entry.row:
@@ -564,6 +569,9 @@ func _sync_entries() -> void:
 	for row in _row_model.rows:
 		if row.entry == null:
 			_build_entry(row)
+		elif row.entry.get_parent() == null:
+			%Timeline.add_child(row.entry)
+			%Timeline.move_child(row.entry, row.index)
 		elif %Timeline.get_child(row.index) != row.entry:
 			%Timeline.move_child(row.entry, row.index)
 
@@ -676,7 +684,7 @@ func add_events_indexed(indexed_events:Dictionary) -> void:
 	indexes.sort()
 
 	deselect_all_items()
-	var rows: Array[DialogicTimelineRowModel.Row] = []
+	var events_by_index: Dictionary[int, DialogicEvent] = {}
 	for event_idx in indexes:
 		# first get a new resource from the text version
 		var event_resource: DialogicEvent
@@ -687,7 +695,8 @@ func add_events_indexed(indexed_events:Dictionary) -> void:
 
 		event_resource._load_from_string(indexed_events[event_idx])
 		# An end marker's suffix names its branch; the model pairs by position, which matches it.
-		rows.append_array(_row_model.insert_events(event_idx, [event_resource]))
+		events_by_index[event_idx] = event_resource
+	var rows := _row_model.insert_events_at(events_by_index)
 
 	_sync_entries()
 	var events := []
@@ -1072,7 +1081,9 @@ func _with_branch_contents(blocks:Array) -> Array:
 
 
 func move_events_by_indexes(index_dict:Dictionary) -> void:
-	_row_model.move_rows(index_dict)
+	# Detached and re-added in index order, the rest never shift one by one.
+	for row in _row_model.move_rows(index_dict):
+		%Timeline.remove_child(row.entry)
 	_sync_entries()
 	indent_events()
 	visual_update_selection()
