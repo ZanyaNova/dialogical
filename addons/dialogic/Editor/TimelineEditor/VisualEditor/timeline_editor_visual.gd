@@ -69,7 +69,7 @@ var _load_generation := 0
 ################################################################################
 var selected_items: Array = []
 ## The rows' tree state: nesting, groups, collapses, folds and the filter. Its order follows
-## %Timeline's children, synced by _sync_row_model().
+## The timeline's rows; %Timeline's children follow its order (see _sync_entries()).
 var _row_model := DialogicTimelineRowModel.new()
 var drag_allowed := false
 ## Where the left button went down on a block; a drag starts only once the mouse
@@ -87,7 +87,6 @@ func save_timeline() -> void:
 	if !is_inside_tree():
 		return
 	# A field edit changes its event's fingerprint; resave it even when nothing else is unsaved.
-	_sync_row_model()
 	_save_fold_state()
 
 	# return if resource is unchanged
@@ -96,11 +95,9 @@ func save_timeline() -> void:
 
 	# create a list of text versions of all the events with the right indent
 	var new_events := []
-	var indent := 0
-	for event in %Timeline.get_children():
-		if 'event_name' in event.resource:
-			event.resource.update_text_version()
-			new_events.append(event.resource)
+	for row in _row_model.rows:
+		row.event.update_text_version()
+		new_events.append(row.event)
 
 	if !timeline_editor.current_resource:
 		return
@@ -147,7 +144,10 @@ func load_timeline(resource:DialogicTimeline) -> void:
 		if resource.events.size() == 0:
 			return
 
-		var data := resource.events
+		var events: Array[DialogicEvent] = []
+		events.assign(resource.events)
+		_row_model.load_events(events)
+		var data := _row_model.rows
 		var page := 1
 		var batch_size := 10
 		_batches = []
@@ -178,21 +178,13 @@ func batch_events(array: Array, size: int, batch_number: int) -> Array:
 	return array.slice((batch_number - 1) * size, batch_number * size)
 
 
-# a list of all events like choice and condition events (so they get connected to their end events)
-var opener_events_stack := []
-
 func load_batch(data:Array) -> void:
 	# Don't try to cast it to Array immedietly, as the item may have become null and will throw a useless error
 	var current_batch = _batches.pop_front()
 	if current_batch:
 		var current_batch_items: Array = current_batch
-		for i in current_batch_items:
-			if i is DialogicEndBranchEvent:
-				create_end_branch_event(%Timeline.get_child_count(), opener_events_stack.pop_back())
-			else:
-				var piece := add_event_node(i, %Timeline.get_child_count())
-				if i.can_contain_events:
-					opener_events_stack.push_back(piece)
+		for row: DialogicTimelineRowModel.Row in current_batch_items:
+			_build_entry(row)
 	batch_loaded.emit()
 
 
@@ -211,14 +203,8 @@ func _on_batch_loaded() -> void:
 	# This hides the progress bar again
 	timeline_editor.set_progress(1)
 
-	if opener_events_stack:
-		for ev in opener_events_stack:
-			if is_instance_valid(ev):
-				create_end_branch_event(%Timeline.get_child_count(), ev)
-
 	timeline_loaded.emit()
 
-	opener_events_stack = []
 	_restore_fold_state()
 	indent_events()
 	update_content_list()
@@ -388,7 +374,7 @@ func _on_content_item_clicked(label:String) -> void:
 			if event.resource.name == label:
 				selected_items = []
 				select_item(event)
-				scroll_to_piece(event.get_index())
+				scroll_to_piece(get_entry_index(event))
 				return
 
 
@@ -517,7 +503,7 @@ func _on_timeline_area_drag_completed(type:int, index:int, data:Variant) -> void
 		get_viewport().gui_cancel_drag()
 
 	elif type == %TimelineArea.DragTypes.EXISTING_EVENTS:
-		if not (len(data) == 1 and data[0].get_index()+1 == index):
+		if not (len(data) == 1 and get_entry_index(data[0])+1 == index):
 			move_blocks_to_index(data, index)
 
 	await get_tree().process_frame
@@ -545,73 +531,82 @@ func _get_block_under_mouse() -> DialogicEventBlock:
 ################################################################################
 # Adding an event to the timeline
 func add_event_node(event_resource:DialogicEvent, at_index:int = -1, auto_select: bool = false, indent: bool = false) -> Control:
-	if event_resource is DialogicEndBranchEvent:
-		return create_end_branch_event(at_index, %Timeline.get_child(0))
-
-	if event_resource['event_node_ready'] == false:
-		if event_resource['event_node_as_text'] != "":
-			event_resource._load_from_string(event_resource['event_node_as_text'])
-
-	var block: DialogicEventBlock = event_node.instantiate()
-	block.resource = event_resource
-	block.settings = settings
-	block.timeline_area = %TimelineArea
-	block.visual_editor = self
-	block.select_requested.connect(select_item.bind(false))
-	block.chip_context_source = get_chip_context.bind(block)
-	block.chip_applied.connect(_on_chip_applied.bind(block))
-	block.content_changed.connect(_refresh_fresh_prefill.bind(block))
-	block.chip_context_changed.connect(_queue_chip_refit.bind(block))
-	event_resource.editor_node = block
-	event_resource._enter_visual_editor(timeline_editor)
-	block.content_changed.connect(something_changed)
-
-	if event_resource.event_name == "Label":
-		block.content_changed.connect(update_content_list)
-	if event_resource.event_name == "Audio":
-		block.content_changed.connect(update_content_list)
-	if at_index == -1:
-		if len(selected_items) != 0:
-			selected_items[0].add_sibling(block)
-		else:
-			%Timeline.add_child(block)
-	else:
-		%Timeline.add_child(block)
-		%Timeline.move_child(block, at_index)
-
-	block.gui_input.connect(_on_event_block_gui_input.bind(block))
-
-	# Building editing part
-	block.build_editor()
-
-	if auto_select:
-		select_item(block, false)
-
-	# Indent on create
-	if indent:
-		indent_events()
-
-	return block
-
-
-func create_end_branch_event(at_index:int, parent_node:Node) -> Node:
-	var end_branch_event: Control = load("res://addons/dialogic/Editor/Events/BranchEnd.tscn").instantiate()
-	end_branch_event.resource = DialogicEndBranchEvent.new()
-	end_branch_event.gui_input.connect(_on_event_block_gui_input.bind(end_branch_event))
-	parent_node.end_node = end_branch_event
-	end_branch_event.parent_node = parent_node
-	end_branch_event.visual_editor = self
-	%Timeline.add_child(end_branch_event)
-	%Timeline.move_child(end_branch_event, at_index)
-	# Added after the marker is placed, so the control's first refresh() sees its neighbours.
-	end_branch_event.add_end_control(parent_node.resource._get_end_branch_control())
-	return end_branch_event
+	return _insert_event(event_resource, false, at_index, auto_select, indent)
 
 
 # combination of the above that establishes the correct connection between the event and it's end branch
 func add_event_with_end_branch(resource, at_index:int=-1, auto_select:bool = false, indent:bool = false) -> void:
-	var event := add_event_node(resource, at_index, auto_select, indent)
-	create_end_branch_event(at_index+1, event)
+	_insert_event(resource, true, at_index, auto_select, indent)
+
+
+# Inserts a row for event_resource (and with_end, a new end row after it) at at_index, or after the
+# first selected entry for -1, then builds its entries. Returns the event's entry.
+func _insert_event(event_resource: DialogicEvent, with_end: bool, at_index: int, auto_select: bool, indent: bool) -> DialogicTimelineEntry:
+	if at_index == -1:
+		at_index = get_entry_index(selected_items[0]) + 1 if selected_items else _row_model.rows.size()
+	var row: DialogicTimelineRowModel.Row = _row_model.insert_events(at_index, [event_resource], with_end)[0]
+	_sync_entries()
+	if auto_select:
+		select_item(row.entry, false)
+	if indent:
+		indent_events()
+	return row.entry
+
+
+# Makes %Timeline's children the model's rows in order: frees entries whose rows left, builds
+# missing ones, and moves the rest into place.
+func _sync_entries() -> void:
+	for entry: DialogicTimelineEntry in %Timeline.get_children():
+		if entry.row == null or _row_model.get_row(entry.resource) != entry.row:
+			selected_items.erase(entry)
+			%Timeline.remove_child(entry)
+			entry.queue_free()
+	for row in _row_model.rows:
+		if row.entry == null:
+			_build_entry(row)
+		elif %Timeline.get_child(row.index) != row.entry:
+			%Timeline.move_child(row.entry, row.index)
+
+
+# Builds row's entry, an event block or an end marker bound to the row, and places it at its index.
+func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
+	var event_resource := row.event
+	var entry: DialogicTimelineEntry
+	if row.is_end():
+		var end: DialogicBranchEndBlock = load("res://addons/dialogic/Editor/Events/BranchEnd.tscn").instantiate()
+		end.visual_editor = self
+		entry = end
+	else:
+		if event_resource['event_node_ready'] == false:
+			if event_resource['event_node_as_text'] != "":
+				event_resource._load_from_string(event_resource['event_node_as_text'])
+		var block: DialogicEventBlock = event_node.instantiate()
+		block.settings = settings
+		block.timeline_area = %TimelineArea
+		block.visual_editor = self
+		block.select_requested.connect(select_item.bind(false))
+		block.chip_context_source = get_chip_context.bind(block)
+		block.chip_applied.connect(_on_chip_applied.bind(block))
+		block.content_changed.connect(_refresh_fresh_prefill.bind(block))
+		block.chip_context_changed.connect(_queue_chip_refit.bind(block))
+		event_resource.editor_node = block
+		event_resource._enter_visual_editor(timeline_editor)
+		block.content_changed.connect(something_changed)
+		if event_resource.event_name == "Label" or event_resource.event_name == "Audio":
+			block.content_changed.connect(update_content_list)
+		entry = block
+	entry.resource = event_resource
+	entry.row = row
+	row.entry = entry
+	%Timeline.add_child(entry)
+	%Timeline.move_child(entry, row.index)
+	entry.gui_input.connect(_on_event_block_gui_input.bind(entry))
+	if entry is DialogicEventBlock:
+		(entry as DialogicEventBlock).build_editor()
+	elif row.opener:
+		# Added once the marker is placed, so the control's first refresh() sees its neighbours.
+		(entry as DialogicBranchEndBlock).add_end_control(row.opener.event._get_end_branch_control())
+	return entry
 
 
 ## Adds an event (either single nodes or with end branches) to the timeline with UndoRedo support
@@ -643,17 +638,17 @@ func get_events_indexed(events:Array) -> Dictionary:
 		if event.resource is DialogicEndBranchEvent:
 			continue
 
-		indexed_dict[event.get_index()] = event.resource._store_as_string()
+		indexed_dict[get_entry_index(event)] = event.resource._store_as_string()
 
 		# store an end branch if it is selected or connected to a selected event
 		if 'end_node' in event and event.end_node:
 			event = event.end_node
-			indexed_dict[event.get_index()] = event.resource._store_as_string()
+			indexed_dict[get_entry_index(event)] = event.resource._store_as_string()
 		elif event.resource is DialogicEndBranchEvent:
 			if event.parent_node in events: # add local index
-				indexed_dict[event.get_index()] += str(events.find(event.parent_node))
+				indexed_dict[get_entry_index(event)] += str(events.find(event.parent_node))
 			else: # add global index
-				indexed_dict[event.get_index()] += '#'+str(event.parent_node.get_index())
+				indexed_dict[get_entry_index(event)] += '#'+str(get_entry_index(event.parent_node))
 	return indexed_dict
 
 
@@ -662,7 +657,7 @@ func get_events_at_index_indexed(index:int, amount:int) -> Dictionary:
 	var events := []
 
 	for i in range(amount):
-		events.append(%Timeline.get_child(index+i))
+		events.append(_row_model.rows[index+i].entry)
 
 	return get_events_indexed(events)
 
@@ -671,7 +666,7 @@ func get_events_at_index_indexed(index:int, amount:int) -> Dictionary:
 func select_events_indexed(indexed_events:Dictionary) -> void:
 	selected_items = []
 	for event_index in indexed_events.keys():
-		selected_items.append(%Timeline.get_child(event_index))
+		selected_items.append(_row_model.rows[event_index].entry)
 
 
 ## Adds events based on an indexed dictionary
@@ -680,7 +675,8 @@ func add_events_indexed(indexed_events:Dictionary) -> void:
 	var indexes := indexed_events.keys()
 	indexes.sort()
 
-	var events := []
+	deselect_all_items()
+	var rows: Array[DialogicTimelineRowModel.Row] = []
 	for event_idx in indexes:
 		# first get a new resource from the text version
 		var event_resource: DialogicEvent
@@ -690,20 +686,13 @@ func add_events_indexed(indexed_events:Dictionary) -> void:
 				break
 
 		event_resource._load_from_string(indexed_events[event_idx])
+		# An end marker's suffix names its branch; the model pairs by position, which matches it.
+		rows.append_array(_row_model.insert_events(event_idx, [event_resource]))
 
-		# now create the visual block.
-		deselect_all_items()
-		if event_resource is DialogicEndBranchEvent:
-			var idx: String = indexed_events[event_idx].trim_prefix('<<END BRANCH>>')
-			if idx.begins_with('#'): # a global index
-				events.append(create_end_branch_event(%Timeline.get_child_count(), %Timeline.get_child(int(idx.trim_prefix('#')))))
-			else: # a local index (index in the added events list)
-				events.append(create_end_branch_event(%Timeline.get_child_count(), events[int(idx)]))
-			%Timeline.move_child(events[-1], event_idx)
-		else:
-			events.append(add_event_node(event_resource))
-			%Timeline.move_child(events[-1], event_idx)
-
+	_sync_entries()
+	var events := []
+	for row in rows:
+		events.append(row.entry)
 	selected_items = events
 	visual_update_selection()
 	indent_events()
@@ -715,16 +704,11 @@ func delete_events_indexed(indexed_events:Dictionary) -> void:
 	if indexed_events.is_empty():
 		return
 
-	var idx_shift := 0
-	for idx in indexed_events:
-		if 'end_node' in %Timeline.get_child(idx-idx_shift) and %Timeline.get_child(idx-idx_shift).end_node != null and is_instance_valid(%Timeline.get_child(idx-idx_shift).end_node):
-			%Timeline.get_child(idx-idx_shift).end_node.parent_node = null
-		if %Timeline.get_child(idx-idx_shift) != null and is_instance_valid(%Timeline.get_child(idx-idx_shift)):
-			if %Timeline.get_child(idx-idx_shift) in selected_items:
-				selected_items.erase(%Timeline.get_child(idx-idx_shift))
-			%Timeline.get_child(idx-idx_shift).queue_free()
-			%Timeline.get_child(idx-idx_shift).get_parent().remove_child(%Timeline.get_child(idx-idx_shift))
-			idx_shift += 1
+	var rows: Array[DialogicTimelineRowModel.Row] = []
+	for idx: int in indexed_events:
+		rows.append(_row_model.rows[idx])
+	_row_model.remove_rows(rows)
+	_sync_entries()
 
 	indent_events()
 	something_changed()
@@ -732,7 +716,7 @@ func delete_events_indexed(indexed_events:Dictionary) -> void:
 
 func delete_selected_events() -> void:
 	# try to find which item to select afterwards
-	var next_node := %Timeline.get_child(mini(%Timeline.get_child_count() - 1, selected_items[-1].get_index() + 1))
+	var next_node := %Timeline.get_child(mini(%Timeline.get_child_count() - 1, get_entry_index(selected_items[-1]) + 1))
 	if _is_item_selected(next_node):
 		next_node = null
 
@@ -766,7 +750,7 @@ func copy_selected_events() -> void:
 			if item.parent_node in selected_items: # add local index
 				event_copy_array[-1] += str(selected_items.find(item.parent_node))
 			else: # add global index
-				event_copy_array[-1] += '#'+str(item.parent_node.get_index())
+				event_copy_array[-1] += '#'+str(get_entry_index(item.parent_node))
 
 	DisplayServer.clipboard_set(var_to_str({
 			"events":event_copy_array,
@@ -821,8 +805,8 @@ func select_item(item: Node, multi_possible:bool = true) -> void:
 		if len(selected_items) == 0:
 			selected_items = [item]
 		else:
-			var index: int = selected_items[-1].get_index()
-			var goal_idx := item.get_index()
+			var index: int = get_entry_index(selected_items[-1])
+			var goal_idx := get_entry_index(item)
 			while true:
 				if index < goal_idx: index += 1
 				else: index -= 1
@@ -889,7 +873,7 @@ func sort_selection() -> void:
 
 ## Compares two event blocks based on their position in the timeline
 func custom_sort_selection(item1, item2) -> bool:
-	return item1.get_index() < item2.get_index()
+	return get_entry_index(item1) < get_entry_index(item2)
 
 
 func select_all_items() -> void:
@@ -933,9 +917,9 @@ func _add_event_button_pressed(event_resource:DialogicEvent, force_resource := f
 	if selected_items and event_resource is DialogicChoiceEvent and selected_items[-1].resource is DialogicChoiceEvent:
 		selected_choice = selected_items[-1]
 	if selected_choice and selected_choice.end_node:
-		at_index = selected_choice.get_index() + 1 if nested else selected_choice.end_node.get_index() + 1
+		at_index = get_entry_index(selected_choice) + 1 if nested else get_entry_index(selected_choice.end_node) + 1
 	elif selected_items:
-		at_index = selected_items[-1].get_index()+1
+		at_index = get_entry_index(selected_items[-1])+1
 	else:
 		at_index = %Timeline.get_child_count()
 
@@ -981,16 +965,19 @@ func _reveal_block(block: DialogicEventBlock) -> void:
 #region BLOCK GETTERS
 ################################################################################
 
-func get_block_above(block:Node) -> Node:
-	if block.get_index() > 0:
-		return %Timeline.get_child(block.get_index() - 1)
-	return null
+## The entry's position in the timeline: its row's index.
+func get_entry_index(entry: DialogicTimelineEntry) -> int:
+	return entry.row.index
 
 
-func get_block_below(block:Node) -> Node:
-	if block.get_index() < %Timeline.get_child_count() - 1:
-		return %Timeline.get_child(block.get_index() + 1)
-	return null
+func get_block_above(block: DialogicTimelineEntry) -> DialogicTimelineEntry:
+	var index := get_entry_index(block)
+	return _row_model.rows[index - 1].entry if index > 0 else null
+
+
+func get_block_below(block: DialogicTimelineEntry) -> DialogicTimelineEntry:
+	var index := get_entry_index(block)
+	return _row_model.rows[index + 1].entry if index + 1 < _row_model.rows.size() else null
 #endregion
 
 
@@ -1001,8 +988,8 @@ func get_block_below(block:Node) -> Node:
 func move_blocks_to_index(moved:Array, index:int):
 	var blocks := _with_branch_contents(moved)
 	# A contiguous run (e.g. a group) dropped inside itself would tear it apart.
-	var first_index: int = blocks[0].get_index()
-	var last_index: int = blocks[-1].get_index()
+	var first_index: int = get_entry_index(blocks[0])
+	var last_index: int = get_entry_index(blocks[-1])
 	if last_index - first_index + 1 == blocks.size() and index > first_index and index <= last_index:
 		return
 	# the amount of events that were BEFORE the new index (thus shifting the index)
@@ -1010,21 +997,21 @@ func move_blocks_to_index(moved:Array, index:int):
 	for event in blocks:
 		if event.resource is DialogicEndBranchEvent:
 			if !event.parent_node in blocks:
-				if index <= event.parent_node.get_index():
+				if index <= get_entry_index(event.parent_node):
 					return
 		elif event is DialogicEventBlock and event.end_node:
 			# A branch can't be dropped inside its own contents.
-			if index > event.get_index() and index <= event.end_node.get_index():
+			if index > get_entry_index(event) and index <= get_entry_index(event.end_node):
 				return
-		index_shift += int(event.get_index() < index)
+		index_shift += int(get_entry_index(event) < index)
 
 	var do_indexes := {}
 	var undo_indexes := {}
 
 	var event_count := 0
 	for event in blocks:
-		do_indexes[event.get_index()] = index + event_count
-		undo_indexes[index -index_shift+event_count] = event.get_index()+index_shift*int(index < event.get_index())#+int((index -index_shift+event_count) < event.get_index())
+		do_indexes[get_entry_index(event)] = index + event_count
+		undo_indexes[index -index_shift+event_count] = get_entry_index(event)+index_shift*int(index < get_entry_index(event))#+int((index -index_shift+event_count) < get_entry_index(event))
 		event_count += 1
 
 	# complex check to avoid tangling conditions & choices
@@ -1034,29 +1021,29 @@ func move_blocks_to_index(moved:Array, index:int):
 				continue
 
 		if event.resource is DialogicEndBranchEvent:
-			if !event.parent_node or event.parent_node.get_index() in do_indexes:
+			if !event.parent_node or get_entry_index(event.parent_node) in do_indexes:
 				continue
 		elif event.resource.can_contain_events:
-			if !event.end_node or event.end_node.get_index() in do_indexes:
+			if !event.end_node or get_entry_index(event.end_node) in do_indexes:
 				continue
 
 		var check_from := 0
 		var check_to := 0
 
 		if event.resource is DialogicEndBranchEvent:
-			check_from = event.parent_node.get_index()+1
+			check_from = get_entry_index(event.parent_node)+1
 			check_to = index
 		else:
 			check_from = index
-			check_to = event.end_node.get_index()
+			check_to = get_entry_index(event.end_node)
 
 		for c_idx in range(check_from, check_to):
 			if c_idx in do_indexes:
 				continue
 			var c_event := %Timeline.get_child(c_idx)
-			if c_event.resource is DialogicEndBranchEvent and c_event.parent_node.get_index() < check_from:
+			if c_event.resource is DialogicEndBranchEvent and get_entry_index(c_event.parent_node) < check_from:
 				return
-			if c_event.resource.can_contain_events and c_event.end_node.get_index() > check_to:
+			if c_event.resource.can_contain_events and get_entry_index(c_event.end_node) > check_to:
 				return
 
 	TimelineUndoRedo.create_action('[D] Move events.')
@@ -1076,7 +1063,7 @@ func _with_branch_contents(blocks:Array) -> Array:
 		elif event is DialogicEventBlock and event.end_node:
 			last = event.end_node
 		if last:
-			for idx in range(event.get_index() + 1, last.get_index() + 1):
+			for idx in range(get_entry_index(event) + 1, get_entry_index(last) + 1):
 				var contained := %Timeline.get_child(idx)
 				if not contained in result:
 					result.append(contained)
@@ -1085,22 +1072,8 @@ func _with_branch_contents(blocks:Array) -> Array:
 
 
 func move_events_by_indexes(index_dict:Dictionary) -> void:
-	var sorted_indexes := index_dict.keys()
-	sorted_indexes.sort()
-
-	var evts := {}
-	var count := 0
-	for idx in sorted_indexes:
-		evts[idx] =%Timeline.get_child(idx-count)
-		%Timeline.remove_child(%Timeline.get_child(idx-count))
-		count += 1
-		if idx < index_dict[idx]:
-			index_dict[idx] -= len(sorted_indexes.filter(func(x):return x<=index_dict[idx]-count-1))
-
-	for idx in sorted_indexes:
-		%Timeline.add_child(evts[idx])
-		%Timeline.move_child(evts[idx], index_dict[idx])
-
+	_row_model.move_rows(index_dict)
+	_sync_entries()
 	indent_events()
 	visual_update_selection()
 	something_changed()
@@ -1116,17 +1089,17 @@ func offset_blocks_by_index(blocks:Array, offset:int):
 	for event in blocks:
 		if event.resource is DialogicEndBranchEvent:
 			if !event.parent_node in blocks:
-				if event.get_index()+offset+int(offset>0) <= event.parent_node.get_index():
+				if get_entry_index(event)+offset+int(offset>0) <= get_entry_index(event.parent_node):
 					continue
 		if "end_node" in event and event.end_node:
 			if !event.end_node in blocks:
-				if event.get_index()+offset+int(offset>0) > event.end_node.get_index():
-					if event.end_node.get_index() == event.get_index()+1:
+				if get_entry_index(event)+offset+int(offset>0) > get_entry_index(event.end_node):
+					if get_entry_index(event.end_node) == get_entry_index(event)+1:
 						blocks.append(event.end_node)
 					else:
 						return
-		do_indexes[event.get_index()] = event.get_index()+offset+int(offset>0)
-		undo_indexes[event.get_index()+offset] = event.get_index()+int(offset<0)
+		do_indexes[get_entry_index(event)] = get_entry_index(event)+offset+int(offset>0)
+		undo_indexes[get_entry_index(event)+offset] = get_entry_index(event)+int(offset<0)
 
 
 	TimelineUndoRedo.create_action("[D] Move events.")
@@ -1150,7 +1123,7 @@ func scroll_to_piece(piece_index:int) -> void:
 ## Lays out every entry from the row model: indent, visibility, groups and the filter. Only
 ## entries whose row changed are touched.
 func indent_events() -> void:
-	_sync_row_model()
+	_row_model.rebuild()
 	_save_fold_state()
 	_refit_after_structural_change()
 	_apply_filter()
@@ -1168,31 +1141,16 @@ func indent_events() -> void:
 		else:
 			(entry as DialogicBranchEndBlock).parent_node_changed()
 		entry.set_indent.call_deferred(row.depth)
-	# A starter's bar summarizes its members, whose text may have changed without their rows.
+	# A starter's bar summarizes its members, whose text may have changed without their rows. While
+	# loading, a run not built through its end waits for a later pass.
 	for row in _row_model.rows:
-		if row.is_group_starter():
+		if row.is_group_starter() and row.get_group_end().entry:
 			(row.entry as DialogicEventBlock).update_group_bar()
 
 	await get_tree().process_frame
 	await get_tree().process_frame
 	%TimelineArea.queue_redraw()
 	%StickyHeaders.refresh()
-
-
-# Gives each new entry a row and sets the model's order to %Timeline's children, then rebuilds it.
-# A block that collapsed before it had a row hands that over.
-func _sync_row_model() -> void:
-	var order: Array[DialogicTimelineRowModel.Row] = []
-	for entry: DialogicTimelineEntry in %Timeline.get_children():
-		if entry.row == null:
-			var row := DialogicTimelineRowModel.Row.new(entry.resource, entry)
-			var block := entry as DialogicEventBlock
-			if block:
-				row.collapsed = block.collapsed
-				row.group_folded = block.group_folded
-			entry.row = row
-		order.append(entry.row)
-	_row_model.set_order(order)
 
 
 ## Remembers collapsed content (branches, slim lines) and folded groups, per user and per
@@ -1236,8 +1194,6 @@ func _restore_fold_state() -> void:
 	_fold_state = saved if saved is Dictionary else {}
 	if _fold_state.is_empty():
 		return
-	# The last batches are built but not laid out yet.
-	_sync_row_model()
 	var indexes_by_fingerprint := {}
 	for row in _row_model.rows:
 		if row.entry is DialogicEventBlock:
@@ -1284,7 +1240,6 @@ func _get_saved_rows(entries: Variant, indexes_by_fingerprint: Dictionary) -> Ar
 ## Collapses or expands block's content (the chevron); with_siblings, also every block sharing its
 ## parent_block that collapses the same kind of content: branches with branches, lines with lines.
 func collapse_content(block: DialogicEventBlock, value: bool, with_siblings := false) -> void:
-	_sync_row_model()
 	block.restore_collapsed(value)
 	_mark_map_dirty(block)
 	if with_siblings:
@@ -1300,7 +1255,6 @@ func collapse_content(block: DialogicEventBlock, value: bool, with_siblings := f
 ## Folds or unfolds block's group (the pill's chevron); with_siblings, also every group whose
 ## starter shares its parent_block.
 func fold_group(block: DialogicEventBlock, folded: bool, with_siblings := false) -> void:
-	_sync_row_model()
 	block.row.group_folded = folded
 	_mark_map_dirty(block)
 	if with_siblings:
@@ -1313,7 +1267,6 @@ func fold_group(block: DialogicEventBlock, folded: bool, with_siblings := false)
 
 ## Collapse all and Expand all in the toolbar: every block's content and every group.
 func collapse_all(value: bool) -> void:
-	_sync_row_model()
 	for row in _row_model.rows:
 		var block := row.entry as DialogicEventBlock
 		if block == null:
@@ -1348,7 +1301,7 @@ func _on_event_popup_menu_id_pressed(id:int) -> void:
 		duplicate_selected()
 
 	elif id == 1:
-		play_from_here(%EventPopupMenu.current_event.get_index())
+		play_from_here(get_entry_index(%EventPopupMenu.current_event))
 
 	elif id == 2:
 		if not item.resource.help_page_path.is_empty():
@@ -1398,7 +1351,7 @@ func bind_voice(block: DialogicEventBlock, audio_path: String) -> void:
 	var reference := provider.bind_voice(block.resource, audio_path)
 	if reference.is_empty():
 		return
-	var index := block.get_index()
+	var index := get_entry_index(block)
 	TimelineUndoRedo.create_action("[D] Bind a voice.")
 	TimelineUndoRedo.add_do_method(_set_block_property.bind(index, "voice", reference))
 	TimelineUndoRedo.add_undo_method(_set_block_property.bind(index, "voice", block.resource.get("voice")))
@@ -1415,7 +1368,7 @@ func _set_block_property(index: int, property_name: String, value: Variant) -> v
 func play_from_here(index:=-1) -> void:
 	if index == -1:
 		if not selected_items.is_empty():
-			index = selected_items[0].get_index()
+			index = get_entry_index(selected_items[0])
 	timeline_editor.play_timeline(index)
 
 
@@ -1494,7 +1447,7 @@ func _apply_palette_collapsed() -> void:
 func duplicate_selected() -> void:
 	if len(selected_items) > 0:
 		var events := get_events_indexed(selected_items).values()
-		var at_index: int = selected_items[-1].get_index()+1
+		var at_index: int = get_entry_index(selected_items[-1])+1
 		TimelineUndoRedo.create_action("[D] Duplicate "+str(len(events))+" event(s).")
 		TimelineUndoRedo.add_do_method(add_events_at_index.bind(events, at_index))
 		TimelineUndoRedo.add_undo_method(delete_events_at_index.bind(at_index, len(events)))
@@ -1578,7 +1531,7 @@ func _input(event:InputEvent) -> void:
 
 		"Up": #select previous
 			if (len(selected_items) == 1):
-				var prev := maxi(0, selected_items[0].get_index() - 1)
+				var prev := maxi(0, get_entry_index(selected_items[0]) - 1)
 				var prev_node := %Timeline.get_child(prev)
 				if (prev_node != selected_items[0]):
 					selected_items = []
@@ -1587,7 +1540,7 @@ func _input(event:InputEvent) -> void:
 
 		"Down": #select next
 			if (len(selected_items) == 1):
-				var next := mini(%Timeline.get_child_count() - 1, selected_items[0].get_index() + 1)
+				var next := mini(%Timeline.get_child_count() - 1, get_entry_index(selected_items[0]) + 1)
 				var next_node := %Timeline.get_child(next)
 				if (next_node != selected_items[0]):
 					selected_items = []
@@ -1622,7 +1575,7 @@ func _input(event:InputEvent) -> void:
 			var events_list := get_clipboard_data()
 			var paste_position := 0
 			if selected_items:
-				paste_position = selected_items[-1].get_index()+1
+				paste_position = get_entry_index(selected_items[-1])+1
 			else:
 				paste_position = %Timeline.get_child_count()
 			if events_list:
@@ -1664,10 +1617,10 @@ func get_previous_character(double_previous := false) -> DialogicCharacter:
 	if idx == 0:
 		return null
 	if len(selected_items):
-		idx = selected_items[0].get_index()
+		idx = get_entry_index(selected_items[0])
 	var one_skipped := false
 	idx += 1
-	for i in range(selected_items[0].get_index()+1):
+	for i in range(get_entry_index(selected_items[0])+1):
 		idx -= 1
 		if !('resource' in %Timeline.get_child(idx) and 'character' in %Timeline.get_child(idx).resource):
 			continue
@@ -1839,7 +1792,7 @@ func _focus_text_end(field: DialogicVisualEditorFieldTextMultiline) -> void:
 # Refits the chips of block and every later row once this frame's edits are done: providers
 # describe a chip from its row and the rows before it (e.g. a beat names the last speaker).
 func _queue_chip_refit(block: DialogicEventBlock) -> void:
-	_queue_chip_refit_rows(block.get_index(), _REFIT_TO_END)
+	_queue_chip_refit_rows(get_entry_index(block), _REFIT_TO_END)
 
 
 func _queue_chip_refit_rows(from: int, to: int) -> void:
@@ -1906,7 +1859,7 @@ func _on_chip_applied(shortcode: String, property_name: String, block: DialogicE
 	if texts.is_empty():
 		return
 	var field := block.get_field_node(property_name) as DialogicVisualEditorFieldTextMultiline
-	var at_index := block.get_index()
+	var at_index := get_entry_index(block)
 	TimelineUndoRedo.create_action("[D] Add events before a cue.")
 	TimelineUndoRedo.add_do_method(add_events_at_index.bind(texts, at_index))
 	TimelineUndoRedo.add_do_method(_set_chip_text.bind(at_index + texts.size(), property_name, field.chips.get_raw_text()))
@@ -2007,7 +1960,7 @@ func get_next_search_position(navigate_up:= false, include_current := false) -> 
 
 	# Loop to the next event that where something was found
 	if not selected_items[0] in search_results:
-		var index: int = selected_items[0].get_index()
+		var index: int = get_entry_index(selected_items[0])
 		while not %Timeline.get_child(index) in search_results:
 			index = wrapi(index+1, 0, %Timeline.get_child_count()-1)
 		select_item(%Timeline.get_child(index), false)

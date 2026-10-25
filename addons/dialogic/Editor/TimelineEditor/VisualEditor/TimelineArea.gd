@@ -69,11 +69,11 @@ class DragOpenedSection:
 
 	## Whether the entry at index is the header or anything down to the last entry.
 	func spans(index: int) -> bool:
-		return index >= block.get_index() and index <= _get_last_entry().get_index()
+		return index >= block.row.index and index <= _get_last_entry().row.index
 
 	## Whether a drop at %Timeline index lands inside, below the header.
 	func holds_drop(index: int) -> bool:
-		return index > block.get_index() and index <= _get_last_entry().get_index()
+		return index > block.row.index and index <= _get_last_entry().row.index
 
 	func close() -> void:
 		if is_group:
@@ -283,11 +283,11 @@ func get_drop_hit(global_pos: Vector2) -> DropHit:
 static func get_drop_index(entry: DialogicTimelineEntry, lower_half: bool) -> int:
 	var block := entry as DialogicEventBlock
 	if block != null and block.is_group_folded():
-		return block.get_group_end().get_index() + 1 if lower_half else block.get_index()
+		return block.get_group_end().row.index + 1 if lower_half else block.row.index
 	var is_collapsed_branch := block != null and block.end_node != null and block.collapsed
 	if lower_half and not is_collapsed_branch:
-		return entry.get_index() + 1
-	return entry.get_index()
+		return entry.row.index + 1
+	return entry.row.index
 
 
 ## Hovering one target for DRAG_DWELL acts on it: a sticky row scrolls the timeline to its header,
@@ -329,7 +329,7 @@ func _opens_on_dwell(entry: DialogicTimelineEntry) -> bool:
 func _close_left_sections(hit: DropHit) -> void:
 	if hit == null:
 		return
-	var index := hit.entry.get_index()
+	var index := hit.entry.row.index
 	var closed := false
 	while not _drag_opened.is_empty() and not _drag_opened[-1].spans(index):
 		_drag_opened.pop_back().close()

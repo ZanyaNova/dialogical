@@ -4,7 +4,10 @@ extends DialogicTimelineEntry
 ## A scene shown at the end of events that contain other events
 
 # References
-var parent_node: DialogicEventBlock = null
+## The branch this marker closes, through its row.
+var parent_node: DialogicEventBlock:
+	get:
+		return row.opener.entry as DialogicEventBlock if row and row.opener else null
 var visual_editor: DialogicVisualTimelineEditor = null
 var end_control: DialogicEndBranchControl = null
 
@@ -64,6 +67,8 @@ func get_content_end_x() -> float:
 ## Called by the visual timeline editor if something was edited on the parent event block
 func parent_node_changed() -> void:
 	if parent_node and end_control:
+		# Moving the marker can pair it with another branch.
+		end_control.parent_resource = parent_node.resource
 		end_control.refresh()
 
 

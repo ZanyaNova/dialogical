@@ -2,9 +2,10 @@
 class_name DialogicTimelineRowModel
 extends RefCounted
 
-## The visual timeline's rows as data: their nesting, groups, and what collapses, folds and the
-## filter hide. Owned by DialogicVisualTimelineEditor, which sets the order and applies the rows
-## to the built entries. Never touches nodes, so it can be tested and run ahead of what is built.
+## The visual timeline's rows as data: their order, nesting, groups, and what collapses, folds and
+## the filter hide. Owned by DialogicVisualTimelineEditor, which edits the order here and builds
+## and places entries to follow it. Never touches nodes, so it can be tested and run ahead of what
+## is built.
 
 ## How the filter shows a row.
 enum Filter {
@@ -19,8 +20,8 @@ class Row:
 	extends RefCounted
 
 	var event: DialogicEvent
-	## The built row. Every row is built for now.
-	var entry: DialogicTimelineEntry
+	## The block built for the row, or null until it is built.
+	var entry: DialogicTimelineEntry = null
 	## Position in timeline order.
 	var index := -1
 	## Indent level the row is laid out at.
@@ -48,9 +49,8 @@ class Row:
 	# What this row looked like when take_changed_rows() last returned; see _signature().
 	var _taken_signature := []
 
-	func _init(row_event: DialogicEvent, row_entry: DialogicTimelineEntry) -> void:
+	func _init(row_event: DialogicEvent) -> void:
 		event = row_event
-		entry = row_entry
 
 	func is_group_starter() -> bool:
 		return group_starter == self
@@ -100,6 +100,71 @@ var _rows_by_event: Dictionary[DialogicEvent, Row] = {}
 
 func get_row(event: DialogicEvent) -> Row:
 	return _rows_by_event.get(event)
+
+
+## Replaces every row with one per event, in order. A branch the events leave open gets an end
+## row at the end.
+func load_events(events: Array[DialogicEvent]) -> void:
+	clear()
+	var order: Array[Row] = []
+	var open := 0
+	for event in events:
+		order.append(Row.new(event))
+		if event.can_contain_events:
+			open += 1
+		elif event is DialogicEndBranchEvent:
+			open = maxi(open - 1, 0)
+	for i in open:
+		order.append(Row.new(DialogicEndBranchEvent.new()))
+	set_order(order)
+
+
+## Inserts a row per event at index at, in order, and rebuilds; an end-branch event makes an end
+## row. With close_branches, each branch opener also gets a new end row right after it. Returns
+## the new rows in order.
+func insert_events(at: int, events: Array[DialogicEvent], close_branches := false) -> Array[Row]:
+	var added: Array[Row] = []
+	for event in events:
+		added.append(Row.new(event))
+		if close_branches and event.can_contain_events:
+			added.append(Row.new(DialogicEndBranchEvent.new()))
+	var order := rows.duplicate()
+	for i in added.size():
+		order.insert(at + i, added[i])
+	set_order(order)
+	return added
+
+
+## Removes the rows and rebuilds.
+func remove_rows(removed: Array[Row]) -> void:
+	var removed_set := {}
+	for row in removed:
+		removed_set[row] = true
+	var order: Array[Row] = []
+	for row in rows:
+		if not removed_set.has(row):
+			order.append(row)
+	set_order(order)
+
+
+## Moves rows by index, moves mapping {from: to}: every moved row leaves first, then each goes in at
+## its target in from order. A target past its row's old index counts the moved rows before it.
+func move_rows(moves: Dictionary) -> void:
+	var from_indexes := moves.keys()
+	from_indexes.sort()
+	var order := rows.duplicate()
+	var moved: Array[Row] = []
+	var targets: Array[int] = []
+	for from: int in from_indexes:
+		moved.append(order.pop_at(from - moved.size()))
+		var target: int = moves[from]
+		if from < target:
+			var count := moved.size()
+			target -= from_indexes.filter(func(x: int) -> bool: return x <= target - count - 1).size()
+		targets.append(target)
+	for i in moved.size():
+		order.insert(targets[i], moved[i])
+	set_order(order)
 
 
 ## Replaces the timeline order and rebuilds. Rows not in order leave the model.
@@ -229,12 +294,14 @@ func apply_filter(matches: Callable) -> void:
 			row.filter = Filter.CONTEXT
 
 
-## The rows whose layout changed since the last call (all of them on the first), for applying to
-## their entries.
+## The built rows whose layout changed since the last call (all of them on the first), for
+## applying to their entries. A row without an entry is skipped until it has one.
 func take_changed_rows() -> Array[Row]:
 	var changed: Array[Row] = []
 	for index in rows.size():
 		var row := rows[index]
+		if row.entry == null:
+			continue
 		var signature := row._signature(rows[index + 1] if index + 1 < rows.size() else null)
 		if signature != row._taken_signature:
 			row._taken_signature = signature

@@ -25,13 +25,10 @@ var timeline_area: DialogicTimelineArea = null
 ## Injected by the visual editor, which lays out collapses and folds. Null in previews and sticky
 ## copies, which collapse and fold only themselves.
 var visual_editor: DialogicVisualTimelineEditor = null
-# for choice and condition
-var end_node: DialogicBranchEndBlock = null:
+## On a branch (a choice, a condition): its end marker, through its row. Null without a row.
+var end_node: DialogicBranchEndBlock:
 	get:
-		return end_node
-	set(node):
-		end_node = node
-		_update_collapse_button()
+		return row.end.entry as DialogicBranchEndBlock if row and row.end else null
 
 
 ## FLAGS

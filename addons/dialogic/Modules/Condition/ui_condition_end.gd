@@ -38,6 +38,6 @@ func add_else() -> void:
 func _insert_below(condition_type: DialogicConditionEvent.ConditionTypes) -> void:
 	var resource := DialogicConditionEvent.new()
 	resource.condition_type = condition_type
-	visual_editor.add_event_undoable(resource, get_parent().get_index()+1)
+	visual_editor.add_event_undoable(resource, visual_editor.get_entry_index(get_parent()) + 1)
 	visual_editor.indent_events()
 	visual_editor.something_changed()

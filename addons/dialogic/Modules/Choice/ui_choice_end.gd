@@ -16,7 +16,7 @@ func refresh() -> void:
 func _on_add_choice_pressed() -> void:
 	var resource := DialogicChoiceEvent.new()
 	resource.created_by_button = true
-	visual_editor.add_event_undoable(resource, get_parent().get_index()+1)
+	visual_editor.add_event_undoable(resource, visual_editor.get_entry_index(get_parent()) + 1)
 	visual_editor.indent_events()
 	visual_editor.something_changed()
 	# Prevent focusing on future redos
