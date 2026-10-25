@@ -116,7 +116,9 @@ func _save() -> void:
 
 	ResourceSaver.save(current_resource, current_resource.resource_path)
 	current_resource_state = ResourceStates.SAVED
-	DialogicResourceUtil.update_directory("dch")
+	# Only a character made outside Dialogic's dialogs is unregistered; the scan walks all of res://.
+	if DialogicResourceUtil.get_unique_identifier_by_path(current_resource.resource_path).is_empty():
+		DialogicResourceUtil.update_directory("dch")
 
 
 ## Saves a new empty character to the given path

@@ -76,7 +76,9 @@ func save_timeline() -> void:
 
 	timeline_editor.current_resource.set_meta("timeline_not_saved", false)
 	timeline_editor.current_resource_state = DialogicEditor.ResourceStates.SAVED
-	DialogicResourceUtil.update_directory('dtl')
+	# Only a timeline made outside Dialogic's dialogs is unregistered; the scan walks all of res://.
+	if DialogicResourceUtil.get_unique_identifier_by_path(timeline_editor.current_resource.resource_path).is_empty():
+		DialogicResourceUtil.update_directory('dtl')
 
 
 func text_timeline_to_array(orig_text:String) -> Array:

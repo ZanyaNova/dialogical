@@ -6,6 +6,9 @@ static var event_cache: Array[DialogicEvent] = []
 static var channel_cache := {}
 
 static var special_resources := {}
+# Hash of each directory as project.godot last held it, by extension, so set_directory() rewrites
+# that file only when a directory really changed.
+static var _saved_directory_hashes: Dictionary[String, int] = {}
 
 
 static func update() -> void:
@@ -25,15 +28,17 @@ static func get_directory(extension:String) -> Dictionary:
 		return Engine.get_meta(extension+'_directory', {})
 
 	var directory: Dictionary = ProjectSettings.get_setting("dialogic/directories/"+extension+'_directory', {})
+	_saved_directory_hashes[extension] = directory.hash()
 	Engine.set_meta(extension+'_directory', directory)
 	return directory
 
 
 static func set_directory(extension:String, directory:Dictionary) -> void:
 	extension = extension.trim_prefix('.')
-	if Engine.is_editor_hint():
+	if Engine.is_editor_hint() and _saved_directory_hashes.get(extension) != directory.hash():
 		ProjectSettings.set_setting("dialogic/directories/"+extension+'_directory', directory)
 		ProjectSettings.save()
+		_saved_directory_hashes[extension] = directory.hash()
 	Engine.set_meta(extension+'_directory', directory)
 
 
