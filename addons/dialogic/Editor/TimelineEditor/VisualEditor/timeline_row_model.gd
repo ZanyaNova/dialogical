@@ -88,6 +88,20 @@ class Row:
 	func is_end() -> bool:
 		return event is DialogicEndBranchEvent
 
+	## Whether the chevron collapses contained events rather than a content body.
+	func collapses_branch() -> bool:
+		return end != null and not contained_events.is_empty()
+
+	## Whether the event's body holds content for the chevron to slim; see EventFields.has_content.
+	func has_content_body() -> bool:
+		return not is_end() and DialogicTimelineRowModel.get_event_fields(event).has_content
+
+	## Whether the chevron has anything to collapse: contained events, or a content body that shows
+	## (a line in the header has nothing to slim). DialogicEventBlock.can_collapse() reads this.
+	func can_collapse() -> bool:
+		return collapses_branch() or not is_end() and DialogicTimelineRowModel.get_event_fields(event) \
+				.shows_content(event, text_inline, is_group_starter())
+
 	## Height the row takes in the timeline: its block's when built, else predicted, else
 	## DialogicRowMetrics.ESTIMATED_ROW_HEIGHT; 0 hidden.
 	func get_height() -> float:
@@ -129,6 +143,79 @@ class Row:
 		group_members = []
 		_taken_signature = []
 		selected = false
+
+
+## An event script's editor fields as rows read them, parsed once per script: whether its body
+## holds content and when that content shows, and the visibility conditions DialogicRowMetrics
+## keys heights on. Blocks read the same answers, so a row and its block agree without one built.
+class EventFields:
+	extends RefCounted
+
+	## A body field holding content.
+	class ContentField:
+		extends RefCounted
+		## The line (inline_when_fits), which shows in the header instead while it fits there.
+		var is_line := false
+		var group_starter_only := false
+		## Its visibility condition, or null for none.
+		var condition: Expression = null
+
+	## Whether the body holds content: a line (inline_when_fits) or a field whose display_info has
+	## "content". The chevron shows and hides it; the other body fields are properties.
+	var has_content := false
+	## Every field's visibility condition, parsed, in editor order.
+	var conditions: Array[Expression] = []
+	var _content: Array[ContentField] = []
+
+	func _init(event: DialogicEvent) -> void:
+		for info: Dictionary in event.get_event_editor_info():
+			var condition: Expression = null
+			if not info.get("condition", "").is_empty():
+				condition = Expression.new()
+				condition.parse(info.condition)
+				conditions.append(condition)
+			var display_info: Dictionary = info.get("display_info", {})
+			var is_line: bool = display_info.get("inline_when_fits", false)
+			if info.get("location") != DialogicEvent.Location.BODY or not (is_line or display_info.get("content", false)):
+				continue
+			has_content = true
+			var field := ContentField.new()
+			field.is_line = is_line
+			field.group_starter_only = display_info.get("group_starter_only", false)
+			field.condition = condition
+			_content.append(field)
+
+	## Whether a content field of event shows: the line only while in the body, a group-starter-only
+	## field only on a starter, a conditioned one while its condition holds.
+	func shows_content(event: DialogicEvent, text_inline: bool, group_starter: bool) -> bool:
+		for field in _content:
+			if field.is_line and text_inline or field.group_starter_only and not group_starter:
+				continue
+			if field.condition == null or field.condition.execute([], event):
+				return true
+		return false
+
+	## Which of event's conditioned fields show, as bits in conditions order.
+	func get_shown_conditions(event: DialogicEvent) -> int:
+		var bits := 0
+		for i in conditions.size():
+			if conditions[i].execute([], event):
+				bits |= 1 << i
+		return bits
+
+
+# Per event script, its fields; editor info is fixed per script.
+static var _fields_by_script: Dictionary[Script, EventFields] = {}
+
+
+## event's fields as rows read them, parsed once per event script.
+static func get_event_fields(event: DialogicEvent) -> EventFields:
+	var script: Script = event.get_script()
+	var fields: EventFields = _fields_by_script.get(script)
+	if fields == null:
+		fields = EventFields.new(event)
+		_fields_by_script[script] = fields
+	return fields
 
 
 ## Every row in timeline order.

@@ -11,13 +11,11 @@ signal chip_applied(shortcode: String, property_name: String)
 ## A property outside the chip fields changed; chips here and on later rows may describe
 ## themselves differently now.
 signal chip_context_changed()
-## A click on this block's sticky copy, which stands in for it.
-signal select_requested(block: DialogicEventBlock)
 
 ## REFERENCES
 var editor_reference
-## The timeline block this block copies as a sticky row; null for timeline blocks.
-var mirror_of: DialogicEventBlock = null
+## The timeline row this block copies as a sticky row, built or not; null for timeline blocks.
+var mirror_of: DialogicTimelineRowModel.Row = null
 ## Injected by whoever creates the block, before it enters the tree; previews keep the defaults.
 var settings := DialogicVisualEditorSettings.new()
 ## Injected by the visual editor; a line's room ends at its visible right edge. Null in previews.
@@ -35,7 +33,8 @@ var end_node: DialogicBranchEndBlock:
 var body_was_build := false
 ## Whether any body field shows, content or property; the hierarchy line runs down a shown body.
 var has_any_enabled_body_content := false
-# Whether a content body field shows, and whether a property one does (see properties_open).
+# Whether a content body field shows (see DialogicTimelineRowModel.EventFields.shows_content()),
+# and whether a property one does (see properties_open).
 var _has_enabled_content := false
 var _was_group_starter := false
 var _has_enabled_properties := false
@@ -56,7 +55,9 @@ var collapsed: bool:
 var _own_collapsed := false
 ## Whether the body holds content: a line (inline_when_fits) or a field whose display_info has
 ## "content". The chevron shows and hides it; the other body fields are properties.
-var body_is_content := false
+var body_is_content: bool:
+	get:
+		return DialogicTimelineRowModel.get_event_fields(resource).has_content
 ## Whether the body edit marked inline_when_fits (a text event's line) shows in the header,
 ## because it fits there. Otherwise it is in the body, previewed in the header while collapsed.
 ## Held by the block's row, like collapsed.
@@ -83,8 +84,8 @@ var _inline_needs_chips := false
 var _chip_scan_raw := ""
 var _chip_scan_has_chips := false
 var _chip_scan_preview := ""
-## Places chips in this block's fields in the timeline: func() -> DialogicChipContext. Set by the
-## visual editor.
+## Places an event's chips in the timeline: func(event: DialogicEvent) -> DialogicChipContext. Set
+## by the visual editor and the sticky rows; this block's fields and its group bar's summaries use it.
 var chip_context_source: Callable
 # Holds the body editor of that line, so its width follows the row, not the editor.
 var _body_text_holder: Control = null
@@ -94,7 +95,7 @@ var _header_dialogue_field: Control = null
 var _header_filler: Control = null
 
 ## GROUPING (events with wants_to_group, e.g. Choices). Read from the block's row, which the
-## visual editor lays out; only a block without one (a sticky copy) sets the starter and members.
+## visual editor lays out; only a block without one (a sticky copy) sets the starter.
 ## The first event of this event's run, or null if it doesn't group.
 var group_starter: DialogicEventBlock:
 	get:
@@ -106,20 +107,13 @@ var group_starter: DialogicEventBlock:
 			push_error("[Dialogic] group_starter of a laid out block comes from its row.")
 			return
 		_own_group_starter = value
-## On a group starter: every event in its run, in timeline order.
+## On a group starter: every event in its run, in timeline order; null for a member not built.
 var group_members: Array[DialogicEventBlock]:
 	get:
-		if not row:
-			return _own_group_members
 		var members: Array[DialogicEventBlock] = []
-		for member in row.group_members:
+		for member in _get_group_rows():
 			members.append(member.entry as DialogicEventBlock)
 		return members
-	set(value):
-		if row:
-			push_error("[Dialogic] group_members of a laid out block come from its row.")
-			return
-		_own_group_members = value
 ## On a group starter: whether the run is folded into its group bar.
 var group_folded: bool:
 	get:
@@ -130,7 +124,6 @@ var group_folded: bool:
 		else:
 			_own_group_folded = value
 var _own_group_starter: DialogicEventBlock = null
-var _own_group_members: Array[DialogicEventBlock] = []
 var _own_group_folded := false
 
 ## CONSTANTS
@@ -209,9 +202,9 @@ func initialize_ui() -> void:
 	# Separation on the header
 	%Header.add_theme_constant_override("custom_constants/separation", 5 * _scale)
 
-	# Collapse Button
+	# Collapse Button: a block built for a row collapsed before it had one starts collapsed.
 	%CollapseButton.toggled.connect(_on_collapse_toggled)
-	%CollapseButton.icon = DialogicUtil.get_chevron_icon(self, false)
+	_sync_chevron()
 
 	%GroupBar.settings = settings
 	%GroupBar.fold_toggled.connect(_on_group_fold_toggled)
@@ -368,14 +361,24 @@ func update_group_bar() -> void:
 			recalculate_field_visibility()
 	if not is_group_starter():
 		return
+	var members := _get_group_rows()
 	var summaries := PackedStringArray()
-	for member in group_members:
-		summaries.append(member.get_display_text(member.resource._get_group_summary()))
+	for member in members:
+		summaries.append(get_display_text(member.event._get_group_summary(), member.event))
 	# Group fields (a name) stand where the event name would.
-	var count_text := "%ss · %d" % [resource.event_name, group_members.size()]
+	var count_text := "%ss · %d" % [resource.event_name, members.size()]
 	if %GroupBar.get_fields().get_child_count() > 0:
-		count_text = "· %d" % group_members.size()
+		count_text = "· %d" % members.size()
 	%GroupBar.refresh(resource.event_color, count_text, group_folded, summaries)
+
+
+# The rows of this starter's run, built or not; a sticky copy's are those of the row it copies.
+func _get_group_rows() -> Array[DialogicTimelineRowModel.Row]:
+	if row:
+		return row.group_members
+	if mirror_of and is_group_starter():
+		return mirror_of.group_members
+	return []
 
 
 func _has_group_starter_only_fields() -> bool:
@@ -473,22 +476,22 @@ func post_indent_update() -> void:
 	update_contain_ui()
 
 
-## Whether the chevron has anything to collapse: contained events, or a content body that shows
-## (a line in the header has nothing to slim).
+## Whether the chevron has anything to collapse. The row answers (see
+## DialogicTimelineRowModel.Row.can_collapse()), so rows without a block answer the same.
 func can_collapse() -> bool:
-	return collapses_branch() or _has_enabled_content
+	return row.can_collapse() if row else _has_enabled_content
 
 
 ## Whether the chevron collapses contained events rather than a content body.
 func collapses_branch() -> bool:
-	return end_node != null and not contained_events.is_empty()
+	return row != null and row.collapses_branch()
 
 
 ## With nothing to collapse the chevron keeps its slot, unseen and inert, so right-justified
 ## bubbles line up across rows.
 func _update_collapse_button() -> void:
-	# A sticky copy has no end node of its own; it shows the button while its block has one.
-	var active := can_collapse() or mirror_of != null and mirror_of.end_node != null
+	# A sticky copy has no row of its own; it shows the button while the row it copies has an end.
+	var active := can_collapse() or mirror_of != null and mirror_of.end != null
 	%CollapseButton.disabled = not active
 	%CollapseButton.mouse_filter = MOUSE_FILTER_STOP if active else MOUSE_FILTER_IGNORE
 	%CollapseButton.modulate.a = 1.0 if active else 0.0
@@ -569,7 +572,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 	var editor_info: Array = resource.get_event_editor_info()
 	# Content shows from the start, so a block with content builds its body with its header; a
 	# restored collapse hides it again.
-	if build_header and mirror_of == null and _has_content_field(editor_info):
+	if build_header and mirror_of == null and body_is_content:
 		build_body = true
 	if build_body and body_was_build:
 		build_body = false
@@ -593,8 +596,6 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 				'read_only':display_info.get('read_only', false), 'group_starter_only':display_info.get('group_starter_only', false)})
 		if p.has('condition'):
 			field_list[-1]['condition'] = p.condition
-		if is_content:
-			body_is_content = true
 		if shows_inline and build_header and mirror_of == null:
 			_create_inline_text(p)
 		if in_body and not is_content and not shortcode_defaults.is_empty():
@@ -763,14 +764,6 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 	recalculate_field_visibility()
 
 
-func _has_content_field(editor_info: Array) -> bool:
-	for p in editor_info:
-		var display_info: Dictionary = p.get('display_info', {})
-		if p.get('location') == DialogicEvent.Location.BODY 				and (display_info.get('inline_when_fits', false) or display_info.get('content', false)):
-			return true
-	return false
-
-
 ## A row of body fields, added to parent. It and the layout around it ignore the mouse: a line's
 ## box rises into the header row (_layout_body_text()), so anything there that took clicks would
 ## cover the header fields and the row itself; empty space falls through to the block.
@@ -782,7 +775,9 @@ func _new_body_row(parent: Control) -> HFlowContainer:
 
 
 func recalculate_field_visibility() -> void:
-	_has_enabled_content = false
+	# The row's rule, so this block agrees with rows that have none.
+	_has_enabled_content = DialogicTimelineRowModel.get_event_fields(resource).shows_content(
+			resource, text_inline, is_group_starter())
 	_has_enabled_properties = false
 	for p in field_list:
 		var enabled := true
@@ -797,11 +792,8 @@ func recalculate_field_visibility() -> void:
 				p.node._set_value(resource.get(p.property))
 		if p.node != null:
 			p.node.visible = enabled
-		if enabled and p.location == DialogicEvent.Location.BODY:
-			if p.get("content", false):
-				_has_enabled_content = true
-			else:
-				_has_enabled_properties = true
+		if enabled and p.location == DialogicEvent.Location.BODY and not p.get("content", false):
+			_has_enabled_properties = true
 	has_any_enabled_body_content = _has_enabled_content or _has_enabled_properties
 	%PropertiesControls.visible = _has_enabled_properties and mirror_of == null
 	_update_indicators()
@@ -1446,16 +1438,19 @@ func refit_chips() -> void:
 		_update_inline_text()
 
 
-## raw with its chips shown as their labels, for previews of this block's text.
-func get_display_text(raw: String) -> String:
-	return DialogicChipRegistry.to_display_text(raw, get_chip_context()) if DialogicChipRegistry.has_chips(raw) else raw
+## raw with its chips shown as their labels, for previews of event's text: this block's, or a
+## group member's in its bar.
+func get_display_text(raw: String, event: DialogicEvent = null) -> String:
+	return DialogicChipRegistry.to_display_text(raw, get_chip_context(event)) if DialogicChipRegistry.has_chips(raw) else raw
 
 
-## Places this block's chips in the timeline.
-func get_chip_context() -> DialogicChipContext:
+## Places event's chips in the timeline, this block's when null.
+func get_chip_context(event: DialogicEvent = null) -> DialogicChipContext:
+	if event == null:
+		event = resource
 	if chip_context_source.is_valid():
-		return chip_context_source.call()
-	var events: Array[DialogicEvent] = [resource]
+		return chip_context_source.call(event)
+	var events: Array[DialogicEvent] = [event]
 	return DialogicChipContext.new(null, events, 0)
 
 
@@ -1565,15 +1560,14 @@ func _collapse_in_editor(value: bool, with_siblings: bool) -> void:
 	if not visual_editor:
 		push_error("[Dialogic] %s block has no visual_editor to collapse through." % resource.event_name)
 		return
-	visual_editor.collapse_content(self, value, with_siblings)
+	visual_editor.collapse_content(row, value, with_siblings)
 
 
 func _fold_in_editor(folded: bool, with_siblings: bool) -> void:
 	if not visual_editor:
 		push_error("[Dialogic] %s block has no visual_editor to fold through." % resource.event_name)
 		return
-	visual_editor.fold_group(self, folded, with_siblings)
-	queue_redraw()
+	visual_editor.fold_group(row, folded, with_siblings)
 
 
 func get_group_bar() -> DialogicGroupBar:
@@ -1584,16 +1578,16 @@ func get_collapse_button() -> Button:
 	return %CollapseButton
 
 
-## Turns this block into a sticky-row copy of mirror_of: its header, or only its group bar.
+## Turns this block into a sticky-row copy of mirror_of: its header, or only its group bar. Reads
+## only the row and its event, so the row needs no block.
 func show_as_mirror(group_bar_only: bool) -> void:
 	if group_bar_only:
 		group_starter = self
-		group_members = mirror_of.group_members
 		update_group_bar()
 		%PanelIndent.hide()
 	# Rows only show open branches, so the button offers collapsing.
 	%CollapseButton.icon = DialogicUtil.get_chevron_icon(self, false)
-	set_indent(mirror_of.current_indent_level)
+	set_indent(mirror_of.depth)
 
 
 ## Re-reads every field from resource into a sticky copy coming back from its cache: the event
@@ -1623,10 +1617,8 @@ func refresh_from_resource() -> void:
 
 
 func _on_EventNode_gui_input(event:InputEvent) -> void:
+	# A sticky copy's clicks and context menu belong to DialogicStickyHeaders.
 	if mirror_of:
-		# A sticky copy's context menu targets its timeline block; clicks belong to the sticky rows.
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT:
-			mirror_of._on_EventNode_gui_input(event)
 		return
 	if event is InputEventMouseButton and event.is_pressed() and event.button_index == 1:
 		grab_focus() # Grab focus to avoid copy pasting text or events
@@ -1638,10 +1630,13 @@ func _on_EventNode_gui_input(event:InputEvent) -> void:
 	# For opening the context menu
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-			var popup: PopupMenu = visual_editor.event_popup_menu
-			popup.current_event = self
-			popup.popup_on_parent(Rect2(get_global_mouse_position(),Vector2()))
-			if resource.help_page_path == "":
-				popup.set_item_disabled(4, true)
-			else:
-				popup.set_item_disabled(4, false)
+			open_context_menu()
+
+
+## Opens the event context menu for this block at the mouse, as a right-click on it or its sticky
+## copy does.
+func open_context_menu() -> void:
+	var popup: PopupMenu = visual_editor.event_popup_menu
+	popup.current_event = self
+	popup.popup_on_parent(Rect2(get_global_mouse_position(), Vector2()))
+	popup.set_item_disabled(4, resource.help_page_path == "")

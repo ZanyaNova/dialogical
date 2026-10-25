@@ -37,9 +37,9 @@ const DROP_LINE_WIDTH := 1.5
 const DRAG_DWELL := 0.4
 
 
-## The entry a drop point is over, and which half of it.
+## The row a drop point is over, and which half of it. A sticky row's row may have no block.
 class DropHit:
-	var entry: DialogicTimelineEntry
+	var row: DialogicTimelineRowModel.Row
 	var lower_half: bool
 	## Over a sticky row rather than the timeline; the row draws the drop line at line_y.
 	var from_sticky_row := false
@@ -47,12 +47,12 @@ class DropHit:
 	var sticky_group_bar := false
 	var line_y := NAN
 
-	func _init(hit_entry: DialogicTimelineEntry, is_lower_half: bool) -> void:
-		entry = hit_entry
+	func _init(hit_row: DialogicTimelineRowModel.Row, is_lower_half: bool) -> void:
+		row = hit_row
 		lower_half = is_lower_half
 
 	func is_same_target(other: DropHit) -> bool:
-		return other != null and entry == other.entry and from_sticky_row == other.from_sticky_row \
+		return other != null and row == other.row and from_sticky_row == other.from_sticky_row \
 				and sticky_group_bar == other.sticky_group_bar
 
 
@@ -78,11 +78,10 @@ class DragOpenedSection:
 
 	## Closes it again through editor; the header may have scrolled out of view since.
 	func close(editor: DialogicVisualTimelineEditor) -> void:
-		var block := editor.ensure_entry(row) as DialogicEventBlock
 		if is_group:
-			block.set_group_folded(true)
+			editor.fold_group(row, true)
 		else:
-			block.set_collapsed(true)
+			editor.collapse_content(row, true)
 
 	func _get_last_row() -> DialogicTimelineRowModel.Row:
 		return row.get_group_end() if is_group else row.end
@@ -210,7 +209,7 @@ func _update_hover() -> void:
 	var hit := get_drop_hit(get_global_mouse_position())
 	var block: DialogicEventBlock = null
 	if hit != null and not hit.from_sticky_row:
-		block = hit.entry as DialogicEventBlock
+		block = hit.row.entry as DialogicEventBlock
 	if block == _hovered_block:
 		return
 	if is_instance_valid(_hovered_block):
@@ -267,7 +266,7 @@ func _process(delta:float) -> void:
 	_close_left_sections(hit)
 	_dwell(delta, hit)
 	if hit:
-		drag_to_position = get_drop_index(hit.entry, hit.lower_half)
+		drag_to_position = get_drop_index(hit.row, hit.lower_half)
 		queue_redraw()
 		return
 
@@ -304,9 +303,9 @@ func finish_dragging(release_at: Vector2) -> void:
 	queue_redraw()
 
 
-## The entry of the shown row under global_pos, placed by the row model; null over the gap between
-## rows, empty space or outside the scroll area. Sticky rows cover the timeline under them, so over
-## them only a sticky row can be hit.
+## The shown row under global_pos, placed by the row model; null over the gap between rows, empty
+## space or outside the scroll area. Sticky rows cover the timeline under them, so over them only a
+## sticky row can be hit.
 func get_drop_hit(global_pos: Vector2) -> DropHit:
 	if not get_global_rect().has_point(global_pos):
 		return null
@@ -320,14 +319,13 @@ func get_drop_hit(global_pos: Vector2) -> DropHit:
 	var bottom := top + row.get_height()
 	if row.entry == null or not row.is_shown() or local_y <= top or local_y >= bottom:
 		return null
-	return DropHit.new(row.entry, local_y > (top + bottom) / 2.0)
+	return DropHit.new(row, local_y > (top + bottom) / 2.0)
 
 
-## The %Timeline index a drop on entry inserts at: above it for the upper half, below it for
-## the lower. A collapsed branch hides what is below its header, so the whole header drops above.
+## The %Timeline index a drop on row inserts at: above it for the upper half, below it for the
+## lower. A collapsed branch hides what is below its header, so the whole header drops above.
 ## A folded group stands in for its run, so its lower half drops after the run.
-static func get_drop_index(entry: DialogicTimelineEntry, lower_half: bool) -> int:
-	var row := entry.row
+static func get_drop_index(row: DialogicTimelineRowModel.Row, lower_half: bool) -> int:
 	if row.is_group_folded():
 		return row.get_group_end().index + 1 if lower_half else row.index
 	var is_collapsed_branch := row.end != null and row.collapsed
@@ -341,8 +339,8 @@ static func get_drop_index(entry: DialogicTimelineEntry, lower_half: bool) -> in
 ## group first, then its branch after a second dwell.
 func _dwell(delta: float, hit: DropHit) -> void:
 	# What is being dragged is never a target, so a drag from a sticky row doesn't reveal its source.
-	var is_dragged: bool = drag_type == DragTypes.EXISTING_EVENTS and hit != null and hit.entry.row in drag_data
-	if hit == null or is_dragged or not (hit.from_sticky_row or _opens_on_dwell(hit.entry)):
+	var is_dragged: bool = drag_type == DragTypes.EXISTING_EVENTS and hit != null and hit.row in drag_data
+	if hit == null or is_dragged or not (hit.from_sticky_row or _opens_on_dwell(hit.row)):
 		_dwell_hit = null
 		return
 	if not hit.is_same_target(_dwell_hit):
@@ -353,20 +351,20 @@ func _dwell(delta: float, hit: DropHit) -> void:
 	if _dwell_time < DRAG_DWELL:
 		return
 	_dwell_hit = null
-	var block := hit.entry as DialogicEventBlock
+	var row := hit.row
 	if hit.from_sticky_row:
-		sticky_headers.reveal(block)
-	elif block.is_group_folded():
-		block.set_group_folded(false)
-		_drag_opened.append(DragOpenedSection.new(block.row, true))
+		sticky_headers.reveal(row)
+	elif row.is_group_folded():
+		visual_editor.fold_group(row, false)
+		_drag_opened.append(DragOpenedSection.new(row, true))
 	else:
-		block.set_collapsed(false)
-		_drag_opened.append(DragOpenedSection.new(block.row, false))
+		visual_editor.collapse_content(row, false)
+		_drag_opened.append(DragOpenedSection.new(row, false))
 
 
 ## A collapsed branch or folded group.
-func _opens_on_dwell(entry: DialogicTimelineEntry) -> bool:
-	return entry.row.is_group_folded() or entry.row.end != null and entry.row.collapsed
+func _opens_on_dwell(row: DialogicTimelineRowModel.Row) -> bool:
+	return row.is_group_folded() or row.end != null and row.collapsed
 
 
 ## Closes the opened sections the mouse has left, innermost first. Over a gap nothing changes.
@@ -375,7 +373,7 @@ func _opens_on_dwell(entry: DialogicTimelineEntry) -> bool:
 func _close_left_sections(hit: DropHit) -> void:
 	if hit == null:
 		return
-	var row := hit.entry.row
+	var row := hit.row
 	var offset := rows.get_offset(row)
 	var closed := false
 	while not _drag_opened.is_empty() and not _drag_opened[-1].spans(row.index):

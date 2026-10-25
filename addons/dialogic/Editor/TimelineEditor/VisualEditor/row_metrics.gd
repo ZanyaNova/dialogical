@@ -246,8 +246,6 @@ class TypeShape:
 
 
 var _types: Dictionary[String, TypeShape] = {}
-# Per event script, its fields' visibility conditions, parsed: Array[Expression].
-var _conditions: Dictionary[Script, Array] = {}
 # Source of every version: bumped by each change learned, so no version is reused, not even across
 # clear().
 var _version := 0
@@ -568,26 +566,9 @@ func _get_key(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.
 		return "next " + (next.event.event_name if next else "")
 	var contained := not row.contained_events.is_empty()
 	var end_margin := row.end != null and (contained == row.collapsed)
+	# Which conditional fields show: a speaker field, say, sets the header height.
+	var shown_fields := DialogicTimelineRowModel.get_event_fields(row.event).get_shown_conditions(row.event)
 	return "%d%d%d%d %d" % [int(row.is_group_starter()), int(row.is_group_folded()), int(row.collapsed),
-			int(end_margin), _get_shown_fields(row.event)]
-
-
-# Which of event's conditional fields show, as bits: a speaker field, say, sets the header height.
-func _get_shown_fields(event: DialogicEvent) -> int:
-	var script: Script = event.get_script()
-	if not _conditions.has(script):
-		var expressions: Array[Expression] = []
-		for info: Dictionary in event.get_event_editor_info():
-			if not info.get("condition", "").is_empty():
-				var expression := Expression.new()
-				expression.parse(info.condition)
-				expressions.append(expression)
-		_conditions[script] = expressions
-	var bits := 0
-	var expressions: Array = _conditions[script]
-	for i in expressions.size():
-		if (expressions[i] as Expression).execute([], event):
-			bits |= 1 << i
-	return bits
+			int(end_margin), shown_fields]
 
 #endregion

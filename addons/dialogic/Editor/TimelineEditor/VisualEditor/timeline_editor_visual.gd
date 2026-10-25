@@ -265,7 +265,7 @@ func _ready() -> void:
 		return
 
 	event_node = load("res://addons/dialogic/Editor/Events/EventBlock/event_block.tscn")
-	%StickyHeaders.setup(%TimelineArea, %Timeline, event_node, settings)
+	%StickyHeaders.setup(self, %TimelineArea, event_node, settings)
 	var palette_margin := int(PALETTE_MARGIN * DialogicUtil.get_editor_scale())
 	for side: String in ["left", "top", "right", "bottom"]:
 		%PaletteMargin.add_theme_constant_override("margin_" + side, palette_margin)
@@ -284,7 +284,6 @@ func _ready() -> void:
 	%SettingsPanel.setup(settings)
 	_set_settings_panel_open(DialogicUtil.get_editor_setting(SETTINGS_PANEL_OPEN_SETTING, false), false)
 	get_viewport().gui_focus_changed.connect(_on_gui_focus_changed)
-	%StickyHeaders.drag_requested.connect(_on_sticky_drag_requested)
 
 	batch_loaded.connect(_on_batch_loaded)
 
@@ -449,7 +448,7 @@ func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
 	var on_group_bar: bool = item is DialogicEventBlock and item.is_group_bar_hovered()
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.is_pressed() and on_group_bar:
-			_select_group(item)
+			_select_group(item.row)
 		elif event.is_pressed():
 			var selected_count := _row_model.get_selected().size()
 			if selected_count > 1 and _is_item_selected(item) and !Input.is_key_pressed(KEY_CTRL):
@@ -476,13 +475,13 @@ func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
 				%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, _row_model.get_selected())
 
 
-## A drag from a sticky row moves its timeline block, as a drag from the block itself would:
-## a header carries its branch, a pill its whole group.
-func _on_sticky_drag_requested(block: DialogicEventBlock, whole_group: bool) -> void:
+## A drag from a sticky row moves its timeline row, as a drag from its block would: a header
+## carries its branch, a pill (whole_group) the starter's whole group.
+func drag_row(row: DialogicTimelineRowModel.Row, whole_group: bool) -> void:
 	if whole_group:
-		_select_group(block)
+		_select_group(row)
 	else:
-		_row_model.select([block.row])
+		_row_model.select([row])
 		visual_update_selection()
 	%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, _row_model.get_selected())
 
@@ -538,7 +537,7 @@ func _on_timeline_area_drag_completed(type:int, index:int, data:Variant, hit: Di
 		add_event_undoable(resource, index)
 
 	elif type == %TimelineArea.DragTypes.GENERATED_EVENT:
-		if not _bind_dropped_voice(data, hit.entry as DialogicEventBlock if hit else null):
+		if not _bind_dropped_voice(data, ensure_entry(hit.row) as DialogicEventBlock if hit else null):
 			add_event_undoable(data, index)
 		get_viewport().gui_cancel_drag()
 
@@ -628,8 +627,7 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 		block.settings = settings
 		block.timeline_area = %TimelineArea
 		block.visual_editor = self
-		block.select_requested.connect(select_item.bind(false))
-		block.chip_context_source = get_chip_context.bind(block)
+		block.chip_context_source = get_chip_context
 		block.chip_applied.connect(_on_chip_applied.bind(block))
 		block.content_changed.connect(_refresh_fresh_prefill.bind(block))
 		block.chip_context_changed.connect(_queue_chip_refit.bind(block))
@@ -666,6 +664,22 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 ## Everything that only draws or hit-tests reads the row model and skips rows without one.
 func ensure_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	return row.entry
+
+
+## A sticky copy edited row's event. Its block, when built, re-reads it and reports the change as
+## its own edits do; otherwise the edit reaches what those reports would.
+func on_row_edited_elsewhere(row: DialogicTimelineRowModel.Row) -> void:
+	if row.entry is DialogicEventBlock:
+		(row.entry as DialogicEventBlock).refresh_from_resource()
+		return
+	something_changed()
+	_refresh_search_row(row)
+	if row.event is DialogicLabelEvent or row.event is DialogicAudioEvent:
+		update_content_list()
+	if row.end and row.end.entry:
+		(row.end.entry as DialogicBranchEndBlock).parent_node_changed()
+	_row_model.mark_for_prediction(row)
+	_queue_settle()
 
 
 ## Adds an event (either single nodes or with end branches) to the timeline with UndoRedo support
@@ -896,11 +910,10 @@ func _on_gui_focus_changed(control: Control) -> void:
 		node = node.get_parent()
 	if block == null:
 		return
-	if block.mirror_of:
-		block = block.mirror_of
-	if block.get_parent() != %Timeline or (block.is_selected() and _row_model.get_selected().size() == 1):
+	var row := block.mirror_of if block.mirror_of else block.row
+	if row == null or _row_model.get_row(row.event) != row or (row.selected and _row_model.get_selected().size() == 1):
 		return
-	_row_model.select([block.row])
+	_row_model.select([row])
 	visual_update_selection()
 
 
@@ -916,8 +929,8 @@ func deselect_all_items() -> void:
 
 ## Selects every event in starter's run, so dragging the group bar moves the group.
 ## Ctrl adds the run to the current selection.
-func _select_group(starter: DialogicEventBlock) -> void:
-	_row_model.select(starter.row.group_members, Input.is_key_pressed(KEY_CTRL))
+func _select_group(starter: DialogicTimelineRowModel.Row) -> void:
+	_row_model.select(starter.group_members, Input.is_key_pressed(KEY_CTRL))
 	visual_update_selection()
 #endregion
 
@@ -975,10 +988,7 @@ func _reveal_row(row: DialogicTimelineRowModel.Row) -> void:
 			revealed = true
 		current = current.parent
 		if current and current.collapsed:
-			if current.entry:
-				(current.entry as DialogicEventBlock).restore_collapsed(false)
-			else:
-				current.collapsed = false
+			_set_collapsed(current, false)
 			revealed = true
 	if revealed:
 		indent_events()
@@ -1323,10 +1333,7 @@ func _save_fold_state() -> void:
 	var collapsed := {}
 	var folded := {}
 	for row in _row_model.rows:
-		var block := row.entry as DialogicEventBlock
-		if block == null:
-			continue
-		if row.collapsed and (row.end or block.body_is_content):
+		if row.collapsed and (row.end or row.has_content_body()):
 			collapsed[row.index] = _fingerprint(row.event)
 		if row.is_group_folded():
 			folded[row.index] = _fingerprint(row.event)
@@ -1355,13 +1362,12 @@ func _restore_fold_state() -> void:
 		return
 	var indexes_by_fingerprint := {}
 	for row in _row_model.rows:
-		if row.entry is DialogicEventBlock:
+		if not row.is_end():
 			indexes_by_fingerprint.get_or_add(_fingerprint(row.event), []).append(row.index)
 	# Each pass takes its own copy: _get_saved_rows() uses up the candidates it picks.
 	for row in _get_saved_rows(_fold_state.get("collapsed", {}), indexes_by_fingerprint.duplicate(true)):
-		var block := row.entry as DialogicEventBlock
-		if row.end or block.body_is_content:
-			block.restore_collapsed(true)
+		if row.end or row.has_content_body():
+			_set_collapsed(row, true)
 	for row in _get_saved_rows(_fold_state.get("folded", {}), indexes_by_fingerprint.duplicate(true)):
 		if row.is_group_starter():
 			row.group_folded = true
@@ -1396,43 +1402,52 @@ func _get_saved_rows(entries: Variant, indexes_by_fingerprint: Dictionary) -> Ar
 	return rows
 
 
-## Collapses or expands block's content (the chevron); with_siblings, also every block sharing its
-## parent_block that collapses the same kind of content: branches with branches, lines with lines.
-func collapse_content(block: DialogicEventBlock, value: bool, with_siblings := false) -> void:
-	block.restore_collapsed(value)
+## Collapses or expands row's content (the chevron); with_siblings, also every row sharing its
+## parent that collapses the same kind of content: branches with branches, lines with lines.
+func collapse_content(row: DialogicTimelineRowModel.Row, value: bool, with_siblings := false) -> void:
+	_set_collapsed(row, value)
 	if with_siblings:
-		for row in _row_model.rows:
-			var other := row.entry as DialogicEventBlock
-			if other and row.parent == block.row.parent and other.can_collapse() \
-					and other.collapses_branch() == block.collapses_branch():
-				other.restore_collapsed(value)
+		for other in _row_model.rows:
+			if other.parent == row.parent and not other.is_end() and other.can_collapse() \
+					and other.collapses_branch() == row.collapses_branch():
+				_set_collapsed(other, value)
 	indent_events()
 
 
-## Folds or unfolds block's group (the pill's chevron); with_siblings, also every group whose
-## starter shares its parent_block.
-func fold_group(block: DialogicEventBlock, folded: bool, with_siblings := false) -> void:
-	block.row.group_folded = folded
+## Folds or unfolds starter's group (the pill's chevron); with_siblings, also every group whose
+## starter shares its parent.
+func fold_group(starter: DialogicTimelineRowModel.Row, folded: bool, with_siblings := false) -> void:
+	starter.group_folded = folded
+	if starter.entry:
+		starter.entry.queue_redraw()
 	if with_siblings:
 		for row in _row_model.rows:
-			if row.is_group_starter() and row.parent == block.row.parent:
+			if row.is_group_starter() and row.parent == starter.parent:
 				row.group_folded = folded
 	indent_events()
 
 
-## Collapse all and Expand all in the toolbar: every block's content and every group.
+## Collapse all and Expand all in the toolbar: every row's content and every group.
 func collapse_all(value: bool) -> void:
 	for row in _row_model.rows:
-		var block := row.entry as DialogicEventBlock
-		if block == null:
+		if row.is_end():
 			continue
-		# Expanding skips can_collapse(): it reads text_inline, measured by layout, so a block
+		# Expanding skips can_collapse(): it reads text_inline, measured by layout, so a row
 		# measured mid-change would otherwise stay collapsed.
-		if row.collapsed != value and (block.can_collapse() or not value):
-			block.restore_collapsed(value)
+		if row.collapsed != value and (row.can_collapse() or not value):
+			_set_collapsed(row, value)
 		if row.is_group_starter() and row.group_folded != value:
 			row.group_folded = value
 	indent_events()
+
+
+# Sets row's collapsed without laying out: through its block when built, which opens or closes its
+# body and chevron to match; a block built later reads it from the row.
+func _set_collapsed(row: DialogicTimelineRowModel.Row, value: bool) -> void:
+	if row.entry is DialogicEventBlock:
+		(row.entry as DialogicEventBlock).restore_collapsed(value)
+	else:
+		row.collapsed = value
 
 
 #region SPECIAL BLOCK OPERATIONS
@@ -1873,9 +1888,10 @@ var _indented_events: Array[DialogicEvent] = []
 
 
 ## Places a chip in block's fields: the timeline's events as edited, and block's index among them.
-func get_chip_context(block: DialogicEventBlock) -> DialogicChipContext:
+## Places event's chips in the timeline; the source every block and sticky copy reads chips from.
+func get_chip_context(event: DialogicEvent) -> DialogicChipContext:
 	var events := _get_timeline_events()
-	return DialogicChipContext.new(timeline_editor.current_resource, events, events.find(block.resource))
+	return DialogicChipContext.new(timeline_editor.current_resource, events, events.find(event))
 
 
 func _get_timeline_events() -> Array[DialogicEvent]:
@@ -1918,7 +1934,7 @@ func _refresh_fresh_prefill(block: DialogicEventBlock) -> void:
 		_fresh_block = null
 		return
 	block.resource.set(_fresh_property, "")
-	var prefill := DialogicChipRegistry.get_new_event_prefill(block.resource, get_chip_context(block))
+	var prefill := DialogicChipRegistry.get_new_event_prefill(block.resource, get_chip_context(block.resource))
 	block.resource.set(_fresh_property, _fresh_prefill)
 	if prefill == _fresh_prefill:
 		return
@@ -2010,7 +2026,7 @@ func _refit_chips() -> void:
 # the field's text. Runs inside the field's edit, while the resource still holds the old text.
 func _on_chip_applied(shortcode: String, property_name: String, block: DialogicEventBlock) -> void:
 	var texts: Array = []
-	for event in DialogicChipRegistry.get_events_before(shortcode, get_chip_context(block)):
+	for event in DialogicChipRegistry.get_events_before(shortcode, get_chip_context(block.resource)):
 		if event.can_contain_events:
 			push_error("[Dialogic] A chip provider returned a '%s' event to add before a cue; only single-row events can be." % event.event_name)
 			continue
