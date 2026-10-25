@@ -344,7 +344,7 @@ func handle_event(event_index:int) -> void:
 	set_meta("previous_event", current_timeline_events[event_index])
 
 	if has_subsystem("Inputs"):
-		Inputs.auto_skip.reach_event(event_index)
+		Inputs.auto_skip.reach_event(current_timeline, event_index)
 	current_timeline_events[event_index].execute(self)
 	event_handled.emit(current_timeline_events[event_index])
 

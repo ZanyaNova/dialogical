@@ -213,12 +213,15 @@ func _run_timeline_action(action: DialogicTimelineAction) -> void:
 	await action.run.call(current_resource, selected_event_index)
 
 
-## The event "play from here" starts at in the active editor: the first selected event in
+## The event "play from here" starts at in the active editor: the topmost selected event in
 ## the visual editor, the caret's line in the text editor; -1 when nothing is selected.
 func get_selected_event_index() -> int:
 	if current_editor_mode == EditorMode.VISUAL:
-		var selected: Array = %VisualEditor.selected_items
-		return -1 if selected.is_empty() else (selected[0] as Node).get_index()
+		var lowest := -1
+		for item: Node in %VisualEditor.selected_items:
+			if lowest == -1 or item.get_index() < lowest:
+				lowest = item.get_index()
+		return lowest
 	return current_resource.get_index_from_text_line(
 			%TextEditor.chips.get_raw_text(), %TextEditor.get_caret_line())
 

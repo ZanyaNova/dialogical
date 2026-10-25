@@ -176,6 +176,12 @@ func show_current_question(instant:=true) -> void:
 	_choice_blocker.stop()
 	last_question_info = get_current_question_info()
 
+	# Before any reveal gate: under reveal_by_input the press that reveals would end the skip.
+	var path_choice := _get_path_choice(last_question_info)
+	if not path_choice.is_empty():
+		_take_path_choice(path_choice)
+		return
+
 	if !instant and (reveal_delay != 0 or reveal_by_input):
 		if reveal_delay != 0:
 			_choice_blocker.start(reveal_delay)
@@ -230,10 +236,6 @@ func show_current_question(instant:=true) -> void:
 
 	_choice_blocker.start(block_delay)
 	question_shown.emit(question_info)
-	var path_choice := _get_path_choice(question_info)
-	if not path_choice.is_empty():
-		_take_path_choice(path_choice)
-		return
 	if question_info.invalid:
 		invalid_question_reached.emit()
 		printerr("[Dialogic] An invalid question was reached (all choices disabled or invisible).")
@@ -315,7 +317,7 @@ func _get_path_choice(question_info: Dictionary) -> Dictionary:
 	var auto_skip: DialogicAutoSkip = dialogic.Inputs.auto_skip
 	for choice: Dictionary in question_info.choices:
 		var event: DialogicEvent = dialogic.current_timeline_events[choice.event_index]
-		if auto_skip.is_on_path(choice.event_index, event.get_end_branch_index()):
+		if auto_skip.is_on_path(dialogic.current_timeline, choice.event_index, event.get_end_branch_index()):
 			return choice
 	return {}
 
@@ -323,9 +325,13 @@ func _get_path_choice(question_info: Dictionary) -> Dictionary:
 ## Picks the choice as the player would, ignoring its condition: the path must reach
 ## the event, so a failed condition only warns.
 func _take_path_choice(choice: Dictionary) -> void:
+	var auto_skip: DialogicAutoSkip = dialogic.Inputs.auto_skip
 	if choice.disabled:
-		push_warning("[Dialogic] Auto-skip took choice '%s' on its way to event %d, though its condition fails." % [
-				choice.text, dialogic.Inputs.auto_skip.until_event_index])
+		push_warning("[Dialogic] Auto-skip took choice '%s' on its way to %s, though its condition fails." % [
+				choice.text, auto_skip.describe_target()])
+	if dialogic.paused:
+		push_warning("[Dialogic] Auto-skip could not take choice '%s' on its way to %s: Dialogic is paused." % [
+				choice.text, auto_skip.describe_target()])
 	_choice_blocker.stop()
 	_on_choice_selected(choice)
 
