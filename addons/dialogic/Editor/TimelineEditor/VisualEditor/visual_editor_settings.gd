@@ -49,6 +49,8 @@ static var DEFINITIONS: Array[Definition] = [
 			"Choice text hugs the right edge of its row; off, it follows the icon."),
 	Definition.new(&"group_lines", "Choice group lines", LAYOUT,
 			"A line from each choice group's pill down past its last choice; off, the pill alone marks the group."),
+	Definition.new(&"branch_lines", "Branch lines on every event", LAYOUT,
+			"A line down the left of every event's body, as on choices and conditions; off, only events that contain events or show a list get one."),
 	Definition.new(&"dialogue_max_width", "Dialogue max width", LAYOUT,
 			"Widest a spoken line or choice text grows before it wraps, in pixels, so lines read like chat bubbles.",
 			Kind.FLOAT, 200.0, 1600.0, 10.0),
@@ -88,6 +90,8 @@ var choices_right_justified := true:
 	set(value): choices_right_justified = value; _changed()
 var group_lines := false:
 	set(value): group_lines = value; _changed()
+var branch_lines := false:
+	set(value): branch_lines = value; _changed()
 ## In unscaled pixels.
 var dialogue_max_width := 700.0:
 	set(value): dialogue_max_width = value; _changed()

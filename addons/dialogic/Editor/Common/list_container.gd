@@ -21,6 +21,13 @@ const END_GAP := 6.0
 		line_color = value
 		queue_redraw()
 
+## Off keeps the indent and end gap but draws no line, for a list whose event block already draws
+## one down its body (DialogicEvent.body_shows_list).
+@export var line_visible := true:
+	set(value):
+		line_visible = value
+		queue_redraw()
+
 
 func _ready() -> void:
 	var editor_scale := DialogicUtil.get_editor_scale()
@@ -34,6 +41,8 @@ func _notification(what: int) -> void:
 
 
 func _draw() -> void:
+	if not line_visible:
+		return
 	var editor_scale := DialogicUtil.get_editor_scale()
 	var width := LINE_WIDTH * editor_scale
 	var base := line_color if line_color.a > 0.0 else get_theme_color("font_color", "Editor")

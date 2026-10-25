@@ -37,6 +37,9 @@ var can_contain_events := false
 var end_branch_event: DialogicEndBranchEvent = null
 ## If this is true this event will group with other similar events (like choices do).
 var wants_to_group := false
+## If true the body shows a list (e.g. a field of changes), so the visual editor always draws its
+## line, which ends in a stroke under the list, even with branch lines off.
+var body_shows_list := false
 
 
 ### Saving/Loading Properties ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -390,9 +390,11 @@ func _draw() -> void:
 		var selected: bool = block.is_selected() or block.end_node and block.end_node.is_selected()
 		var color := _line_color(block.resource.event_color, selected)
 
-		if block.is_body_shown() and not block.resource.can_contain_events:
+		if draws_body_line(block):
 			var body_bottom := block.global_position.y + block.size.y - line_width / 2 - global_position.y
-			DialogicHierarchyLine.draw(self, origin, body_bottom, 0.0, line_width, color)
+			# A list's line ends in a stroke under it, like a branch.
+			var stroke := horizontal_line_length if block.resource.body_shows_list else 0.0
+			DialogicHierarchyLine.draw(self, origin, body_bottom, stroke, line_width, color)
 
 		## If the indentation has not changed, nothing else happens
 		if idx >= $Timeline.get_child_count()-1 or block.current_indent_level >= $Timeline.get_child(idx+1).current_indent_level:
@@ -429,6 +431,14 @@ func _draw() -> void:
 
 		var line_end: float = %Timeline.global_position.x + %Timeline.size.x - global_position.x
 		draw_line(Vector2(line_start, height), Vector2(line_end, height), get_theme_color("accent_color", "Editor"), DROP_LINE_WIDTH * _scale)
+
+
+## Whether block's shown body gets a line down from its icon: a list's always, any other event's
+## only with the branch lines setting. Branches draw theirs to the end marker instead.
+func draws_body_line(block: DialogicEventBlock) -> bool:
+	if not block.is_body_shown() or block.resource.can_contain_events:
+		return false
+	return settings.branch_lines or block.resource.body_shows_list
 
 
 func _line_color(event_color: Color, selected: bool) -> Color:
