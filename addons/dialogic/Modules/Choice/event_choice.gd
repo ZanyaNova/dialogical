@@ -227,10 +227,13 @@ func build_event_editor() -> void:
 	add_group_edit("group_name", ValueType.SINGLELINE_TEXT, {
 			"placeholder": "Choices",
 			"tooltip": "A name for this group of choices, as a note; nothing reads it in game."})
-	add_group_edit("group_cue", ValueType.MULTILINE_TEXT, {
-			"single_line": true,
-			"placeholder": "(No cue)",
-			"tooltip": "A cue the game runs when these choices appear (e.g. a camera); leaving a hovered choice returns to it."})
+	# The cue fields only mean something to a game that registers chip providers; others never see them.
+	var has_cues := DialogicChipRegistry.has_providers()
+	if has_cues:
+		add_group_edit("group_cue", ValueType.MULTILINE_TEXT, {
+				"single_line": true,
+				"placeholder": "(No cue)",
+				"tooltip": "A cue the game runs when these choices appear (e.g. a camera); leaving a hovered choice returns to it."})
 	add_header_edit("text", ValueType.SINGLELINE_TEXT, {'autofocus':true, 'dialogue':true})
 	add_body_edit("", ValueType.LABEL, {"text":"Condition:"})
 	add_body_edit("_has_condition", ValueType.BOOL_BUTTON, {"editor_icon":["Add", "EditorIcons"], "tooltip":"Add Condition"}, "not _has_condition")
@@ -266,12 +269,13 @@ func build_event_editor() -> void:
 			'left_text':'Disabled text:',
 			'placeholder':'(Empty for same)'}, 'allow_alt_text()')
 	add_body_line_break()
-	add_body_edit("hover_cue", ValueType.MULTILINE_TEXT, {
-			"single_line": true,
-			"left_text": "Hover:",
-			"placeholder": "(None)",
-			"tooltip": "A cue the game runs while this choice is hovered or focused (e.g. a camera)."})
-	add_body_line_break()
+	if has_cues:
+		add_body_edit("hover_cue", ValueType.MULTILINE_TEXT, {
+				"single_line": true,
+				"left_text": "Hover:",
+				"placeholder": "(None)",
+				"tooltip": "A cue the game runs while this choice is hovered or focused (e.g. a camera)."})
+		add_body_line_break()
 	add_body_edit("extra_data", ValueType.DICTIONARY, {"left_text":"Extra Data:"})
 
 
