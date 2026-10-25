@@ -13,6 +13,9 @@ signal drag_requested(block: DialogicEventBlock, whole_group: bool)
 
 ## Most rows shown; the innermost context is kept.
 const MAX_ROWS := 4
+## A row leaving the context is hidden and kept for this many row-set changes, so scrolling back
+## shows it again without rebuilding its copies, which costs tens of milliseconds.
+const CACHE_CHANGES := 16
 ## Height of the shadow fading out below the rows, in unscaled pixels.
 const SHADOW_HEIGHT := 8.0
 ## Shadow opacity where it meets the rows; it fades to 0 at the bottom.
@@ -41,6 +44,8 @@ class Row:
 	## On a branch row: draws preview_text, the branch's lines scrolled under the rows.
 	var preview: Control
 	var preview_text := ""
+	## The row-set change that last showed or hid this row; see CACHE_CHANGES.
+	var last_used := 0
 
 	func _init(branch_block: DialogicEventBlock, group_starter: DialogicEventBlock) -> void:
 		branch = branch_block
@@ -53,10 +58,11 @@ var _event_block_scene: PackedScene
 var _settings: DialogicVisualEditorSettings
 ## Shown rows, outermost first.
 var _rows: Array[Row] = []
-# Rows survive while their block stays in context. Keyed by instance id: a freed key poisons
-# a typed Dictionary.
+# Shown and cached rows, by their block. Keyed by instance id: a freed key poisons a typed
+# Dictionary.
 var _branch_rows: Dictionary[int, Row] = {}
 var _group_rows: Dictionary[int, Row] = {}
+var _change_count := 0
 var _drop_line: ColorRect
 # A left press on a row part that is still a click: no drag yet, not released.
 var _press_armed := false
@@ -93,14 +99,18 @@ func refresh() -> void:
 	# The rows cover what is under them, so the context is that of the first entry below them.
 	# One retry settles it: the new rows' height decides which entry that is.
 	var top_entry: DialogicTimelineEntry = null
+	var changed := false
 	for _pass in 2:
 		var stack_bottom := _timeline_area.global_position.y + get_stack_height()
 		top_entry = _get_top_entry(stack_bottom)
-		_apply(_get_context(top_entry, stack_bottom))
+		if _apply(_get_context(top_entry, stack_bottom)):
+			changed = true
 		if is_equal_approx(stack_bottom, _timeline_area.global_position.y + get_stack_height()):
 			break
 	_update_previews(top_entry)
-	queue_redraw()
+	# The background depends only on the rows; a resize redraws it by itself.
+	if changed:
+		queue_redraw()
 
 
 ## Scrolling fires before the scroll area moves its content, so measuring then reads stale
@@ -114,9 +124,13 @@ func _process(_delta: float) -> void:
 	refresh()
 
 
-## Drops every row, as when the timeline is cleared.
+## Frees every row, cached ones too, as when the timeline is cleared or reloaded.
 func clear_rows() -> void:
-	_apply([])
+	for rows_by_id: Dictionary[int, Row] in [_branch_rows, _group_rows]:
+		for row: Row in rows_by_id.values():
+			row.container.queue_free()
+		rows_by_id.clear()
+	_rows = []
 	queue_redraw()
 
 
@@ -251,35 +265,67 @@ func _get_context(entry: DialogicTimelineEntry, stack_bottom: float) -> Array[Ro
 	return context.slice(maxi(context.size() - MAX_ROWS, 0))
 
 
-## Makes the shown rows match wanted, reusing rows whose block is still in context.
-func _apply(wanted: Array[Row]) -> void:
-	var kept_branch_ids: Array[int] = []
-	var kept_group_ids: Array[int] = []
+## Makes the shown rows match wanted, reusing shown and cached rows. Returns whether the shown
+## rows changed.
+func _apply(wanted: Array[Row]) -> bool:
 	var rows: Array[Row] = []
 	for want in wanted:
 		var is_group_row := want.branch == null
 		var rows_by_id := _group_rows if is_group_row else _branch_rows
 		var id := (want.starter if is_group_row else want.branch).get_instance_id()
 		var row: Row = rows_by_id.get(id)
+		# A branch regrouped since its row was built needs a different row.
+		if row != null and row.starter != want.starter:
+			row.container.queue_free()
+			row = null
 		if row == null:
 			row = _create_row(want.branch, want.starter)
 			rows_by_id[id] = row
-		(kept_group_ids if is_group_row else kept_branch_ids).append(id)
+		elif not row.container.visible:
+			_sync_cached_row(row)
 		rows.append(row)
-	_free_rows_except(_branch_rows, kept_branch_ids)
-	_free_rows_except(_group_rows, kept_group_ids)
+	if rows == _rows:
+		return false
+	_change_count += 1
+	for row in _rows:
+		if not row in rows:
+			row.container.hide()
+			row.last_used = _change_count
+	for row in rows:
+		row.container.show()
+		row.last_used = _change_count
+	_evict_cached_rows()
 	_rows = rows
 	for i in _rows.size():
 		move_child(_rows[i].container, i)
 	move_child(_drop_line, -1)
 	sync_selection()
+	return true
 
 
-func _free_rows_except(rows_by_id: Dictionary[int, Row], kept_ids: Array[int]) -> void:
-	for id in rows_by_id.keys():
-		if not id in kept_ids:
-			rows_by_id[id].container.queue_free()
-			rows_by_id.erase(id)
+## Frees cached rows unused for CACHE_CHANGES row-set changes, or whose block was deleted.
+func _evict_cached_rows() -> void:
+	for rows_by_id: Dictionary[int, Row] in [_branch_rows, _group_rows]:
+		for id: int in rows_by_id.keys():
+			var row: Row = rows_by_id[id]
+			if row.container.visible:
+				continue
+			var deleted := row.header_copy != null and not is_instance_valid(row.branch) 					or row.bar_copy != null and not is_instance_valid(row.starter)
+			if deleted or _change_count - row.last_used > CACHE_CHANGES:
+				row.container.queue_free()
+				rows_by_id.erase(id)
+
+
+## A cached row's event may have been edited, re-indented or regrouped while it was hidden.
+func _sync_cached_row(row: Row) -> void:
+	if row.bar_copy:
+		row.bar_copy.sync_mirror()
+		row.bar_copy.show_as_mirror(true)
+	if row.header_copy:
+		row.header_copy.sync_mirror()
+		row.header_copy.show_as_mirror(false)
+		if row.starter:
+			row.header_copy.set_indent(0)
 
 
 func _create_row(branch: DialogicEventBlock, starter: DialogicEventBlock) -> Row:
@@ -331,8 +377,10 @@ func _update_previews(top_entry: DialogicTimelineEntry) -> void:
 			var entry := _timeline.get_child(index) as DialogicTimelineEntry
 			if entry.parent_block == row.branch and entry.resource is DialogicTextEvent:
 				lines.append((entry as DialogicEventBlock).get_display_text(get_spoken_line(entry.resource)))
-		row.preview_text = PREVIEW_SEPARATOR.join(lines)
-		row.preview.queue_redraw()
+		var text := PREVIEW_SEPARATOR.join(lines)
+		if text != row.preview_text:
+			row.preview_text = text
+			row.preview.queue_redraw()
 
 
 ## "Speaker: line" on one line, or just the line when no one speaks it.

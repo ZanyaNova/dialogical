@@ -1474,6 +1474,12 @@ func show_as_mirror(group_bar_only: bool) -> void:
 	set_indent(mirror_of.current_indent_level)
 
 
+## Re-reads every field from resource into a sticky copy coming back from its cache: the event
+## may have been edited while the copy was hidden.
+func sync_mirror() -> void:
+	_on_resource_ui_update_needed()
+
+
 ## Puts control in the header just before the chevron, taking the free room, so the chevron still
 ## ends the row. A sticky copy's line preview goes here.
 func add_header_filler(control: Control) -> void:

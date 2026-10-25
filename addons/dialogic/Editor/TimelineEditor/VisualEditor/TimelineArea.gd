@@ -149,6 +149,13 @@ func _apply_settings() -> void:
 	queue_redraw()
 
 
+## Redraws what shows selection: the lines, and the minimap's bars, which a scroll never redraws.
+func update_selection() -> void:
+	queue_redraw()
+	if minimap:
+		minimap.update_selection()
+
+
 ## Highlights the row whose whole rect holds the mouse. Tracked here from every mouse motion,
 ## since a row's own mouse_entered/exited lose the mouse to fields and popups inside it. Over
 ## the sticky rows or outside the timeline nothing is hovered.
@@ -367,20 +374,35 @@ func _draw() -> void:
 	var horizontal_line_length := BRANCH_STROKE_LENGTH * _scale
 
 	## Draw Event Lines
-	for idx in range($Timeline.get_child_count()):
-		var block := $Timeline.get_child(idx) as DialogicEventBlock
+	# Only lines reaching into the view draw. Each runs down from its block, so the walk stops at
+	# the first block below the view; one starting above is kept when its bottom reaches in.
+	var timeline: Control = $Timeline
+	var timeline_y := timeline.global_position.y - global_position.y
+	for idx in range(timeline.get_child_count()):
+		var block := timeline.get_child(idx) as DialogicEventBlock
 
 		if block == null or not block.visible:
 			continue
+		if block.position.y + timeline_y > size.y:
+			break
 
+		var top := block.position.y + timeline_y
 		if settings.group_lines and block.is_group_starter() and not block.is_group_folded():
-			_draw_group_line(block, line_width)
+			var group_end := block.get_group_end()
+			if is_line_in_view(top, group_end.position.y + group_end.size.y + timeline_y, size.y):
+				_draw_group_line(block, line_width)
 
 		# A folded group shows only its bar; its lines would hang off a hidden icon.
 		if block.is_group_folded():
 			continue
 
 		if not (block.has_any_enabled_body_content or block.resource.can_contain_events):
+			continue
+
+		var lines_bottom := block.position.y + block.size.y
+		if block.end_node != null:
+			lines_bottom = maxf(lines_bottom, block.end_node.position.y + block.end_node.size.y)
+		if not is_line_in_view(top, lines_bottom + timeline_y, size.y):
 			continue
 
 		var icon_panel: Control = block.get_node("%IconPanel")
@@ -397,7 +419,7 @@ func _draw() -> void:
 			DialogicHierarchyLine.draw(self, origin, body_bottom, stroke, line_width, color)
 
 		## If the indentation has not changed, nothing else happens
-		if idx >= $Timeline.get_child_count()-1 or block.current_indent_level >= $Timeline.get_child(idx+1).current_indent_level:
+		if idx >= timeline.get_child_count()-1 or block.current_indent_level >= timeline.get_child(idx+1).current_indent_level:
 			continue
 
 		## Draw connection between opening and end branch events
@@ -431,6 +453,11 @@ func _draw() -> void:
 
 		var line_end: float = %Timeline.global_position.x + %Timeline.size.x - global_position.x
 		draw_line(Vector2(line_start, height), Vector2(line_end, height), get_theme_color("accent_color", "Editor"), DROP_LINE_WIDTH * _scale)
+
+
+## Whether a line from top down to bottom, in this area's space, shows in a view view_height tall.
+static func is_line_in_view(top: float, bottom: float, view_height: float) -> bool:
+	return bottom >= 0.0 and top <= view_height
 
 
 ## Whether block's shown body gets a line down from its icon: a list's always, any other event's
