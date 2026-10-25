@@ -10,6 +10,7 @@ extends Container
 var TimelineUndoRedo := UndoRedo.new()
 @onready var timeline_editor := get_parent().get_parent()
 var event_node
+var _branch_end_scene: PackedScene
 ## Whether the event palette shows only icons. Saved per user under PALETTE_COLLAPSED_SETTING.
 var palette_collapsed := true
 const CHOICE_GROUP_ICON_PATH := "res://addons/dialogic/Modules/Choice/icon_choice_group.svg"
@@ -254,6 +255,7 @@ func _ready() -> void:
 		return
 
 	event_node = load("res://addons/dialogic/Editor/Events/EventBlock/event_block.tscn")
+	_branch_end_scene = load("res://addons/dialogic/Editor/Events/BranchEnd.tscn")
 	%StickyHeaders.setup(self, %TimelineArea, event_node, settings)
 	var palette_margin := int(PALETTE_MARGIN * DialogicUtil.get_editor_scale())
 	for side: String in ["left", "top", "right", "bottom"]:
@@ -605,7 +607,7 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	var event_resource := row.event
 	var entry: DialogicTimelineEntry
 	if row.is_end():
-		var end: DialogicBranchEndBlock = load("res://addons/dialogic/Editor/Events/BranchEnd.tscn").instantiate()
+		var end: DialogicBranchEndBlock = _branch_end_scene.instantiate()
 		end.visual_editor = self
 		entry = end
 	else:

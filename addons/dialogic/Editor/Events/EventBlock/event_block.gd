@@ -168,10 +168,8 @@ func _ready() -> void:
 func initialize_ui() -> void:
 	var _scale := DialogicUtil.get_editor_scale()
 
-	add_theme_constant_override("margin_bottom", DialogicUtil.get_editor_setting("event_block_margin", 0) * _scale)
-
 	%PanelContainer.self_modulate = get_theme_color("accent_color", "Editor")
-	_row_style = load(ROW_STYLE).duplicate()
+	_row_style = ROW_STYLE.duplicate()
 	%PanelContainer.add_theme_stylebox_override("panel", _row_style)
 	# The bar sits outside the row's panel; matching its right margin lines its chevron up with the rows'.
 	%GroupBar.add_theme_constant_override("margin_right", int(_row_style.get_margin(SIDE_RIGHT)))
@@ -220,7 +218,9 @@ func initialize_ui() -> void:
 
 	%Body.add_theme_constant_override("margin_left", icon_size * _scale)
 
-	visual_deselect()
+	# A laid out block's selection is drawn by the visual editor once it is built.
+	if row == null:
+		visual_deselect()
 	update_contain_ui()
 
 
@@ -247,7 +247,7 @@ func _on_resized() -> void:
 ################################################################################
 
 ## Row background, built from this with the alpha of the row's state; see _apply_row_state().
-const ROW_STYLE := "res://addons/dialogic/Editor/Events/styles/selected_styleboxflat.tres"
+const ROW_STYLE: StyleBoxFlat = preload("res://addons/dialogic/Editor/Events/styles/selected_styleboxflat.tres")
 
 var _row_style: StyleBoxFlat
 var _redraw_frames_left := 0
@@ -557,7 +557,7 @@ func _draw() -> void:
 #region EVENT FIELDS
 ################################################################################
 
-var FIELD_SCENES := {
+const FIELD_SCENES := {
 	DialogicEvent.ValueType.MULTILINE_TEXT: 	"res://addons/dialogic/Editor/Events/Fields/field_text_multiline.tscn",
 	DialogicEvent.ValueType.SINGLELINE_TEXT: 	"res://addons/dialogic/Editor/Events/Fields/field_text_singleline.tscn",
 	DialogicEvent.ValueType.FILE: 				"res://addons/dialogic/Editor/Events/Fields/field_file.tscn",
@@ -576,6 +576,18 @@ var FIELD_SCENES := {
 	DialogicEvent.ValueType.AUDIO_PREVIEW: 		"res://addons/dialogic/Editor/Events/Fields/field_audio_preview.tscn",
 	DialogicEvent.ValueType.IMAGE_PREVIEW:		"res://addons/dialogic/Editor/Events/Fields/field_image_preview.tscn",
 	}
+
+# Field scenes by ValueType, held once loaded: nothing else holds them, so load() would parse
+# them again for every block. Loaded on first use, not preloaded, so this script's load doesn't
+# pull in every field script.
+static var _field_scenes: Dictionary[int, PackedScene] = {}
+
+
+static func _get_field_scene(field_type: int) -> PackedScene:
+	if not _field_scenes.has(field_type):
+		_field_scenes[field_type] = load(FIELD_SCENES[field_type])
+	return _field_scenes[field_type]
+
 
 func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 	var editor_info: Array = resource.get_event_editor_info()
@@ -620,7 +632,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		var editor_node: Control
 
 		if p.field_type in FIELD_SCENES:
-			editor_node = load(FIELD_SCENES[p.field_type]).instantiate()
+			editor_node = _get_field_scene(p.field_type).instantiate()
 
 		elif p.field_type == resource.ValueType.LABEL:
 			editor_node = Label.new()
@@ -1030,16 +1042,23 @@ func _place_properties_controls() -> void:
 
 ## Attached to the row: tinted in the event's color with an edge down its left, under the icon.
 func _style_properties_panel() -> void:
-	var _scale := DialogicUtil.get_editor_scale()
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(resource.event_color, PROPERTIES_TINT_OPACITY)
-	style.border_color = Color(resource.event_color, PROPERTIES_EDGE_OPACITY)
-	style.border_width_left = int(2 * _scale)
-	style.corner_radius_bottom_right = int(DialogicUtil.FIELD_CORNER_RADIUS * _scale)
-	style.content_margin_left = icon_size * _scale
-	style.content_margin_top = 2 * _scale
-	style.content_margin_bottom = 2 * _scale
-	%PropertiesPanel.add_theme_stylebox_override("panel", style)
+	var color := resource.event_color
+	if not _properties_styles.has(color):
+		var _scale := DialogicUtil.get_editor_scale()
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(color, PROPERTIES_TINT_OPACITY)
+		style.border_color = Color(color, PROPERTIES_EDGE_OPACITY)
+		style.border_width_left = int(2 * _scale)
+		style.corner_radius_bottom_right = int(DialogicUtil.FIELD_CORNER_RADIUS * _scale)
+		style.content_margin_left = icon_size * _scale
+		style.content_margin_top = 2 * _scale
+		style.content_margin_bottom = 2 * _scale
+		_properties_styles[color] = style
+	%PropertiesPanel.add_theme_stylebox_override("panel", _properties_styles[color])
+
+
+# The properties panel's style per event color, shared by every block of that color.
+static var _properties_styles: Dictionary[Color, StyleBoxFlat] = {}
 
 
 ## Redraws two frames on, once layout has settled. Counted on process_frame rather than
@@ -1173,7 +1192,7 @@ func _create_inline_text(p: Dictionary) -> void:
 	%Header.move_child(_inline_slot, %HeaderContent.get_index() + 1)
 
 	# The field scene's root is a LineEdit carrying the DialogicVisualEditorField script.
-	var field: DialogicVisualEditorField = load(FIELD_SCENES[DialogicEvent.ValueType.SINGLELINE_TEXT]).instantiate()
+	var field: DialogicVisualEditorField = _get_field_scene(DialogicEvent.ValueType.SINGLELINE_TEXT).instantiate()
 	field.event_resource = resource
 	field.property_name = _inline_property
 	field._load_display_info({'placeholder': p.display_info.get('placeholder', '')})

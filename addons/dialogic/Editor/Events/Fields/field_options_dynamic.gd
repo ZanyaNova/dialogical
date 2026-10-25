@@ -89,6 +89,9 @@ func _autofocus() -> void:
 #region BASIC
 ################################################################################
 
+const SUGGESTIONS_STYLE: StyleBox = preload("res://addons/dialogic/Editor/Events/styles/ResourceMenuPanelBackground.tres")
+
+
 func _ready() -> void:
 	var focus := get_theme_stylebox("focus", "LineEdit")
 	if has_theme_stylebox("focus", "DialogicEventEdit"):
@@ -105,7 +108,7 @@ func _ready() -> void:
 
 	%SelectButton.icon = get_theme_icon("Collapse", "EditorIcons")
 
-	%Suggestions.add_theme_stylebox_override('bg', load("res://addons/dialogic/Editor/Events/styles/ResourceMenuPanelBackground.tres"))
+	%Suggestions.add_theme_stylebox_override('bg', SUGGESTIONS_STYLE)
 	%Suggestions.hide()
 	%Suggestions.item_selected.connect(suggestion_selected)
 	%Suggestions.item_clicked.connect(suggestion_selected)

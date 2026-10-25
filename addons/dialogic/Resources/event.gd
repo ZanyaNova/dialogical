@@ -463,13 +463,20 @@ func parse_shortcode_parameters(shortcode: String) -> Dictionary:
 ################################################################################
 
 func _get_icon() -> Resource:
-	var _icon_file_name := "res://addons/dialogic/Editor/Images/Pieces/closed-icon.svg" # Default
-	# Check for both svg and png, but prefer svg if available
-	if ResourceLoader.exists(self.get_script().get_path().get_base_dir() + "/icon.svg"):
-		_icon_file_name = self.get_script().get_path().get_base_dir() + "/icon.svg"
-	elif ResourceLoader.exists(self.get_script().get_path().get_base_dir() + "/icon.png"):
-		_icon_file_name = self.get_script().get_path().get_base_dir() + "/icon.png"
-	return load(_icon_file_name)
+	var folder: String = get_script().get_path().get_base_dir()
+	if not _icons_by_folder.has(folder):
+		var _icon_file_name := "res://addons/dialogic/Editor/Images/Pieces/closed-icon.svg" # Default
+		# Check for both svg and png, but prefer svg if available
+		if ResourceLoader.exists(folder + "/icon.svg"):
+			_icon_file_name = folder + "/icon.svg"
+		elif ResourceLoader.exists(folder + "/icon.png"):
+			_icon_file_name = folder + "/icon.png"
+		_icons_by_folder[folder] = load(_icon_file_name)
+	return _icons_by_folder[folder]
+
+
+# The default icons by event script folder, held so every block doesn't search and parse them again.
+static var _icons_by_folder: Dictionary[String, Resource] = {}
 
 
 func set_default_color(value:Variant) -> void:

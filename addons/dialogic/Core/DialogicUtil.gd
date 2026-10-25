@@ -35,6 +35,8 @@ class NormalizedIcon:
 	var texture: Texture2D
 	## Drawn in its own colors, so it is never tinted.
 	var colored := false
+	## The icon file it was made from, held so the event's _get_icon() load() finds it cached.
+	var source: Texture2D
 
 	func _init(icon_texture: Texture2D, is_colored: bool) -> void:
 		texture = icon_texture
@@ -79,6 +81,7 @@ static func _get_normalized_icon(event: DialogicEvent) -> NormalizedIcon:
 		return null
 	if not _event_icons.has(icon.resource_path):
 		_event_icons[icon.resource_path] = _normalize_icon(icon)
+		_event_icons[icon.resource_path].source = icon
 	return _event_icons[icon.resource_path]
 
 

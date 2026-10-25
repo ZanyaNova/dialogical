@@ -581,7 +581,13 @@ func _on_editor_opened() -> void:
 	ui_update_needed.emit()
 
 
+# The portrait picker's icon, held so each block's editor info doesn't parse it again.
+static var _portrait_icon: Texture2D = null
+
+
 func build_event_editor() -> void:
+	if _portrait_icon == null:
+		_portrait_icon = load("res://addons/dialogic/Editor/Images/Resources/portrait.svg")
 	add_header_edit('character_identifier', ValueType.DYNAMIC_OPTIONS,
 			{'file_extension' 	: '.dch',
 			'mode'				: 2,
@@ -593,7 +599,7 @@ func build_event_editor() -> void:
 	add_header_edit('portrait', ValueType.DYNAMIC_OPTIONS,
 			{'suggestions_func' : get_portrait_suggestions,
 			'placeholder' 		: "(Don't change)",
-			'icon' 				: load("res://addons/dialogic/Editor/Images/Resources/portrait.svg"),
+			'icon' 				: _portrait_icon,
 			'collapse_when_empty': true,},
 			'should_show_portrait_selector()')
 	add_header_edit('bubble_style', ValueType.FIXED_OPTIONS,

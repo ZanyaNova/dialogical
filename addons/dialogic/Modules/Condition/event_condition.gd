@@ -51,7 +51,13 @@ func _init() -> void:
 
 # return a control node that should show on the END BRANCH node
 func _get_end_branch_control() -> Control:
-	return load(get_script().resource_path.get_base_dir().path_join('ui_condition_end.tscn')).instantiate()
+	if _end_control_scene == null:
+		_end_control_scene = load(get_script().resource_path.get_base_dir().path_join('ui_condition_end.tscn'))
+	return _end_control_scene.instantiate()
+
+
+# Held once loaded, so each end marker doesn't parse the scene again.
+static var _end_control_scene: PackedScene = null
 
 #endregion
 
