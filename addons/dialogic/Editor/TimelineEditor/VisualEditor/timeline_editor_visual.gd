@@ -1649,13 +1649,18 @@ func _prefill_new_event(event: DialogicEvent, at_index: int) -> void:
 
 # A change to the fresh block's other fields (e.g. the speaker picked after Ctrl+T) asks the
 # providers again, replacing their prefill. Editing the chip field itself ends freshness.
+# Providers are asked with the field empty, as for a new event: asked with their own prefill in
+# it, one that declines a field already holding a cue would take the prefill back, and this
+# handler's own set_property() would put it back, recursing without end.
 func _refresh_fresh_prefill(block: DialogicEventBlock) -> void:
 	if not is_instance_valid(_fresh_block) or block != _fresh_block:
 		return
 	if str(block.resource.get(_fresh_property)) != _fresh_prefill:
 		_fresh_block = null
 		return
+	block.resource.set(_fresh_property, "")
 	var prefill := DialogicChipRegistry.get_new_event_prefill(block.resource, get_chip_context(block))
+	block.resource.set(_fresh_property, _fresh_prefill)
 	if prefill == _fresh_prefill:
 		return
 	_fresh_prefill = prefill
