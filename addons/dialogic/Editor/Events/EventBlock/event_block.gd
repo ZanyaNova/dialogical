@@ -20,6 +20,9 @@ var mirror_of: DialogicEventBlock = null
 var settings := DialogicVisualEditorSettings.new()
 ## Injected by the visual editor; a line's room ends at its visible right edge. Null in previews.
 var timeline_area: DialogicTimelineArea = null
+## Injected by the visual editor, which lays out collapses and folds. Null in previews and sticky
+## copies, which collapse and fold only themselves.
+var visual_editor: DialogicVisualTimelineEditor = null
 # for choice and condition
 var end_node: DialogicBranchEndBlock = null:
 	get:
@@ -30,16 +33,20 @@ var end_node: DialogicBranchEndBlock = null:
 
 
 ## FLAGS
-# Whether the body is visible. For a block whose body is its content, the inverse of collapsed.
-var expanded := true
 var body_was_build := false
+## Whether any body field shows, content or property; the hierarchy line runs down a shown body.
 var has_any_enabled_body_content := false
+# Whether a content body field shows, and whether a property one does (see properties_open).
+var _has_enabled_content := false
+var _has_enabled_properties := false
+## Whether the properties panel is open: the body fields that aren't content (a choice's condition,
+## requirement, Else). Closed on every load and never saved, so bubbles stay easy to browse.
+var properties_open := false
 ## Whether this block's content is collapsed: its contained events (a choice's or condition's
 ## branch), or a content body, which a line slims to a one-line preview. The chevron toggles it.
 var collapsed := false
-## Whether the body is this block's content rather than its properties: it holds a line
-## (inline_when_fits) or a field whose display_info has "content". The chevron then shows and hides
-## the body, and the body toggle stays hidden.
+## Whether the body holds content: a line (inline_when_fits) or a field whose display_info has
+## "content". The chevron shows and hides it; the other body fields are properties.
 var body_is_content := false
 ## Whether the body edit marked inline_when_fits (a text event's line) shows in the header,
 ## because it fits there. Otherwise it is in the body, previewed in the header while collapsed.
@@ -121,9 +128,11 @@ func initialize_ui() -> void:
 	%Warning.position = Vector2(-5 * _scale, -10 * _scale)
 
 	# Properties Button: not a chevron, so it never reads as the collapse control.
-	%ToggleBodyVisibilityButton.icon = get_theme_icon("Tools", "EditorIcons")
+	%PropertiesButton.icon = get_theme_icon("Tools", "EditorIcons")
+	%PropertiesButton.toggled.connect(set_properties_open)
 	# Both toggles belong to this event, so their hover background takes its color.
-	(%ToggleBodyVisibilityButton as DialogicFlatButton).tint = resource.event_color
+	(%PropertiesButton as DialogicFlatButton).tint = resource.event_color
+	_style_properties_panel()
 	(%CollapseButton as DialogicFlatButton).tint = resource.event_color
 
 	# Icon Panel
@@ -160,14 +169,20 @@ func initialize_ui() -> void:
 
 
 func initialize_logic() -> void:
-	resized.connect(func(): await get_tree().process_frame;get_parent().get_parent().queue_redraw())
+	resized.connect(func() -> void:
+		await get_tree().process_frame
+		if timeline_area:
+			timeline_area.queue_redraw())
 
 	resource.ui_update_needed.connect(_on_resource_ui_update_needed)
 	resource.ui_update_warning.connect(set_warning)
 
 	content_changed.connect(recalculate_field_visibility)
 
-	_on_ToggleBodyVisibility_toggled(resource.expand_by_default or resource.created_by_button and not resource.collapse_on_create)
+	# A block just added from the palette opens its properties for their first values; fields
+	# build after _ready(), so this waits for them.
+	if resource.created_by_button and not resource.collapse_on_create:
+		set_properties_open.call_deferred(true)
 
 #endregion
 
@@ -354,7 +369,7 @@ func post_indent_update() -> void:
 ## (a line in the header has nothing to slim).
 func can_collapse() -> bool:
 	return end_node != null and not contained_events.is_empty() \
-			or body_is_content and has_any_enabled_body_content
+			or _has_enabled_content
 
 
 func _update_collapse_button() -> void:
@@ -434,28 +449,33 @@ var FIELD_SCENES := {
 	}
 
 func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
-	var current_body_container: HFlowContainer = null
-
 	if build_body and body_was_build:
 		build_body = false
-
 	if build_body:
-		if body_was_build:
-			return
-		current_body_container = _new_body_row()
-		%BodyContent.add_child(current_body_container)
 		body_was_build = true
+	# The row each kind of body field goes into next; a line break starts new ones.
+	var content_row: HFlowContainer = null
+	var properties_row: HFlowContainer = null
+	var shortcode_defaults := _get_shortcode_defaults() if build_header and mirror_of == null else {}
 
 	for p in resource.get_event_editor_info():
-		field_list.append({'node':null, 'location':p.location})
+		if p.name == "linebreak":
+			content_row = null
+			properties_row = null
+			continue
+		var display_info: Dictionary = p.get('display_info', {})
+		var in_body: bool = p.location == DialogicEvent.Location.BODY
+		var shows_inline: bool = in_body and display_info.get('inline_when_fits', false)
+		var is_content: bool = in_body and (shows_inline or display_info.get('content', false))
+		field_list.append({'node':null, 'location':p.location, 'inline_when_fits':shows_inline, 'content':is_content})
 		if p.has('condition'):
 			field_list[-1]['condition'] = p.condition
-		var shows_inline: bool = p.location == 1 and p.get('display_info', {}).get('inline_when_fits', false)
-		field_list[-1]['inline_when_fits'] = shows_inline
-		if p.location == DialogicEvent.Location.BODY and (shows_inline or p.get('display_info', {}).get('content', false)):
+		if is_content:
 			body_is_content = true
 		if shows_inline and build_header and mirror_of == null:
 			_create_inline_text(p)
+		if in_body and not is_content and not shortcode_defaults.is_empty():
+			_add_indicator(p, shortcode_defaults)
 
 		if !build_body and p.location == DialogicEvent.Location.BODY:
 			continue
@@ -466,16 +486,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		### 1. CREATE A NODE OF THE CORRECT TYPE FOR THE PROPERTY
 		var editor_node: Control
 
-		### LINEBREAK
-		if p.name == "linebreak":
-			field_list.remove_at(field_list.size()-1)
-			if !current_body_container.get_child_count():
-				current_body_container.queue_free()
-			current_body_container = _new_body_row()
-			%BodyContent.add_child(current_body_container)
-			continue
-
-		elif p.field_type in FIELD_SCENES:
+		if p.field_type in FIELD_SCENES:
 			editor_node = load(FIELD_SCENES[p.field_type]).instantiate()
 
 		elif p.field_type == resource.ValueType.LABEL:
@@ -524,8 +535,14 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			editor_node._load_display_info(p.display_info)
 
 		var location: Control = %HeaderContent
-		if p.location == DialogicEvent.Location.BODY:
-			location = current_body_container
+		if is_content:
+			if content_row == null:
+				content_row = _new_body_row(%BodyContent)
+			location = content_row
+		elif in_body:
+			if properties_row == null:
+				properties_row = _new_body_row(%PropertiesContent)
+			location = properties_row
 		elif p.location == DialogicEvent.Location.GROUP:
 			location = %GroupBar.get_fields()
 			# Plain text in the pill, editable in place.
@@ -603,51 +620,50 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 				field_list.append({'node': right_label, 'condition':p.condition, 'location':p.location})
 
 
-	if build_body:
-		if current_body_container.get_child_count() == 0:
-			expanded = false
-			%Body.visible = false
-
 	update_contain_ui()
 	_apply_header_justify()
 	_place_collapse_button()
+	_place_properties_controls()
 
 	recalculate_field_visibility()
+	# Content shows from the start; a restored collapse hides it again.
+	if build_header and body_is_content and not body_was_build and mirror_of == null:
+		build_editor(false, true)
 
 
-## A row of body fields. It and the layout around it ignore the mouse: a line's box rises into
-## the header row (_layout_body_text()), so anything there that took clicks would cover the header
-## fields and the row itself; empty space falls through to the block, which selects it.
-func _new_body_row() -> HFlowContainer:
+## A row of body fields, added to parent. It and the layout around it ignore the mouse: a line's
+## box rises into the header row (_layout_body_text()), so anything there that took clicks would
+## cover the header fields and the row itself; empty space falls through to the block.
+func _new_body_row(parent: Control) -> HFlowContainer:
 	var row := HFlowContainer.new()
 	row.mouse_filter = MOUSE_FILTER_IGNORE
+	parent.add_child(row)
 	return row
 
 
 func recalculate_field_visibility() -> void:
-	has_any_enabled_body_content = false
+	_has_enabled_content = false
+	_has_enabled_properties = false
 	for p in field_list:
+		var enabled := true
 		# Shown in the header instead, so it neither shows here nor counts as body content.
 		if p.get("inline_when_fits", false) and text_inline:
-			if p.node != null:
-				p.node.hide()
-		elif not p.has("condition") or p.condition.is_empty():
-			if p.node != null:
-				p.node.show()
-			if p.location == 1:
-				has_any_enabled_body_content = true
-		else:
-			if _evaluate_visibility_condition(p):
-				if p.node != null:
-					if p.node.visible == false and p.has("property"):
-						p.node._set_value(resource.get(p.property))
-					p.node.show()
-				if p.location == 1:
-					has_any_enabled_body_content = true
+			enabled = false
+		elif p.has("condition") and not p.condition.is_empty():
+			enabled = _evaluate_visibility_condition(p)
+			if enabled and p.node != null and p.node.visible == false and p.has("property"):
+				p.node._set_value(resource.get(p.property))
+		if p.node != null:
+			p.node.visible = enabled
+		if enabled and p.location == DialogicEvent.Location.BODY:
+			if p.get("content", false):
+				_has_enabled_content = true
 			else:
-				if p.node != null:
-					p.node.hide()
-	%ToggleBodyVisibilityButton.visible = has_any_enabled_body_content and not body_is_content
+				_has_enabled_properties = true
+	has_any_enabled_body_content = _has_enabled_content or _has_enabled_properties
+	%PropertiesControls.visible = _has_enabled_properties and mirror_of == null
+	_update_indicators()
+	_update_body_visibility()
 	_update_collapse_button()
 	if _body_text_holder:
 		_body_text_holder.visible = _get_body_text_field().visible
@@ -770,6 +786,186 @@ func _apply_header_justify() -> void:
 	%HeaderContent.size_flags_horizontal = SIZE_EXPAND_FILL if hug else SIZE_FILL
 	_header_dialogue_field.size_flags_horizontal = SIZE_EXPAND | SIZE_SHRINK_END if hug else SIZE_FILL
 	_place_collapse_button()
+	_place_properties_controls()
+
+#endregion
+
+
+#region PROPERTIES
+################################################################################
+# The properties button shows the body fields that aren't content. Faint glyphs beside it mark
+# each of those fields whose value isn't its default, so set properties show while it is closed.
+# Defaults come from get_shortcode_parameters(); a field outside them opts in with display_info
+# "indicator", taking its script default. display_info "indicator" picks the glyph and
+# "indicator_label" its hover label (else left_text, else the property name).
+
+## Glyph of a field whose display_info names none.
+const DEFAULT_INDICATOR := "•"
+## Opacity of the glyphs, so they never compete with the bubble.
+const INDICATOR_OPACITY := 0.45
+## Longest value a glyph's tooltip shows before it truncates.
+const INDICATOR_VALUE_MAX_LENGTH := 60
+## Opacity of the event-colored tint behind the open panel, and of its edge.
+const PROPERTIES_TINT_OPACITY := 0.07
+const PROPERTIES_EDGE_OPACITY := 0.5
+
+
+class _Indicator:
+	var property: String
+	var label_text: String
+	var default_value: Variant
+	var condition: String
+	var options: Array
+	var glyph: Label
+
+
+var _indicators: Array[_Indicator] = []
+
+
+## Opens or closes the properties panel, as the properties button does.
+func set_properties_open(value: bool) -> void:
+	if value and not body_was_build:
+		build_editor(false, true)
+	properties_open = value
+	%PropertiesButton.set_pressed_no_signal(value)
+	_update_body_visibility()
+	_redraw_lines()
+
+
+## The glyphs of the fields whose values aren't their defaults, for checks.
+func get_shown_indicators() -> Array[Label]:
+	var shown: Array[Label] = []
+	for indicator in _indicators:
+		if indicator.glyph.visible:
+			shown.append(indicator.glyph)
+	return shown
+
+
+## Shows the part of the body holding field: the properties panel, or the content.
+func reveal_field(field: Control) -> void:
+	if %PropertiesPanel.is_ancestor_of(field):
+		set_properties_open(true)
+	elif body_is_content:
+		set_collapsed(false)
+
+
+## Content shows while not collapsed, the properties panel while open.
+func _update_body_visibility() -> void:
+	var real := mirror_of == null
+	%Body.visible = real and _has_enabled_content and not collapsed
+	%PropertiesPanel.visible = real and _has_enabled_properties and properties_open
+
+
+## Whether a body part shows, which the hierarchy line runs down.
+func is_body_shown() -> bool:
+	return %Body.visible or %PropertiesPanel.visible
+
+
+## The button goes on the side away from the bubble: after the left-justified fields when a header
+## bubble (a choice's text) hugs the right, else at the row's far end past the chevron, as a line
+## spans the row. The glyphs sit on the button's inner side.
+func _place_properties_controls() -> void:
+	var controls: Control = %PropertiesControls
+	var beside_left := _header_dialogue_field != null and _hugs_right()
+	var target: Control = %HeaderContent if beside_left else %Header
+	if controls.get_parent() == target:
+		target.move_child(controls, -1)
+	else:
+		controls.reparent(target, false)
+	if beside_left:
+		target.move_child(controls, _header_dialogue_field.get_index())
+	controls.move_child(%PropertiesButton, 0 if beside_left else -1)
+
+
+## Attached to the row: tinted in the event's color with an edge down its left, under the icon.
+func _style_properties_panel() -> void:
+	var _scale := DialogicUtil.get_editor_scale()
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(resource.event_color, PROPERTIES_TINT_OPACITY)
+	style.border_color = Color(resource.event_color, PROPERTIES_EDGE_OPACITY)
+	style.border_width_left = int(2 * _scale)
+	style.corner_radius_bottom_right = int(DialogicUtil.FIELD_CORNER_RADIUS * _scale)
+	style.content_margin_left = icon_size * _scale
+	style.content_margin_top = 2 * _scale
+	style.content_margin_bottom = 2 * _scale
+	%PropertiesPanel.add_theme_stylebox_override("panel", style)
+
+
+func _redraw_lines() -> void:
+	await get_tree().process_frame
+	await get_tree().process_frame
+	queue_redraw()
+	if timeline_area:
+		timeline_area.queue_redraw()
+
+
+func _get_shortcode_defaults() -> Dictionary:
+	var defaults := {}
+	for info: Dictionary in resource.get_shortcode_parameters().values():
+		defaults[info.property] = info.get("default")
+	return defaults
+
+
+func _add_indicator(p: Dictionary, shortcode_defaults: Dictionary) -> void:
+	var display_info: Dictionary = p.get("display_info", {})
+	if not (shortcode_defaults.has(p.name) or display_info.has("indicator")):
+		return
+	for existing in _indicators:
+		if existing.property == p.name:
+			return
+	var indicator := _Indicator.new()
+	indicator.property = p.name
+	indicator.default_value = shortcode_defaults[p.name] if shortcode_defaults.has(p.name) \
+			else resource.get_script().get_property_default_value(p.name)
+	indicator.label_text = display_info.get("indicator_label", str(p.get("left_text", "")).trim_suffix(":").strip_edges())
+	if indicator.label_text.is_empty():
+		indicator.label_text = p.name.capitalize()
+	indicator.condition = p.get("condition", "")
+	indicator.options = display_info.get("options", [])
+	indicator.glyph = Label.new()
+	indicator.glyph.text = display_info.get("indicator", DEFAULT_INDICATOR)
+	indicator.glyph.modulate.a = INDICATOR_OPACITY
+	indicator.glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	# Labels ignore the mouse by default, which would drop their tooltips.
+	indicator.glyph.mouse_filter = MOUSE_FILTER_PASS
+	%Indicators.add_child(indicator.glyph)
+	_indicators.append(indicator)
+
+
+func _update_indicators() -> void:
+	for indicator in _indicators:
+		var value: Variant = resource.get(indicator.property)
+		# A default the script can't report counts as an empty value ("", 0, false, {}).
+		var differs: bool = (true if value else false) if indicator.default_value == null 				else not _same_value(value, indicator.default_value)
+		var shown := differs and (indicator.condition.is_empty()
+				or _evaluate_visibility_condition({"condition": indicator.condition, "property": indicator.property}))
+		indicator.glyph.visible = shown
+		if shown:
+			indicator.glyph.tooltip_text = "%s: %s" % [indicator.label_text, _describe_value(indicator, value)]
+
+
+func _same_value(a: Variant, b: Variant) -> bool:
+	return typeof(a) == typeof(b) and a == b
+
+
+## value as a reader knows it: an option's label, a uid's file name, chips as their labels.
+func _describe_value(indicator: _Indicator, value: Variant) -> String:
+	var text := str(value)
+	for option: Dictionary in indicator.options:
+		if _same_value(option.get("value"), value):
+			text = str(option.get("label", text))
+	if value is String:
+		text = get_display_text(_readable_uid(value))
+	if text.length() > INDICATOR_VALUE_MAX_LENGTH:
+		text = text.left(INDICATOR_VALUE_MAX_LENGTH - 1) + "…"
+	return text
+
+
+func _readable_uid(text: String) -> String:
+	if not text.begins_with("uid://"):
+		return text
+	var id := ResourceUID.text_to_id(text)
+	return ResourceUID.get_id_path(id).get_file() if ResourceUID.has_id(id) else text
 
 #endregion
 
@@ -797,10 +993,9 @@ func _create_inline_text(p: Dictionary) -> void:
 	_inline_slot.mouse_filter = MOUSE_FILTER_IGNORE
 	_inline_slot.size_flags_horizontal = SIZE_EXPAND_FILL
 	_inline_slot.clip_contents = true
-	# After the body toggle, taking the rest of the header: inline the toggle hides, so the line
-	# follows the other fields; collapsed, the preview follows the toggle.
+	# After the header fields, taking the rest of the header.
 	%Header.add_child(_inline_slot)
-	%Header.move_child(_inline_slot, %ToggleBodyVisibilityButton.get_index() + 1)
+	%Header.move_child(_inline_slot, %HeaderContent.get_index() + 1)
 
 	# The field scene's root is a LineEdit carrying the DialogicVisualEditorField script.
 	var field: DialogicVisualEditorField = load(FIELD_SCENES[DialogicEvent.ValueType.SINGLELINE_TEXT]).instantiate()
@@ -861,10 +1056,10 @@ func _update_inline_text() -> void:
 	if not _inline_edit.has_focus() and _inline_edit.text != text:
 		_inline_edit.text = text
 	_inline_edit.visible = text_inline
-	_inline_preview.visible = not text_inline and not expanded
+	_inline_preview.visible = not text_inline and collapsed
 	_scan_chips(text)
 	_inline_preview.text = _chip_scan_preview
-	%Body.visible = expanded and has_any_enabled_body_content
+	_update_body_visibility()
 	if _body_text_holder and not text_inline:
 		_layout_body_text()
 	_layout_inline()
@@ -897,7 +1092,7 @@ func _layout_inline() -> void:
 	var width := minf(maxf(_get_inline_width(shown), _inline_edit.get_combined_minimum_size().x), room)
 	if not text_inline:
 		var body_field := _get_body_text_field()
-		if expanded and body_field:
+		if not collapsed and body_field:
 			width = body_field.size.x
 		else:
 			width = minf(_get_inline_width(_inline_preview.text), room)
@@ -1004,8 +1199,8 @@ func _focus_text(caret: int) -> void:
 		_inline_edit.grab_focus()
 		_inline_edit.caret_column = caret
 		return
-	if not expanded:
-		_on_ToggleBodyVisibility_toggled(true)
+	if collapsed:
+		set_collapsed(false)
 	var body_field := _get_body_text_field()
 	if body_field == null:
 		return
@@ -1125,10 +1320,13 @@ func _on_collapse_toggled(toggled:bool) -> void:
 ## Sets collapsed and the chevron to match without laying out; the caller runs indent_events().
 ## A content body opens or closes with it.
 func restore_collapsed(value: bool) -> void:
-	if body_is_content and expanded == value:
-		_on_ToggleBodyVisibility_toggled(not value)
 	collapsed = value
+	if body_is_content and not value and not body_was_build:
+		build_editor(false, true)
 	_sync_chevron()
+	_update_body_visibility()
+	if _inline_slot:
+		_update_inline_text()
 
 
 func _sync_chevron() -> void:
@@ -1153,17 +1351,15 @@ func set_collapsed(value: bool) -> void:
 
 
 func _collapse_in_editor(value: bool, with_siblings: bool) -> void:
-	var timeline_editor: Node = find_parent("VisualEditor")
-	if timeline_editor != null:
-		timeline_editor.collapse_content(self, value, with_siblings)
+	if visual_editor:
+		visual_editor.collapse_content(self, value, with_siblings)
 	else:
 		restore_collapsed(value)
 
 
 func _fold_in_editor(folded: bool, with_siblings: bool) -> void:
-	var timeline_editor: Node = find_parent("VisualEditor")
-	if timeline_editor != null:
-		timeline_editor.fold_group(self, folded, with_siblings)
+	if visual_editor:
+		visual_editor.fold_group(self, folded, with_siblings)
 	else:
 		group_folded = folded
 	queue_redraw()
@@ -1179,7 +1375,6 @@ func get_collapse_button() -> Button:
 
 ## Turns this block into a sticky-row copy of mirror_of: its header, or only its group bar.
 func show_as_mirror(group_bar_only: bool) -> void:
-	_on_ToggleBodyVisibility_toggled(false)
 	if group_bar_only:
 		group_starter = self
 		group_members = mirror_of.group_members
@@ -1209,29 +1404,6 @@ func refresh_from_resource() -> void:
 
 
 
-func _on_ToggleBodyVisibility_toggled(button_pressed:bool) -> void:
-	if button_pressed and not body_was_build:
-		build_editor(false, true)
-	%ToggleBodyVisibilityButton.set_pressed_no_signal(button_pressed)
-
-	expanded = button_pressed
-	if body_is_content:
-		collapsed = not button_pressed
-		_sync_chevron()
-	%Body.visible = button_pressed
-	if _inline_slot:
-		_update_inline_text()
-
-
-	await get_tree().process_frame
-	await get_tree().process_frame
-	queue_redraw()
-
-	if find_parent("TimelineArea") != null:
-		find_parent("TimelineArea").queue_redraw()
-
-
-
 
 func _on_EventNode_gui_input(event:InputEvent) -> void:
 	if mirror_of:
@@ -1244,8 +1416,8 @@ func _on_EventNode_gui_input(event:InputEvent) -> void:
 		if event.double_click:
 			if body_is_content and can_collapse():
 				set_collapsed(not collapsed)
-			elif has_any_enabled_body_content:
-				_on_ToggleBodyVisibility_toggled(!expanded)
+			elif _has_enabled_properties:
+				set_properties_open(not properties_open)
 	# For opening the context menu
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:

@@ -1,4 +1,5 @@
 @tool
+class_name DialogicVisualTimelineEditor
 extends Container
 
 ## Visual mode of the timeline editor.
@@ -502,6 +503,7 @@ func add_event_node(event_resource:DialogicEvent, at_index:int = -1, auto_select
 	block.resource = event_resource
 	block.settings = settings
 	block.timeline_area = %TimelineArea
+	block.visual_editor = self
 	block.chip_context_source = get_chip_context.bind(block)
 	block.chip_applied.connect(_on_chip_applied.bind(block))
 	block.content_changed.connect(_refresh_fresh_prefill.bind(block))
@@ -1830,10 +1832,7 @@ func search_navigate(navigate_up := false) -> void:
 		if not event in selected_items:
 			select_item(next_pos[0], false)
 		%TimelineArea.ensure_control_visible(event)
-		if event.body_is_content:
-			event.restore_collapsed(false)
-		else:
-			event._on_ToggleBodyVisibility_toggled(true)
+		event.reveal_field(field)
 		field.call_deferred("select", result.y, result.x, result.y, result.x+len(get_meta("current_search")))
 
 

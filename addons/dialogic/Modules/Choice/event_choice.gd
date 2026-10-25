@@ -237,20 +237,22 @@ func build_event_editor() -> void:
 	add_header_edit("text", ValueType.SINGLELINE_TEXT, {'autofocus':true, 'dialogue':true})
 	add_body_edit("", ValueType.LABEL, {"text":"Condition:"})
 	add_body_edit("_has_condition", ValueType.BOOL_BUTTON, {"editor_icon":["Add", "EditorIcons"], "tooltip":"Add Condition"}, "not _has_condition")
-	add_body_edit("condition", ValueType.CONDITION, {}, "_has_condition")
+	add_body_edit("condition", ValueType.CONDITION, {"indicator": "?"}, "_has_condition")
 	add_body_edit("_has_condition", ValueType.BOOL_BUTTON, {"editor_icon":["Remove", "EditorIcons"], "tooltip":"Remove Condition"}, "_has_condition")
 	add_body_line_break()
 	add_body_edit("", ValueType.LABEL, {"text":"Requirement:"})
 	add_body_edit("_has_requirement", ValueType.BOOL_BUTTON, {"editor_icon":["Add", "EditorIcons"], "tooltip":"Add RequirementSet"}, "not _has_requirement")
 	add_body_edit("requirement_uid", ValueType.FILE, {
 			"file_filter": "*.tres",
-			"placeholder": "Pick a RequirementSet .tres"}, "_has_requirement")
+			"placeholder": "Pick a RequirementSet .tres",
+			"indicator": "!",
+			"indicator_label": "Requirement"}, "_has_requirement")
 	add_body_edit("requirement_display_name", ValueType.CUSTOM, {
 			"path": "res://addons/zanya_game_core/dialogue/dialogic/field_resource_opener.tscn"},
 			"not requirement_uid.is_empty()")
 	add_body_edit("_has_requirement", ValueType.BOOL_BUTTON, {"editor_icon":["Remove", "EditorIcons"], "tooltip":"Remove RequirementSet"}, "_has_requirement")
 	add_body_line_break()
-	add_body_edit("else_action", ValueType.FIXED_OPTIONS, {'left_text':'Else:',
+	add_body_edit("else_action", ValueType.FIXED_OPTIONS, {'left_text':'Else:', 'indicator':'¬',
 		'options': [
 			{
 				'label': 'Default',
@@ -267,16 +269,18 @@ func build_event_editor() -> void:
 		]}, '_has_condition or _has_requirement')
 	add_body_edit("disabled_text", ValueType.SINGLELINE_TEXT, {
 			'left_text':'Disabled text:',
+			'indicator':'"',
 			'placeholder':'(Empty for same)'}, 'allow_alt_text()')
 	add_body_line_break()
 	if has_cues:
 		add_body_edit("hover_cue", ValueType.MULTILINE_TEXT, {
 				"single_line": true,
 				"left_text": "Hover:",
+				"indicator": "~",
 				"placeholder": "(None)",
 				"tooltip": "A cue the game runs while this choice is hovered or focused (e.g. a camera)."})
 		add_body_line_break()
-	add_body_edit("extra_data", ValueType.DICTIONARY, {"left_text":"Extra Data:"})
+	add_body_edit("extra_data", ValueType.DICTIONARY, {"left_text":"Extra Data:", "indicator":"+"})
 
 
 func allow_alt_text() -> bool:

@@ -25,6 +25,14 @@ const CONTENT_MARGIN := 4.0
 		if is_node_ready():
 			apply_style(self, tint)
 
+## A toggle that stays lit while pressed, for a state worth seeing at a glance (open properties).
+## Off, a pressed toggle looks like rest and only hovering lights it.
+@export var lit_while_pressed := false:
+	set(value):
+		lit_while_pressed = value
+		if is_node_ready():
+			apply_style(self, tint)
+
 
 func _ready() -> void:
 	apply_style(self, tint)
@@ -49,8 +57,9 @@ static func apply_style(button: Button, background_tint := Color.TRANSPARENT) ->
 	button.flat = false
 	# A toggle stays pressed while on (an expanded body, a collapsed branch), so for toggles pressed
 	# looks like rest and only hovering lights up.
-	var pressed_style: StyleBox = idle if button.toggle_mode else active
-	var pressed_color := Color(content, IDLE_OPACITY) if button.toggle_mode else content
+	var quiet_pressed := button.toggle_mode and not (button is DialogicFlatButton and (button as DialogicFlatButton).lit_while_pressed)
+	var pressed_style: StyleBox = idle if quiet_pressed else active
+	var pressed_color := Color(content, IDLE_OPACITY) if quiet_pressed else content
 	for state: String in ["normal", "disabled", "focus"]:
 		button.add_theme_stylebox_override(state, idle)
 	button.add_theme_stylebox_override("pressed", pressed_style)

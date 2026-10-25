@@ -149,14 +149,24 @@ stretch_mode = 5
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="ToggleBodyVisibilityButton" type="Button" parent="Layout/PanelIndent/PanelContainer/VBox/Header" unique_id=1546027131]
+[node name="PropertiesControls" type="HBoxContainer" parent="Layout/PanelIndent/PanelContainer/VBox/Header"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 0
+
+[node name="PropertiesButton" type="Button" parent="Layout/PanelIndent/PanelContainer/VBox/Header/PropertiesControls" unique_id=1546027131]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(20, 0)
 layout_mode = 2
-size_flags_horizontal = 0
 tooltip_text = "Show/Hide properties"
 toggle_mode = true
 script = ExtResource("8_flatbutton")
+lit_while_pressed = true
+
+[node name="Indicators" type="HBoxContainer" parent="Layout/PanelIndent/PanelContainer/VBox/Header/PropertiesControls"]
+unique_name_in_owner = true
+layout_mode = 2
 
 [node name="CollapseButton" type="Button" parent="Layout/PanelIndent/PanelContainer/VBox/Header" unique_id=2142489134]
 unique_name_in_owner = true
@@ -182,5 +192,17 @@ size_flags_horizontal = 3
 size_flags_vertical = 3
 mouse_filter = 2
 
+[node name="PropertiesPanel" type="PanelContainer" parent="Layout/PanelIndent/PanelContainer/VBox"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
+[node name="PropertiesContent" type="VBoxContainer" parent="Layout/PanelIndent/PanelContainer/VBox/PropertiesPanel"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+mouse_filter = 2
+
 [connection signal="gui_input" from="." to="." method="_on_EventNode_gui_input"]
-[connection signal="toggled" from="Layout/PanelIndent/PanelContainer/VBox/Header/ToggleBodyVisibilityButton" to="." method="_on_ToggleBodyVisibility_toggled"]

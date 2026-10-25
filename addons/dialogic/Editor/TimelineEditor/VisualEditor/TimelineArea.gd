@@ -390,7 +390,7 @@ func _draw() -> void:
 		var selected: bool = block.is_selected() or block.end_node and block.end_node.is_selected()
 		var color := _line_color(block.resource.event_color, selected)
 
-		if block.expanded and not block.resource.can_contain_events:
+		if block.is_body_shown() and not block.resource.can_contain_events:
 			var body_bottom := block.global_position.y + block.size.y - line_width / 2 - global_position.y
 			DialogicHierarchyLine.draw(self, origin, body_bottom, 0.0, line_width, color)
 
