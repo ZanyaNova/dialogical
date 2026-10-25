@@ -24,7 +24,8 @@ extends DialogicEvent
 @export var bubble_style := BubbleStyle.SPEECH
 ## The line's recorded voice, as an opaque reference the game resolves (nlr1: a VoiceLineData
 ## uid). Saved as [voice=...] before the colon. A voiced line advances on its own once its
-## voice ends; clear it to make the line wait for input again.
+## voice ends; a press completes the reveal, the next press cuts the voice. Clear it to
+## make the line wait for input again.
 @export var voice := ""
 
 ### Helpers
@@ -63,6 +64,9 @@ const BUBBLE_STYLE_NAMES: PackedStringArray = ["speech", "thought", "yell"]
 ## Seconds a voiced line holds after its reveal before it advances, when its voice has already
 ## ended; a voice still playing holds it longer.
 const VOICED_LINE_ADVANCE_DELAY := 0.4
+## While a section of a sliced voiced line holds, the voice position the next section starts
+## at; -1 otherwise.
+var _next_section_start := -1.0
 
 enum States {REVEALING, IDLE, DONE}
 var state := States.IDLE
@@ -187,10 +191,15 @@ func _execute() -> void:
 			state = States.REVEALING
 			_try_play_current_line_voice()
 			final_text = dialogic.Text.update_dialog_text(final_text, false, is_append)
-			# After update_dialog_text(), which resets this line's auto-advance.
-			if not voice.is_empty():
-				dialogic.Inputs.auto_advance.enabled_until_next_event = true
-				dialogic.Inputs.auto_advance.override_delay_for_current_event = VOICED_LINE_ADVANCE_DELAY
+			# After update_dialog_text(), which resets this line's auto-advance and starts its
+			# voice. A voiced line whose voice isn't playing waits for input.
+			_next_section_start = -1.0
+			if not voice.is_empty() and dialogic.has_subsystem('Voice') and dialogic.Voice.is_running():
+				if section_idx < len(split_text) - 1:
+					_next_section_start = _get_next_section_start()
+				else:
+					dialogic.Inputs.auto_advance.enabled_until_next_event = true
+					dialogic.Inputs.auto_advance.override_delay_for_current_event = VOICED_LINE_ADVANCE_DELAY
 
 			dialogic.Text.text_started.emit({"text":final_text, "character":character, "portrait":portrait, "append": is_append, "bubble_style": bubble_style})
 
@@ -232,6 +241,8 @@ func _execute() -> void:
 			if not dialogic.Inputs.auto_skip.enabled:
 				await advance
 
+		elif _next_section_start >= 0:
+			await _hold_voiced_section()
 		else:
 			await advance
 
@@ -332,6 +343,40 @@ func _disconnect_signals() -> void:
 		dialogic.Inputs.auto_skip.toggled.disconnect(_on_auto_skip_enable)
 
 
+## The pace provider's start of the section after this one, or -1 without a provider.
+func _get_next_section_start() -> float:
+	if not dialogic.has_subsystem(DialogicPaceProvider.SUBSYSTEM_NAME):
+		return -1.0
+	var provider := dialogic.get_subsystem(DialogicPaceProvider.SUBSYSTEM_NAME) as DialogicPaceProvider
+	return provider.get_next_section_start() if provider else -1.0
+
+
+## Holds a finished section of a sliced voiced line until the voice reaches the next
+## section or a press advances. A voice that stops first leaves the line waiting for input.
+func _hold_voiced_section() -> void:
+	var held := [true]
+	var release := func() -> void: held[0] = false
+	advance.connect(release, CONNECT_ONE_SHOT)
+	while held[0] and dialogic.Voice.is_running() and dialogic.Voice.voice_player.get_playback_position() < _next_section_start:
+		await dialogic.get_tree().process_frame
+	if advance.is_connected(release):
+		advance.disconnect(release)
+		if not dialogic.Voice.is_running():
+			await advance
+
+
+## A press past a voiced section: a sliced line's voice seeks to the next section, any other
+## voiced line's voice stops.
+func _cut_voice() -> void:
+	if voice.is_empty() or not dialogic.has_subsystem('Voice'):
+		return
+	if _next_section_start >= 0:
+		if dialogic.Voice.voice_player.playing:
+			dialogic.Voice.voice_player.seek(_next_section_start)
+	else:
+		dialogic.Voice.stop_audio()
+
+
 ## Tries to play the voice clip for the current line.
 func _try_play_current_line_voice() -> void:
 	# If Auto-Skip is enabled and we skip voice clips, we don't want to play.
@@ -349,10 +394,12 @@ func _on_dialogic_input_action() -> void:
 	match state:
 		States.REVEALING:
 			if dialogic.Text.is_text_reveal_skippable():
-				dialogic.Text.skip_text_reveal()
+				# A voiced line's first press completes the section; its voice plays on.
+				dialogic.Text.skip_text_reveal(not voice.is_empty())
 				dialogic.Inputs.stop_timers()
 		_:
 			if dialogic.Inputs.manual_advance.is_enabled():
+				_cut_voice()
 				advance.emit()
 				dialogic.Inputs.stop_timers()
 
@@ -549,7 +596,7 @@ func build_event_editor() -> void:
 			]})
 	add_body_edit('text', ValueType.MULTILINE_TEXT, {'autofocus':true, 'inline_when_fits':true, 'dialogue':true})
 	add_body_edit('voice', ValueType.SINGLELINE_TEXT, {'left_text':'Voice:', 'indicator':'🔊',
-			'placeholder':'(Unvoiced)'})
+			'placeholder':'(Unvoiced)'}, '!voice.is_empty()')
 
 
 func should_show_portrait_selector() -> bool:

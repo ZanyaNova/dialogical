@@ -487,13 +487,13 @@ func is_text_voice_synced() -> bool:
 #region TEXT REVEAL SKIPPING
 
 ## Skips (instant finishes) the text reveal if it's going on right now.
-## Also stops voice lines, if they are happening.
+## Also stops voice lines, if they are happening, unless [param keep_voice].
 ## Unless you want to force this, you should check is_text_reveal_skippable() before calling this.
-func skip_text_reveal() -> void:
+func skip_text_reveal(keep_voice := false) -> void:
 	for text_node in get_tree().get_nodes_in_group('dialogic_dialog_text'):
 		if text_node.is_visible_in_tree():
 			text_node.finish_text()
-	if dialogic.has_subsystem('Voice'):
+	if dialogic.has_subsystem('Voice') and not keep_voice:
 		dialogic.Voice.stop_audio()
 
 

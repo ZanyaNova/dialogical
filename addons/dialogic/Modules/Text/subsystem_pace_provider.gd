@@ -21,6 +21,20 @@ const SUBSYSTEM_NAME := "PaceProvider"
 
 ## True when [param spoken_text]'s times are fixed, such as a voice's: a speed change
 ## mid-line ([speed], [lspeed], the reader's text speed) leaves them instead of rescaling
-## the rest of the reveal.
+## the rest of the reveal. Asked after [method get_reveal_times] for the same text, so a
+## provider may answer from what that call found.
 func are_reveal_times_fixed(_spoken_text: String) -> bool:
 	return false
+
+
+## Seconds into the current reveal by the provider's own clock, such as a voice's playback
+## position, read every frame of a fixed reveal; negative to count frame time instead.
+func get_reveal_clock() -> float:
+	return -1.0
+
+
+## The voice position, in seconds, at which the section after the current one starts, for a
+## line whose [n+] sections slice one recording; negative when there is none. The text event
+## holds a finished section until the voice reaches it, and a press seeks the voice there.
+func get_next_section_start() -> float:
+	return -1.0

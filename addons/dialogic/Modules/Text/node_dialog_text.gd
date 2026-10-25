@@ -40,6 +40,8 @@ var reveal_elapsed: float = 0
 var reveal_start_index := 0
 ## True when the provider fixed this reveal's times (a voice): speed changes leave them.
 var _reveal_times_fixed := false
+## The provider whose clock times a fixed reveal; null otherwise.
+var _pace_provider: DialogicPaceProvider
 ## Set once a PaceProvider subsystem of the wrong type has been reported.
 static var _reported_wrong_provider := false
 ## True until the paced reveal's first frame: that frame's delta began before the reveal
@@ -117,6 +119,8 @@ func reveal_text(_text: String, keep_previous:=false) -> void:
 ## Per-character times for the text being revealed, from the registered DialogicPaceProvider.
 ## Empty when none is registered or it declines the line.
 func _get_paced_reveal_times() -> PackedFloat32Array:
+	_pace_provider = null
+	_reveal_times_fixed = false
 	var dialogic := DialogicUtil.autoload()
 	if not dialogic or not dialogic.has_subsystem(DialogicPaceProvider.SUBSYSTEM_NAME):
 		return PackedFloat32Array()
@@ -127,8 +131,9 @@ func _get_paced_reveal_times() -> PackedFloat32Array:
 			push_error("[Dialogic] The %s subsystem does not extend DialogicPaceProvider; revealing at the letter speed." % DialogicPaceProvider.SUBSYSTEM_NAME)
 		return PackedFloat32Array()
 	var spoken_text := get_parsed_text().substr(reveal_start_index)
-	_reveal_times_fixed = provider.are_reveal_times_fixed(spoken_text)
 	var times := provider.get_reveal_times(spoken_text, active_speed)
+	_reveal_times_fixed = provider.are_reveal_times_fixed(spoken_text)
+	_pace_provider = provider if _reveal_times_fixed else null
 	if not times.is_empty() and times.size() != spoken_text.length() + 1:
 		push_error("[Dialogic] PaceProvider returned %d reveal times for %d characters; revealing at the letter speed." % [times.size(), spoken_text.length()])
 		return PackedFloat32Array()
@@ -217,7 +222,10 @@ func _process(delta: float) -> void:
 ## Reveals every character whose time in [member reveal_times] has come. An effect that
 ## holds the reveal (a [pause]) clears [member revealing], which stops the clock with it.
 func _continue_paced_reveal(delta: float) -> void:
-	if _reveal_clock_waiting:
+	var clock := _pace_provider.get_reveal_clock() if _pace_provider else -1.0
+	if clock >= 0:
+		reveal_elapsed = clock
+	elif _reveal_clock_waiting:
 		_reveal_clock_waiting = false
 	else:
 		reveal_elapsed += delta
