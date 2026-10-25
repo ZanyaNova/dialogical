@@ -18,6 +18,13 @@ func _get_events() -> Array:
 	return []
 
 
+## Overwrite to drop other indexers' events from the event cache, so this project's own
+## events can claim their text syntax and palette slot (a game replacing Dialogic's Character
+## event with its own join/leave). Return the event script paths to remove.
+func _get_removed_events() -> Array[String]:
+	return []
+
+
 ## Overwrite if this module contains any subsystems.
 ## Should return an array of dictionaries each with the following keys: [br]
 ## "name" 		-> name for this subsystem[br]

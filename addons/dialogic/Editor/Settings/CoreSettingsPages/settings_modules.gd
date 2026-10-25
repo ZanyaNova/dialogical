@@ -127,7 +127,8 @@ func load_modules_tree() -> void:
 
 		# Events
 		for ev in i._get_events():
-			if not ResourceLoader.exists(ev):
+			# An event another indexer removed (_get_removed_events()) has no cached instance.
+			if not cached_events.any(func(cached: DialogicEvent) -> bool: return cached.get_script().resource_path == ev):
 				continue
 			var event_item: TreeItem = %Tree.create_item(module_item)
 			event_item.set_icon(0, get_theme_icon("Favorites", "EditorIcons"))

@@ -461,7 +461,7 @@ func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
 			"dch":
 				var chr := load(data.files[0])
 				var resource : DialogicEvent
-				if (chr as DialogicCharacter).portraits.is_empty():
+				if (chr as DialogicCharacter).portraits.is_empty() or not _is_character_event_cached():
 					resource = DialogicTextEvent.new()
 				else:
 					resource = DialogicCharacterEvent.new()
@@ -1536,18 +1536,18 @@ func _input(event:InputEvent) -> void:
 			ev.character = get_previous_character(event.as_text() == "Ctrl+Alt+T" or event.as_text() == "Option+Command+T")
 			_add_event_button_pressed(ev, true)
 
-		"Ctrl+E", "Command+E":  # Add character join event
+		"Ctrl+E", "Command+E" when _is_character_event_cached():  # Add character join event
 			_add_event_button_pressed(DialogicCharacterEvent.new(), true)
 			get_viewport().set_input_as_handled()
 
-		"Ctrl+Shift+E", "Shift+Command+E":  # Add character update event
+		"Ctrl+Shift+E", "Shift+Command+E" when _is_character_event_cached():  # Add character update event
 			var ev := DialogicCharacterEvent.new()
 			ev.action = DialogicCharacterEvent.Actions.UPDATE
 			ev.character = get_previous_character()
 			_add_event_button_pressed(ev, true)
 			get_viewport().set_input_as_handled()
 
-		"Ctrl+Alt+E", "Ctrl+Option+E", "Option+Command+E":  # Add character leave event
+		"Ctrl+Alt+E", "Ctrl+Option+E", "Option+Command+E" when _is_character_event_cached():  # Add character leave event
 			var ev := DialogicCharacterEvent.new()
 			ev.action = DialogicCharacterEvent.Actions.LEAVE
 			_add_event_button_pressed(ev, true)
@@ -2146,3 +2146,11 @@ func replace_all(replace_text:String) -> void:
 	timeline_editor.replace_in_timeline()
 
 #endregion
+
+
+## False when an indexer removed the Character event (DialogicIndexer._get_removed_events()),
+## so the shortcuts and a character drop don't add an event the project doesn't parse.
+func _is_character_event_cached() -> bool:
+	return DialogicResourceUtil.get_event_cache().any(
+		func(event: DialogicEvent) -> bool: return event is DialogicCharacterEvent
+	)

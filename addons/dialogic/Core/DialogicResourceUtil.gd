@@ -239,10 +239,13 @@ static func get_event_cache() -> Array:
 
 static func update_event_cache() -> Array:
 	event_cache = []
+	var removed_events: Array[String] = []
+	for indexer in DialogicUtil.get_indexers():
+		removed_events.append_array(indexer._get_removed_events())
 	for indexer in DialogicUtil.get_indexers():
 		# build event cache
 		for event in indexer._get_events():
-			if not ResourceLoader.exists(event):
+			if not ResourceLoader.exists(event) or event in removed_events:
 				continue
 			if not 'event_end_branch.gd' in event and not 'event_text.gd' in event:
 				event_cache.append(load(event).new())
