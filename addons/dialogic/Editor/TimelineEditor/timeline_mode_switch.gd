@@ -17,9 +17,7 @@ static func new_from_scene() -> DialogicTimelineModeSwitch:
 func _ready() -> void:
 	var icon_size := Vector2.ONE * ICON_SIZE * DialogicUtil.get_editor_scale()
 	%DialogueIcon.texture = DialogicUtil.get_event_icon(DialogicTextEvent.new())
-	%PenIcon.texture = get_theme_icon("Edit", "EditorIcons")
 	%DialogueIcon.custom_minimum_size = icon_size
-	%PenIcon.custom_minimum_size = icon_size
 	%Content.minimum_size_changed.connect(_fit_to_content)
 	_fit_to_content()
 

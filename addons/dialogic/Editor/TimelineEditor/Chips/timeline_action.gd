@@ -5,6 +5,8 @@ extends RefCounted
 ## A toolbar button the timeline editor shows for a provider, from
 ## DialogicChipProvider.get_timeline_actions().
 
+enum Placement {AFTER_PLAY, START}
+
 ## Leads the tooltip; shown as text only when there is no icon.
 var label := ""
 var tooltip := ""
@@ -15,6 +17,8 @@ var icon_color := Color.WHITE
 ## Called with the open DialogicTimeline, after the editor saved it, and the selected event's
 ## index (timeline_editor.gd get_selected_event_index(), -1 for none). May await.
 var run: Callable
+## Where the button sits: START is the leftmost toolbar button, AFTER_PLAY is right of the play button.
+var placement := Placement.AFTER_PLAY
 
 
 func _init(action_label: String, action_run: Callable, action_tooltip := "", action_icon: Texture2D = null, action_icon_color := Color.WHITE) -> void:

@@ -193,6 +193,8 @@ func _update_title() -> void:
 
 ## Icon-only: the label leads the tooltip.
 func _add_timeline_action_buttons() -> void:
+	var start_count := 0
+	var after_play_count := 0
 	for action in DialogicChipRegistry.get_timeline_actions():
 		var tooltip := action.label if action.tooltip.is_empty() else "%s
 %s" % [action.label, action.tooltip]
@@ -200,6 +202,13 @@ func _add_timeline_action_buttons() -> void:
 		if action.icon_color != Color.WHITE:
 			for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color", "icon_hover_pressed_color"]:
 				button.add_theme_color_override(state, action.icon_color)
+		var toolbar_row := button.get_parent()
+		if action.placement == DialogicTimelineAction.Placement.START:
+			toolbar_row.move_child(button, start_count)
+			start_count += 1
+		else:
+			toolbar_row.move_child(button, play_timeline_button.get_index() + 1 + after_play_count)
+			after_play_count += 1
 		button.pressed.connect(_run_timeline_action.bind(action))
 		timeline_action_buttons.append(button)
 
