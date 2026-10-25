@@ -298,16 +298,7 @@ func load_event_buttons() -> void:
 		if event_resource.event_name in hidden_buttons:
 			continue
 
-		var button: Button = button_scene.instantiate()
-		button.resource = event_resource
-		button.settings = settings
-		button.visible_name = event_resource.event_name
-		button.tooltip_text = event_resource.event_name + "\n" + event_resource.event_description
-		button.event_icon = DialogicUtil.get_event_icon(event_resource)
-		button.set_color(event_resource.event_color)
-		button.dialogic_color_name = event_resource.dialogic_color_name
-		button.event_sorting_index = event_resource.event_sorting_index
-
+		var button := _make_event_button(button_scene, event_resource, event_resource.event_name, event_resource.event_description)
 		button.button_up.connect(_add_event_button_pressed.bind(event_resource))
 
 		if not event_resource.event_category in sections:
@@ -340,6 +331,13 @@ func load_event_buttons() -> void:
 		while event_resource.event_sorting_index < sections[event_resource.event_category].get_child(max(0, button.get_index()-1)).resource.event_sorting_index:
 			sections[event_resource.event_category].move_child(button, button.get_index()-1)
 
+		# Only an insertion command: dragged, it drops a plain choice, like the Choice button.
+		if event_resource is DialogicChoiceEvent:
+			var group_button := _make_event_button(button_scene, event_resource, "Choice group",
+					"Adds a choice as the first row inside the selected choice's branch, starting a nested list.")
+			group_button.button_up.connect(_add_event_button_pressed.bind(event_resource, false, true))
+			button.add_sibling(group_button)
+
 	# Sort event sections
 	var sections_order: Array = DialogicUtil.get_editor_setting("event_section_order",
 			DialogicUtil.SETTING_BUTTON_SECTION_ORDER)
@@ -352,6 +350,19 @@ func load_event_buttons() -> void:
 
 	_apply_palette_collapsed()
 #endregion
+
+
+func _make_event_button(button_scene: PackedScene, event_resource: DialogicEvent, visible_name: String, description: String) -> Button:
+	var button: Button = button_scene.instantiate()
+	button.resource = event_resource
+	button.settings = settings
+	button.visible_name = visible_name
+	button.tooltip_text = visible_name + "\n" + description
+	button.event_icon = DialogicUtil.get_event_icon(event_resource)
+	button.set_color(event_resource.event_color)
+	button.dialogic_color_name = event_resource.dialogic_color_name
+	button.event_sorting_index = event_resource.event_sorting_index
+	return button
 
 
 #region CONTENT LIST
@@ -841,7 +852,7 @@ func visual_update_selection() -> void:
 		item.visual_select()
 		if 'end_node' in item and item.end_node != null:
 			item.end_node.highlight()
-	%TimelineArea.queue_redraw()
+	%TimelineArea.update_selection()
 	%StickyHeaders.sync_selection()
 
 
@@ -902,13 +913,20 @@ func _select_group(starter: DialogicEventBlock) -> void:
 ################################################################################
 
 # Event Creation signal for buttons
-# If force_resource is true, the event will be added with the actual resource
-func _add_event_button_pressed(event_resource:DialogicEvent, force_resource := false):
+# If force_resource is true, the event will be added with the actual resource.
+# A choice added with a choice selected joins its list, after the selected choice's branch;
+# with nested, it starts a list as the first row inside that branch instead.
+func _add_event_button_pressed(event_resource:DialogicEvent, force_resource := false, nested := false):
 	if %TimelineArea.get_global_rect().has_point(get_global_mouse_position()) and !force_resource:
 		return
 
 	var at_index := -1
-	if selected_items:
+	var selected_choice: DialogicEventBlock = null
+	if selected_items and event_resource is DialogicChoiceEvent and selected_items[-1].resource is DialogicChoiceEvent:
+		selected_choice = selected_items[-1]
+	if selected_choice and selected_choice.end_node:
+		at_index = selected_choice.get_index() + 1 if nested else selected_choice.end_node.get_index() + 1
+	elif selected_items:
 		at_index = selected_items[-1].get_index()+1
 	else:
 		at_index = %Timeline.get_child_count()
@@ -1106,6 +1124,7 @@ func indent_events() -> void:
 	var event_list: Array = %Timeline.get_children()
 
 	_save_fold_state(event_list)
+	_refit_after_structural_change(event_list)
 	if event_list.size() < 2:
 		return
 
@@ -1767,6 +1786,8 @@ var _fresh_property := ""
 var _fresh_prefill := ""
 # First row _refit_chips() refits; -1 when none is queued.
 var _chip_refit_from := -1
+# The events indent_events() last laid out, in row order; see _refit_after_structural_change().
+var _indented_events: Array[DialogicEvent] = []
 
 
 ## Places a chip in block's fields: the timeline's events as edited, and block's index among them.
@@ -1844,11 +1865,32 @@ func _focus_text_end(field: DialogicVisualEditorFieldTextMultiline) -> void:
 # Refits the chips of block and every later row once this frame's edits are done: providers
 # describe a chip from its row and the rows before it (e.g. a beat names the last speaker).
 func _queue_chip_refit(block: DialogicEventBlock) -> void:
+	_queue_chip_refit_from(block.get_index())
+
+
+func _queue_chip_refit_from(index: int) -> void:
 	if _chip_refit_from < 0:
 		_refit_chips.call_deferred()
-		_chip_refit_from = block.get_index()
+		_chip_refit_from = index
 	else:
-		_chip_refit_from = mini(_chip_refit_from, block.get_index())
+		_chip_refit_from = mini(_chip_refit_from, index)
+
+
+# An add, move, delete, paste or undo changes the rows above later chips (e.g. a Join that casts
+# who a camera frames), so their chips are refit from the first row that differs from the last
+# layout. Folds and filters keep the rows and refit nothing; loading builds chips fresh.
+func _refit_after_structural_change(event_list: Array) -> void:
+	var events: Array[DialogicEvent] = []
+	for entry in event_list:
+		events.append(entry.resource)
+	if not _building_timeline:
+		var first := 0
+		var shared := mini(events.size(), _indented_events.size())
+		while first < shared and events[first] == _indented_events[first]:
+			first += 1
+		if first < events.size():
+			_queue_chip_refit_from(first)
+	_indented_events = events
 
 
 func _refit_chips() -> void:
