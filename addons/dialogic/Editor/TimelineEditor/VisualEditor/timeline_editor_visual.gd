@@ -39,6 +39,9 @@ var _settings_tween: Tween
 ## Where the timeline editor puts its mode bar in visual mode: the palette's bottom, outside its
 ## scroll so the bar stays put while event buttons scroll.
 @onready var mode_bar_slot: VBoxContainer = %EventPalette
+## The context menu's "Add voicing…" item, shown on text blocks while a provider binds voices.
+const ADD_VOICING_ID := 7
+
 ## The context menu a block opens on right-click; it acts on its current_event.
 @onready var event_popup_menu: PopupMenu = %EventPopupMenu
 ## The user's look of this editor, injected into the timeline area, sticky rows, blocks, palette
@@ -490,7 +493,8 @@ func _on_timeline_area_drag_completed(type:int, index:int, data:Variant) -> void
 		add_event_undoable(resource, index)
 
 	elif type == %TimelineArea.DragTypes.GENERATED_EVENT:
-		add_event_undoable(data, index)
+		if not _bind_dropped_voice(data, _get_block_under_mouse()):
+			add_event_undoable(data, index)
 		get_viewport().gui_cancel_drag()
 
 	elif type == %TimelineArea.DragTypes.EXISTING_EVENTS:
@@ -501,6 +505,20 @@ func _on_timeline_area_drag_completed(type:int, index:int, data:Variant) -> void
 	something_changed()
 	scroll_to_piece(index)
 	indent_events()
+# An audio file dropped on a text block becomes its voice, when a provider binds voices; true
+# when the drop was taken that way, even if binding failed (the provider says why).
+func _bind_dropped_voice(event: DialogicEvent, target: DialogicEventBlock) -> bool:
+	if not event is DialogicAudioEvent or not target or not target.resource is DialogicTextEvent:
+		return false
+	if DialogicChipRegistry.get_voice_provider() == null:
+		return false
+	bind_voice(target, (event as DialogicAudioEvent).file_path)
+	return true
+
+
+func _get_block_under_mouse() -> DialogicEventBlock:
+	var drop_hit: DialogicTimelineArea.DropHit = %TimelineArea.get_drop_hit(get_global_mouse_position())
+	return drop_hit.entry as DialogicEventBlock if drop_hit else null
 #endregion
 
 
@@ -1335,6 +1353,9 @@ func _on_event_popup_menu_id_pressed(id:int) -> void:
 		else:
 			offset_blocks_by_index(selected_items, +1)
 
+	elif id == ADD_VOICING_ID:
+		_pick_voice(item)
+
 	elif id == 6:
 		var events_indexed : Dictionary
 		if item in selected_items:
@@ -1346,6 +1367,38 @@ func _on_event_popup_menu_id_pressed(id:int) -> void:
 		TimelineUndoRedo.add_undo_method(add_events_indexed.bind(events_indexed))
 		TimelineUndoRedo.commit_action()
 		indent_events()
+
+
+# Godot's quick open, filtered to audio; the pick becomes block's voice.
+func _pick_voice(block: DialogicEventBlock) -> void:
+	EditorInterface.popup_quick_open(func(path: String) -> void:
+		if not path.is_empty() and is_instance_valid(block):
+			bind_voice(block, path)
+	, [&"AudioStream"])
+
+
+## Binds the recording at audio_path to block's text line through the voice provider, then sets
+## its voice field in one undo step, replacing any earlier voice.
+func bind_voice(block: DialogicEventBlock, audio_path: String) -> void:
+	var provider := DialogicChipRegistry.get_voice_provider()
+	if provider == null:
+		push_error("[Dialogic] No chip provider binds voices; '%s' was not bound." % audio_path)
+		return
+	var reference := provider.bind_voice(block.resource, audio_path)
+	if reference.is_empty():
+		return
+	var index := block.get_index()
+	TimelineUndoRedo.create_action("[D] Bind a voice.")
+	TimelineUndoRedo.add_do_method(_set_block_property.bind(index, "voice", reference))
+	TimelineUndoRedo.add_undo_method(_set_block_property.bind(index, "voice", block.resource.get("voice")))
+	TimelineUndoRedo.commit_action()
+
+
+func _set_block_property(index: int, property_name: String, value: Variant) -> void:
+	var block := %Timeline.get_child(index) as DialogicEventBlock
+	block.set_property(property_name, value)
+	block.resource.update_text_version()
+	block.resource.ui_update_needed.emit()
 
 
 func play_from_here(index:=-1) -> void:
@@ -1772,6 +1825,20 @@ func _refresh_fresh_prefill(block: DialogicEventBlock) -> void:
 	var field := block.get_field_node(_fresh_property) as DialogicVisualEditorField
 	if field:
 		field.set_value(prefill)
+	# The writer types next: after the speaker pick, the line's text, after the inserted chip.
+	# Deferred, so the closing speaker picker can't take focus back.
+	if field is DialogicVisualEditorFieldTextMultiline and not prefill.is_empty():
+		_focus_text_end.call_deferred(field)
+
+
+func _focus_text_end(field: DialogicVisualEditorFieldTextMultiline) -> void:
+	if not is_instance_valid(field):
+		return
+	var edit := field as Node as TextEdit
+	edit.grab_focus()
+	var last_line := edit.get_line_count() - 1
+	edit.set_caret_line(last_line)
+	edit.set_caret_column(edit.get_line(last_line).length())
 
 
 # Refits the chips of block and every later row once this frame's edits are done: providers

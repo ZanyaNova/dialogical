@@ -55,6 +55,15 @@ static func describe(shortcode: String, context: DialogicChipContext) -> Dialogi
 	return get_provider(command).describe(command, shortcode, context)
 
 
+## The provider that binds recordings to lines; see DialogicChipProvider.handles_voices(). Null
+## leaves an audio drop making an audio event and hides "Add voicing…".
+static func get_voice_provider() -> DialogicChipProvider:
+	for provider in get_providers():
+		if provider.handles_voices():
+			return provider
+	return null
+
+
 ## What every provider prefills event's chip field with; see DialogicChipProvider.get_new_event_prefill().
 ## Empty when event has no chip field.
 static func get_new_event_prefill(event: DialogicEvent, context: DialogicChipContext) -> String:

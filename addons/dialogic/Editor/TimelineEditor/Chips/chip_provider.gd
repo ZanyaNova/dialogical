@@ -65,3 +65,16 @@ func get_field_problem(_event: DialogicEvent, _property: String) -> DialogicChip
 ## joined cast and earlier speakers). The speaker dropdown lists them above a separator.
 func get_cast_at(_context: DialogicChipContext) -> PackedStringArray:
 	return PackedStringArray()
+
+
+## Whether this provider binds recordings to lines through bind_voice(). The first that does
+## gets an audio file dropped on a text block, and the block's "Add voicing…" menu item.
+func handles_voices() -> bool:
+	return false
+
+
+## Binds the recording at audio_path to event, a text line, and returns the reference for its
+## voice field; the editor sets the field, undoably. Empty when binding failed, the provider
+## having told the writer why (e.g. a toast).
+func bind_voice(_event: DialogicEvent, _audio_path: String) -> String:
+	return ""
