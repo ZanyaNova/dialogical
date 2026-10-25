@@ -12,6 +12,7 @@ var TimelineUndoRedo := UndoRedo.new()
 var event_node
 ## Whether the event palette shows only icons. Saved per user under PALETTE_COLLAPSED_SETTING.
 var palette_collapsed := true
+const CHOICE_GROUP_ICON_PATH := "res://addons/dialogic/Modules/Choice/icon_choice_group.svg"
 const PALETTE_COLLAPSED_SETTING := "dialogic/editor/event_palette_collapsed"
 ## Per-user collapsed content and folded groups, by timeline UID. See _save_fold_state().
 const FOLD_STATE_SETTING := "dialogic/editor/timeline_collapse_state"
@@ -336,6 +337,7 @@ func load_event_buttons() -> void:
 		if event_resource is DialogicChoiceEvent:
 			var group_button := _make_event_button(button_scene, event_resource, "Choice group",
 					"Adds a choice as the first row inside the selected choice's branch, starting a nested list. With no choice selected, adds a Choice.")
+			group_button.event_icon = load(CHOICE_GROUP_ICON_PATH)
 			group_button.button_up.connect(_add_event_button_pressed.bind(event_resource, false, true))
 			button.add_sibling(group_button)
 
