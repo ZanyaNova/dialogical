@@ -39,6 +39,8 @@ var _settings_tween: Tween
 ## Where the timeline editor puts its mode bar in visual mode: the palette's bottom, outside its
 ## scroll so the bar stays put while event buttons scroll.
 @onready var mode_bar_slot: VBoxContainer = %EventPalette
+## The context menu a block opens on right-click; it acts on its current_event.
+@onready var event_popup_menu: PopupMenu = %EventPopupMenu
 ## The user's look of this editor, injected into the timeline area, sticky rows, blocks, palette
 ## buttons and settings panel.
 var settings := DialogicVisualEditorSettings.load_saved()
@@ -57,6 +59,8 @@ signal filter_matches_changed(count: int)
 var _batches := []
 var _building_timeline := false
 var _cancel_loading := false
+## Bumped by each load_timeline() call; see there.
+var _load_generation := 0
 
 ################## TIMELINE EVENT MANAGEMENT ###################################
 ################################################################################
@@ -76,6 +80,8 @@ func something_changed() -> void:
 func save_timeline() -> void:
 	if !is_inside_tree():
 		return
+	# A field edit changes its event's fingerprint; resave it even when nothing else is unsaved.
+	_save_fold_state(%Timeline.get_children())
 
 	# return if resource is unchanged
 	if timeline_editor.current_resource_state != DialogicEditor.ResourceStates.UNSAVED:
@@ -112,17 +118,23 @@ func _notification(what:int) -> void:
 
 
 func load_timeline(resource:DialogicTimeline) -> void:
+	# A newer load_timeline() call that starts during an await below takes over; this one stops.
+	_load_generation += 1
+	var generation := _load_generation
 	# In case another timeline is still loading; its last batch lands before the clear.
 	await cancel_loading()
+	if generation != _load_generation:
+		return
+	_fold_state = {}
 
 	clear_timeline_nodes()
 
-	if timeline_editor.current_resource.events.size() == 0:
-		pass
-	else:
-		await timeline_editor.current_resource.process()
+	if resource.events.size() != 0:
+		await resource.process()
+		if generation != _load_generation:
+			return
 
-		if timeline_editor.current_resource.events.size() == 0:
+		if resource.events.size() == 0:
 			return
 
 		var data := resource.events
@@ -533,7 +545,7 @@ func add_event_node(event_resource:DialogicEvent, at_index:int = -1, auto_select
 	block.gui_input.connect(_on_event_block_gui_input.bind(block))
 
 	# Building editing part
-	block.build_editor(true, event_resource.expand_by_default)
+	block.build_editor()
 
 	if auto_select:
 		select_item(block, false)
@@ -551,9 +563,11 @@ func create_end_branch_event(at_index:int, parent_node:Node) -> Node:
 	end_branch_event.gui_input.connect(_on_event_block_gui_input.bind(end_branch_event))
 	parent_node.end_node = end_branch_event
 	end_branch_event.parent_node = parent_node
-	end_branch_event.add_end_control(parent_node.resource._get_end_branch_control())
+	end_branch_event.visual_editor = self
 	%Timeline.add_child(end_branch_event)
 	%Timeline.move_child(end_branch_event, at_index)
+	# Added after the marker is placed, so the control's first refresh() sees its neighbours.
+	end_branch_event.add_end_control(parent_node.resource._get_end_branch_control())
 	return end_branch_event
 
 
@@ -1191,10 +1205,11 @@ func _restore_fold_state() -> void:
 		var block := entry as DialogicEventBlock
 		if block:
 			indexes_by_fingerprint.get_or_add(_fingerprint(block), []).append(block.get_index())
-	for block in _get_saved_blocks(_fold_state.get("collapsed", {}), indexes_by_fingerprint):
+	# Each pass takes its own copy: _get_saved_blocks() uses up the candidates it picks.
+	for block in _get_saved_blocks(_fold_state.get("collapsed", {}), indexes_by_fingerprint.duplicate(true)):
 		if block.end_node or block.body_is_content:
 			block.restore_collapsed(true)
-	for block in _get_saved_blocks(_fold_state.get("folded", {}), indexes_by_fingerprint):
+	for block in _get_saved_blocks(_fold_state.get("folded", {}), indexes_by_fingerprint.duplicate(true)):
 		if block.is_group_starter():
 			block.group_folded = true
 

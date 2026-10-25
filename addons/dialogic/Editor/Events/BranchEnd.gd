@@ -5,7 +5,8 @@ extends DialogicTimelineEntry
 
 # References
 var parent_node: DialogicEventBlock = null
-var end_control: Control = null
+var visual_editor: DialogicVisualTimelineEditor = null
+var end_control: DialogicEndBranchControl = null
 
 # Indent
 var indent_size := 22
@@ -62,7 +63,7 @@ func get_content_end_x() -> float:
 
 ## Called by the visual timeline editor if something was edited on the parent event block
 func parent_node_changed() -> void:
-	if parent_node and end_control and end_control.has_method('refresh'):
+	if parent_node and end_control:
 		end_control.refresh()
 
 
@@ -70,10 +71,13 @@ func parent_node_changed() -> void:
 func add_end_control(control:Control) -> void:
 	if !control:
 		return
-	add_child(control)
-	control.size_flags_vertical = SIZE_SHRINK_CENTER
-	if "parent_resource" in control:
-		control.parent_resource = parent_node.resource
-	if control.has_method('refresh'):
-		control.refresh()
+	if not control is DialogicEndBranchControl:
+		push_error("[Dialogic] %s's end branch control must extend DialogicEndBranchControl." % parent_node.resource.event_name)
+		control.free()
+		return
 	end_control = control
+	end_control.parent_resource = parent_node.resource
+	end_control.visual_editor = visual_editor
+	add_child(end_control)
+	end_control.size_flags_vertical = SIZE_SHRINK_CENTER
+	end_control.refresh()

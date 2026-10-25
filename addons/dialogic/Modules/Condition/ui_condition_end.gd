@@ -1,7 +1,5 @@
 @tool
-extends HBoxContainer
-
-var parent_resource: DialogicEvent = null
+extends DialogicEndBranchControl
 
 
 func _ready() -> void:
@@ -19,14 +17,10 @@ func refresh() -> void:
 		$Label.text = "End of "+["IF", "ELIF", "ELSE"][parent_resource.condition_type]+" ("+parent_resource.condition+")"
 
 		# hide add add else button if followed by ELIF or ELSE event
-		var timeline_editor := find_parent('VisualEditor')
-		if timeline_editor:
-			var next_event: DialogicEvent = null
-			if timeline_editor.get_block_below(get_parent()):
-				next_event = timeline_editor.get_block_below(get_parent()).resource
-				if next_event is DialogicConditionEvent:
-					if next_event.condition_type != DialogicConditionEvent.ConditionTypes.IF:
-						$AddElse.hide()
+		var block_below := visual_editor.get_block_below(get_parent()) as DialogicTimelineEntry
+		if block_below and block_below.resource is DialogicConditionEvent:
+			if block_below.resource.condition_type != DialogicConditionEvent.ConditionTypes.IF:
+				$AddElse.hide()
 		if parent_resource.condition_type == DialogicConditionEvent.ConditionTypes.ELSE:
 			$Label.text = "End of ELSE"
 	else:
@@ -34,20 +28,16 @@ func refresh() -> void:
 
 
 func add_elif() -> void:
-	var timeline := find_parent('VisualEditor')
-	if timeline:
-		var resource := DialogicConditionEvent.new()
-		resource.condition_type = DialogicConditionEvent.ConditionTypes.ELIF
-		timeline.add_event_undoable(resource, get_parent().get_index()+1)
-		timeline.indent_events()
-		timeline.something_changed()
+	_insert_below(DialogicConditionEvent.ConditionTypes.ELIF)
 
 
 func add_else() -> void:
-	var timeline := find_parent('VisualEditor')
-	if timeline:
-		var resource := DialogicConditionEvent.new()
-		resource.condition_type = DialogicConditionEvent.ConditionTypes.ELSE
-		timeline.add_event_undoable(resource, get_parent().get_index()+1)
-		timeline.indent_events()
-		timeline.something_changed()
+	_insert_below(DialogicConditionEvent.ConditionTypes.ELSE)
+
+
+func _insert_below(condition_type: DialogicConditionEvent.ConditionTypes) -> void:
+	var resource := DialogicConditionEvent.new()
+	resource.condition_type = condition_type
+	visual_editor.add_event_undoable(resource, get_parent().get_index()+1)
+	visual_editor.indent_events()
+	visual_editor.something_changed()

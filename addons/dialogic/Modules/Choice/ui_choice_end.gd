@@ -1,7 +1,5 @@
 @tool
-extends HBoxContainer
-
-var parent_resource: DialogicChoiceEvent = null
+extends DialogicEndBranchControl
 
 func refresh() -> void:
 	if parent_resource is DialogicChoiceEvent:
@@ -16,12 +14,10 @@ func refresh() -> void:
 
 
 func _on_add_choice_pressed() -> void:
-	var timeline := find_parent('VisualEditor')
-	if timeline:
-		var resource := DialogicChoiceEvent.new()
-		resource.created_by_button = true
-		timeline.add_event_undoable(resource, get_parent().get_index()+1)
-		timeline.indent_events()
-		timeline.something_changed()
-		# Prevent focusing on future redos
-		resource.created_by_button = false
+	var resource := DialogicChoiceEvent.new()
+	resource.created_by_button = true
+	visual_editor.add_event_undoable(resource, get_parent().get_index()+1)
+	visual_editor.indent_events()
+	visual_editor.something_changed()
+	# Prevent focusing on future redos
+	resource.created_by_button = false

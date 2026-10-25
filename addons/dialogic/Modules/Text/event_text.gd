@@ -378,7 +378,6 @@ func _init() -> void:
 	set_default_color('Color1')
 	event_category = "Main"
 	event_sorting_index = 0
-	expand_by_default = true
 	help_page_path = "https://docs.dialogic.pro/writing-texts.html"
 
 

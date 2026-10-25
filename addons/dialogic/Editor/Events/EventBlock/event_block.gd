@@ -180,11 +180,6 @@ func initialize_logic() -> void:
 
 	content_changed.connect(recalculate_field_visibility)
 
-	# A block just added from the palette opens its properties for their first values; fields
-	# build after _ready(), so this waits for them.
-	if resource.created_by_button and not resource.collapse_on_create:
-		set_properties_open.call_deferred(true)
-
 #endregion
 
 
@@ -459,6 +454,11 @@ var FIELD_SCENES := {
 	}
 
 func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
+	var editor_info: Array = resource.get_event_editor_info()
+	# Content shows from the start, so a block with content builds its body with its header; a
+	# restored collapse hides it again.
+	if build_header and mirror_of == null and _has_content_field(editor_info):
+		build_body = true
 	if build_body and body_was_build:
 		build_body = false
 	if build_body:
@@ -468,7 +468,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 	var properties_row: HFlowContainer = null
 	var shortcode_defaults := _get_shortcode_defaults() if build_header and mirror_of == null else {}
 
-	for p in resource.get_event_editor_info():
+	for p in editor_info:
 		if p.name == "linebreak":
 			content_row = null
 			properties_row = null
@@ -636,9 +636,14 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 	_place_properties_controls()
 
 	recalculate_field_visibility()
-	# Content shows from the start; a restored collapse hides it again.
-	if build_header and body_is_content and not body_was_build and mirror_of == null:
-		build_editor(false, true)
+
+
+func _has_content_field(editor_info: Array) -> bool:
+	for p in editor_info:
+		var display_info: Dictionary = p.get('display_info', {})
+		if p.get('location') == DialogicEvent.Location.BODY 				and (display_info.get('inline_when_fits', false) or display_info.get('content', false)):
+			return true
+	return false
 
 
 ## A row of body fields, added to parent. It and the layout around it ignore the mouse: a line's
@@ -954,7 +959,12 @@ func _update_indicators() -> void:
 			indicator.glyph.tooltip_text = "%s: %s" % [indicator.label_text, _describe_value(indicator, value)]
 
 
+## Numbers compare by value, so a shortcode default of 0 matches a float 0.0; anything else must
+## also match in type.
 func _same_value(a: Variant, b: Variant) -> bool:
+	var numbers: Array[int] = [TYPE_INT, TYPE_FLOAT]
+	if typeof(a) in numbers and typeof(b) in numbers:
+		return is_equal_approx(float(a), float(b))
 	return typeof(a) == typeof(b) and a == b
 
 
@@ -1362,17 +1372,17 @@ func set_collapsed(value: bool, with_siblings := false) -> void:
 
 
 func _collapse_in_editor(value: bool, with_siblings: bool) -> void:
-	if visual_editor:
-		visual_editor.collapse_content(self, value, with_siblings)
-	else:
-		restore_collapsed(value)
+	if not visual_editor:
+		push_error("[Dialogic] %s block has no visual_editor to collapse through." % resource.event_name)
+		return
+	visual_editor.collapse_content(self, value, with_siblings)
 
 
 func _fold_in_editor(folded: bool, with_siblings: bool) -> void:
-	if visual_editor:
-		visual_editor.fold_group(self, folded, with_siblings)
-	else:
-		group_folded = folded
+	if not visual_editor:
+		push_error("[Dialogic] %s block has no visual_editor to fold through." % resource.event_name)
+		return
+	visual_editor.fold_group(self, folded, with_siblings)
 	queue_redraw()
 
 
@@ -1432,7 +1442,7 @@ func _on_EventNode_gui_input(event:InputEvent) -> void:
 	# For opening the context menu
 	if event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
-			var popup: PopupMenu = get_parent().get_parent().get_node('EventPopupMenu')
+			var popup: PopupMenu = visual_editor.event_popup_menu
 			popup.current_event = self
 			popup.popup_on_parent(Rect2(get_global_mouse_position(),Vector2()))
 			if resource.help_page_path == "":
