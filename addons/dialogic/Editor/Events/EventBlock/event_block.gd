@@ -334,13 +334,7 @@ func is_group_folded() -> bool:
 
 ## The last entry of this starter's run: the final member's end marker.
 func get_group_end() -> DialogicTimelineEntry:
-	var last := group_members[-1]
-	return last.end_node if last.end_node else last
-
-
-## On a group starter: whether every member is selected, as after clicking the group bar.
-func is_group_selected() -> bool:
-	return group_members.all(func(member: DialogicEventBlock) -> bool: return member.selected)
+	return row.get_group_end().entry
 
 
 ## Over the pill, or anywhere on a folded bar, which stands in for the group. An open bar's free

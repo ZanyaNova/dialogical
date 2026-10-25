@@ -127,11 +127,11 @@ class Row:
 		return true
 
 	# Everything that changes how the row's entry is laid out; a collapsed branch draws an icon per
-	# contained event, and an opener shows its chevron only once its end is built. An end row also shows the row after it (a condition's end offers Else only
+	# contained event. An end row also shows the row after it (a condition's end offers Else only
 	# when no Elif or Else follows).
 	func _signature(next: Row) -> Array:
 		return [depth, hidden, filter, parent, group_starter, group_members, group_folded,
-				collapsed, contained_events.duplicate(), end != null and end.entry != null,
+				collapsed, contained_events.duplicate(),
 				next.event if next and is_end() else null]
 
 	# Rows link to each other in cycles; a row leaving the model drops its links so it can free.
@@ -204,8 +204,14 @@ class EventFields:
 		return bits
 
 
-# Per event script, its fields; editor info is fixed per script.
+# Per event script, its fields. Editor info is fixed per script within a load, but a reloaded
+# script or a chip provider registering later (choices add cue fields) can change it.
 static var _fields_by_script: Dictionary[Script, EventFields] = {}
+
+
+## Drops the parsed fields, so the next get_event_fields() reads each script's editor info again.
+static func forget_event_fields() -> void:
+	_fields_by_script.clear()
 
 
 ## event's fields as rows read them, parsed once per event script.

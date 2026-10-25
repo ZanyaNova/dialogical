@@ -453,6 +453,7 @@ func _create_copy(row: Row, real: DialogicTimelineRowModel.Row, group_bar_only: 
 	copy.build_editor(true, false)
 	copy.show_as_mirror(group_bar_only)
 	copy.content_changed.connect(_editor.on_row_edited_elsewhere.bind(real))
+	copy.chip_context_changed.connect(_editor.on_row_chip_context_edited_elsewhere.bind(real))
 	return copy
 
 

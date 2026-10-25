@@ -155,6 +155,7 @@ func load_timeline(resource:DialogicTimeline) -> void:
 		return
 	_fold_state = {}
 	_indented_events.clear()
+	DialogicTimelineRowModel.forget_event_fields()
 
 	clear_timeline_nodes()
 	# Undo steps name rows by index, which only hold for the timeline they were made in.
@@ -669,6 +670,9 @@ func ensure_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 ## A sticky copy edited row's event. Its block, when built, re-reads it and reports the change as
 ## its own edits do; otherwise the edit reaches what those reports would.
 func on_row_edited_elsewhere(row: DialogicTimelineRowModel.Row) -> void:
+	# A copy of a removed row lingers while one of its fields has focus.
+	if _row_model.get_row(row.event) != row:
+		return
 	if row.entry is DialogicEventBlock:
 		(row.entry as DialogicEventBlock).refresh_from_resource()
 		return
@@ -680,6 +684,16 @@ func on_row_edited_elsewhere(row: DialogicTimelineRowModel.Row) -> void:
 		(row.end.entry as DialogicBranchEndBlock).parent_node_changed()
 	_row_model.mark_for_prediction(row)
 	_queue_settle()
+
+
+## A sticky copy's edit changed what row's chips tell later rows; as a block's own edit does, it
+## refits them and refreshes the end marker above, which shows row too.
+func on_row_chip_context_edited_elsewhere(row: DialogicTimelineRowModel.Row) -> void:
+	if _row_model.get_row(row.event) != row:
+		return
+	_queue_chip_refit_rows(row.index, _REFIT_TO_END)
+	if row.index > 0 and _row_model.rows[row.index - 1].entry is DialogicBranchEndBlock:
+		(_row_model.rows[row.index - 1].entry as DialogicBranchEndBlock).parent_node_changed()
 
 
 ## Adds an event (either single nodes or with end branches) to the timeline with UndoRedo support
