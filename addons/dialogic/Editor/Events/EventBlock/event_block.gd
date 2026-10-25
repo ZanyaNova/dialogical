@@ -120,6 +120,8 @@ func initialize_ui() -> void:
 	%PanelContainer.self_modulate = get_theme_color("accent_color", "Editor")
 	_row_style = load(ROW_STYLE).duplicate()
 	%PanelContainer.add_theme_stylebox_override("panel", _row_style)
+	# The bar sits outside the row's panel; matching its right margin lines its chevron up with the rows'.
+	%GroupBar.add_theme_constant_override("margin_right", int(_row_style.get_margin(SIDE_RIGHT)))
 	settings.changed.connect(_apply_settings)
 	# A row wider than the window keeps its size as the window does, but its lines' room changes.
 	if timeline_area:

@@ -292,7 +292,8 @@ func _create_row(branch: DialogicEventBlock, starter: DialogicEventBlock) -> Row
 		# Alone, the pill row spans the width so its chevron ends it; beside a header, the header's
 		# chevron ends the row and clicking the pill still folds the group.
 		row.bar_copy.size_flags_horizontal = SIZE_SHRINK_BEGIN if branch else SIZE_EXPAND_FILL
-		row.bar_copy.get_group_bar().get_fold_button().visible = branch == null
+		if branch:
+			row.bar_copy.get_group_bar().show_pill_only()
 		row.bar_copy.get_group_bar().fold_toggled.connect(_on_pill_fold_toggled.bind(row))
 		row.bar_copy.content_changed.connect(starter.refresh_from_resource)
 		row.bar_copy.gui_input.connect(_on_part_gui_input.bind(row, true))

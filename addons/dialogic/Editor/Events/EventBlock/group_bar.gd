@@ -1,6 +1,6 @@
 @tool
 class_name DialogicGroupBar
-extends HBoxContainer
+extends MarginContainer
 
 ## Header above a run of grouped events (Choices): their count in a pill, and the collapse chevron
 ## at the row's right end. Folded, it stands in for the whole run and lists each member's summary
@@ -15,6 +15,10 @@ var settings := DialogicVisualEditorSettings.new()
 var _color := Color.WHITE
 # Duplicated in _ready() so each pill can take its own group's color.
 var _style: StyleBoxFlat
+# Duplicated in _ready(): after the group's fields the count drops its left margin, so the gap
+# before it matches the label's right margin and the pill's padding after it.
+var _count_style: StyleBox
+var _count_margin_left := 0.0
 
 
 func _ready() -> void:
@@ -22,6 +26,9 @@ func _ready() -> void:
 		return
 	_style = %Pill.get_theme_stylebox("panel").duplicate()
 	%Pill.add_theme_stylebox_override("panel", _style)
+	_count_style = %CountLabel.get_theme_stylebox("normal").duplicate()
+	_count_margin_left = _count_style.get_margin(SIDE_LEFT)
+	%CountLabel.add_theme_stylebox_override("normal", _count_style)
 	%SummaryLabel.add_theme_color_override("font_color", get_theme_color("font_placeholder_color", "Editor"))
 	%FoldButton.toggled.connect(_on_fold_button_toggled)
 
@@ -30,6 +37,7 @@ func refresh(color: Color, count_text: String, folded: bool, summaries: PackedSt
 	_color = color
 	_update_pill_color()
 	%CountLabel.text = count_text
+	_count_style.content_margin_left = 0.0 if %GroupFields.get_child_count() > 0 else _count_margin_left
 	%FoldButton.set_pressed_no_signal(folded)
 	%FoldButton.icon = DialogicUtil.get_chevron_icon(self, folded)
 	# Empty while open, the summary still takes the free room, so the chevron ends the row.
@@ -54,6 +62,14 @@ func get_pill() -> Control:
 
 func get_fold_button() -> Button:
 	return %FoldButton
+
+
+## Just the pill, as beside a sticky row's header: no summary room and no chevron, so the header
+## follows the pill as closely as a row's own fields follow each other.
+func show_pill_only() -> void:
+	%SummaryLabel.hide()
+	%FoldButton.hide()
+	add_theme_constant_override("margin_right", 0)
 
 
 func _update_pill_color() -> void:
