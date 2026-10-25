@@ -135,7 +135,7 @@ func _ready() -> void:
 
 func set_settings(visual_settings: DialogicVisualEditorSettings) -> void:
 	settings = visual_settings
-	settings.changed.connect(_apply_settings)
+	settings.changed.connect(_apply_settings.unbind(1))
 	_apply_settings()
 
 
@@ -147,6 +147,13 @@ func _apply_settings() -> void:
 	offset_right = -DialogicTimelineMinimap.WIDTH * _scale if settings.minimap else 0.0
 	%Timeline.add_theme_constant_override("separation", int(settings.row_spacing * _scale))
 	queue_redraw()
+
+
+## Width from global_x in the timeline to the view's right edge, short of the vertical scroll bar,
+## as at no horizontal scroll: lines are cut there, and a horizontal scroll must not re-wrap them.
+func get_room_to_edge(global_x: float) -> float:
+	var bar := get_v_scroll_bar()
+	return get_global_rect().end.x - (bar.size.x if bar.visible else 0.0) - global_x - scroll_horizontal
 
 
 ## Redraws what shows selection: the lines, and the minimap's bars, which a scroll never redraws.

@@ -5,7 +5,8 @@ extends RefCounted
 ## Per-user look of the visual timeline editor, saved as one Dictionary under SETTING.
 ## Every assignment emits changed, so consumers re-apply live while a slider drags.
 
-signal changed
+## key is the setting assigned, so a consumer can skip what it doesn't depend on.
+signal changed(key: StringName)
 
 const SETTING := "dialogic/editor/visual_settings"
 
@@ -83,47 +84,47 @@ static var DEFINITIONS: Array[Definition] = [
 ]
 
 var minimap := true:
-	set(value): minimap = value; _changed()
+	set(value): minimap = value; _changed(&"minimap")
 var dialogue_right_justified := true:
-	set(value): dialogue_right_justified = value; _changed()
+	set(value): dialogue_right_justified = value; _changed(&"dialogue_right_justified")
 var choices_right_justified := true:
-	set(value): choices_right_justified = value; _changed()
+	set(value): choices_right_justified = value; _changed(&"choices_right_justified")
 var group_lines := false:
-	set(value): group_lines = value; _changed()
+	set(value): group_lines = value; _changed(&"group_lines")
 var branch_lines := false:
-	set(value): branch_lines = value; _changed()
+	set(value): branch_lines = value; _changed(&"branch_lines")
 ## In unscaled pixels.
 var dialogue_max_width := 700.0:
-	set(value): dialogue_max_width = value; _changed()
+	set(value): dialogue_max_width = value; _changed(&"dialogue_max_width")
 ## In unscaled pixels.
 var row_spacing := 7.0:
-	set(value): row_spacing = value; _changed()
+	set(value): row_spacing = value; _changed(&"row_spacing")
 var line_opacity := 0.14:
-	set(value): line_opacity = value; _changed()
+	set(value): line_opacity = value; _changed(&"line_opacity")
 var icon_backgrounds := false:
-	set(value): icon_backgrounds = value; _changed()
+	set(value): icon_backgrounds = value; _changed(&"icon_backgrounds")
 var row_highlight_unfocused := 0.05:
-	set(value): row_highlight_unfocused = value; _changed()
+	set(value): row_highlight_unfocused = value; _changed(&"row_highlight_unfocused")
 var row_highlight_hover := 0.105:
-	set(value): row_highlight_hover = value; _changed()
+	set(value): row_highlight_hover = value; _changed(&"row_highlight_hover")
 var row_highlight_focused := 0.21:
-	set(value): row_highlight_focused = value; _changed()
+	set(value): row_highlight_focused = value; _changed(&"row_highlight_focused")
 var row_content_unfocused := 0.8:
-	set(value): row_content_unfocused = value; _changed()
+	set(value): row_content_unfocused = value; _changed(&"row_content_unfocused")
 var row_content_hover := 1.0:
-	set(value): row_content_hover = value; _changed()
+	set(value): row_content_hover = value; _changed(&"row_content_hover")
 var row_content_focused := 1.0:
-	set(value): row_content_focused = value; _changed()
+	set(value): row_content_focused = value; _changed(&"row_content_focused")
 var bold_dialogue := true:
-	set(value): bold_dialogue = value; _changed()
+	set(value): bold_dialogue = value; _changed(&"bold_dialogue")
 var dialogue_opacity := 1.0:
-	set(value): dialogue_opacity = value; _changed()
+	set(value): dialogue_opacity = value; _changed(&"dialogue_opacity")
 ## Opacity of character names: the speaker of a line, the character joining or leaving.
 var character_opacity := 1.0:
-	set(value): character_opacity = value; _changed()
+	set(value): character_opacity = value; _changed(&"character_opacity")
 ## Opacity of every text that is neither dialogue nor a character name.
 var other_text_opacity := 0.73:
-	set(value): other_text_opacity = value; _changed()
+	set(value): other_text_opacity = value; _changed(&"other_text_opacity")
 
 var _save_queued := false
 var _loading := false
@@ -149,10 +150,10 @@ func save() -> void:
 	DialogicUtil.set_editor_setting(SETTING, values)
 
 
-func _changed() -> void:
+func _changed(key: StringName) -> void:
 	if _loading:
 		return
-	changed.emit()
+	changed.emit(key)
 	# One write per frame while a slider drags.
 	if not _save_queued:
 		_save_queued = true

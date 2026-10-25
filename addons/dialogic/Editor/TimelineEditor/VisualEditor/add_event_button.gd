@@ -33,7 +33,7 @@ func _ready() -> void:
 	theme.set_stylebox("panel", "TooltipPanel", tooltip_box)
 
 	apply_base_button_style()
-	settings.changed.connect(_on_settings_changed)
+	settings.changed.connect(_on_settings_changed.unbind(1))
 
 
 func apply_base_button_style() -> void:

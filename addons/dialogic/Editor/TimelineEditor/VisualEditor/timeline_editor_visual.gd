@@ -73,15 +73,23 @@ var _row_model := DialogicTimelineRowModel.new()
 ## Predicts the heights and spans of rows without blocks; see _settle_rows().
 var row_metrics := DialogicRowMetrics.new()
 ## Whether built rows teach row_metrics as they settle. A probe turns it off to hold a calibration
-## fixed while it compares predictions at other widths.
+## fixed while it compares predictions at other widths, which it asks for through
+## predict_row_heights(): settling predicts only rows without a measured height.
 var learns_row_metrics := true
+## Seconds the rows' width must hold before rows learn and every row is predicted at it: a drawer
+## tween or a splitter drag moves it every frame.
+const WIDTH_SETTLE_DELAY := 0.15
 # Built rows whose block changed since the last _settle_rows().
 var _unsettled_rows: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
+# Built rows that settled while the width moved, learned from once it holds.
+var _unlearned_rows: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
 # Set when every built row must be learned again (row_metrics was cleared), or every row predicted.
 var _relearn_all := false
 var _predict_all := false
-# The row widths, (width, visible width), the last full prediction ran at.
-var _predicted_widths := -Vector2.ONE
+# The row widths, (width, visible width), the last _settle_rows() saw.
+var _settled_widths := -Vector2.ONE
+# Restarted by each width change; see WIDTH_SETTLE_DELAY.
+var _width_timer := Timer.new()
 var drag_allowed := false
 ## Where the left button went down on a block; a drag starts only once the mouse
 ## moves DialogicTimelineArea.DRAG_THRESHOLD away.
@@ -240,6 +248,7 @@ func clear_timeline_nodes() -> void:
 	%StickyHeaders.clear_rows()
 	_row_model.clear()
 	_unsettled_rows.clear()
+	_unlearned_rows.clear()
 	for event in %Timeline.get_children():
 		event.free()
 #endregion
@@ -264,9 +273,13 @@ func _ready() -> void:
 	%TimelineArea.sticky_headers = %StickyHeaders
 	%TimelineArea.set_settings(settings)
 	%TimelineArea.set_row_model(_row_model)
-	settings.changed.connect(_forget_row_metrics)
+	settings.changed.connect(_on_settings_changed)
 	# A width change re-wraps every row; _settle_rows() predicts again at the new width.
 	%Timeline.resized.connect(_queue_settle)
+	_width_timer.one_shot = true
+	_width_timer.wait_time = WIDTH_SETTLE_DELAY
+	_width_timer.timeout.connect(_on_width_held)
+	add_child(_width_timer, false, INTERNAL_MODE_BACK)
 	%SettingsPanel.setup(settings)
 	_set_settings_panel_open(DialogicUtil.get_editor_setting(SETTINGS_PANEL_OPEN_SETTING, false), false)
 	get_viewport().gui_focus_changed.connect(_on_gui_focus_changed)
@@ -589,6 +602,8 @@ func _insert_event(event_resource: DialogicEvent, with_end: bool, at_index: int,
 func _sync_entries() -> void:
 	for entry: DialogicTimelineEntry in %Timeline.get_children():
 		if entry.row == null or _row_model.get_row(entry.resource) != entry.row:
+			if entry.row:
+				_row_model.set_entry(entry.row, null)
 			%Timeline.remove_child(entry)
 			entry.queue_free()
 	for row in _row_model.rows:
@@ -630,9 +645,7 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 		entry = block
 	entry.resource = event_resource
 	entry.row = row
-	row.entry = entry
-	# A rebuilt entry starts unstyled, so indent_events() applies its row again.
-	row._taken_signature = []
+	_row_model.set_entry(row, entry)
 	%Timeline.add_child(entry)
 	%Timeline.move_child(entry, row.index)
 	entry.resized.connect(_on_entry_resized.bind(entry))
@@ -1175,25 +1188,40 @@ func _learn_row(row: DialogicTimelineRowModel.Row) -> void:
 	row_metrics.learn(row, next, sample)
 
 
-## Predicts the height and span of every row, or of only those given, at the timeline's current
-## width into each row's predicted_height and predicted_span.
+## Predicts the height and span of every row, built ones included, or of only those given, at the
+## timeline's current width into each row's predicted_height and predicted_span.
 func predict_row_heights(only: Array[DialogicTimelineRowModel.Row] = []) -> void:
 	var widths := get_row_widths()
-	if only.is_empty():
-		_predicted_widths = widths
 	_row_model.predict_heights(row_metrics, widths.x, widths.y, settings, timeline_editor.current_resource, only)
 
 
-## The width rows lay out in, and how much of it shows: cut at the area's visible right edge.
+## The width rows lay out in, and how much of it shows: cut at the area's visible right edge, as at
+## no horizontal scroll.
 func get_row_widths() -> Vector2:
 	var width: float = %Timeline.size.x
-	return Vector2(width, minf(width, %TimelineArea.get_global_rect().end.x - %Timeline.global_position.x))
+	return Vector2(width, minf(width, %TimelineArea.get_room_to_edge(%Timeline.global_position.x)))
+
+
+# A layout setting changing outdates what was learned; any other only redraws, the row spacing's
+# separation picked up by the settle.
+func _on_settings_changed(key: StringName) -> void:
+	if key in DialogicRowMetrics.LAYOUT_SETTINGS:
+		_forget_row_metrics()
+	else:
+		_queue_settle()
 
 
 # Settings, the theme or the editor scale changed: what was learned no longer holds.
 func _forget_row_metrics() -> void:
 	row_metrics.clear()
 	_relearn_all = true
+	_predict_all = true
+	_queue_settle()
+
+
+func _on_width_held() -> void:
+	_unsettled_rows.merge(_unlearned_rows)
+	_unlearned_rows.clear()
 	_predict_all = true
 	_queue_settle()
 
@@ -1212,8 +1240,10 @@ func _process(_delta: float) -> void:
 
 
 # Brings the row model up to date with the built blocks: re-measures changed rows' spans and
-# teaches row_metrics from them, then predicts the rows never predicted, or every row after a
-# width, settings or theme change; at most once per frame.
+# teaches row_metrics from them, then predicts the rows without a measured height that need it:
+# all of them after a settings or theme change or once a new width holds, else those never
+# predicted, those whose state changed, and those reading what the learning just changed. While
+# the width moves it only measures. At most once per frame.
 func _settle_rows() -> void:
 	if _row_model.rows.is_empty():
 		_unsettled_rows.clear()
@@ -1224,6 +1254,12 @@ func _settle_rows() -> void:
 		for row in _row_model.rows:
 			if row.entry:
 				_unsettled_rows[row] = true
+	var widths := get_row_widths()
+	var width_moved := widths != _settled_widths
+	if width_moved:
+		_settled_widths = widths
+		_width_timer.start()
+	var version := row_metrics.get_version()
 	var timeline_x: float = %Timeline.global_position.x
 	for row: DialogicTimelineRowModel.Row in _unsettled_rows:
 		if row.entry == null or not row.entry.visible or _row_model.get_row(row.event) != row:
@@ -1232,19 +1268,26 @@ func _settle_rows() -> void:
 		var block := row.entry as DialogicEventBlock
 		if block:
 			row.measured_span = block.get_content_span() - Vector2.ONE * timeline_x
-		if learns_row_metrics:
+		if not learns_row_metrics:
+			continue
+		if width_moved:
+			_unlearned_rows[row] = true
+		else:
 			_learn_row(row)
 	_unsettled_rows.clear()
-	if _predict_all or get_row_widths() != _predicted_widths:
-		_predict_all = false
-		predict_row_heights()
-	else:
-		var unpredicted: Array[DialogicTimelineRowModel.Row] = []
-		for row in _row_model.rows:
-			if row.predicted_height < 0.0:
-				unpredicted.append(row)
-		if unpredicted:
-			predict_row_heights(unpredicted)
+	var learned := row_metrics.get_version() != version
+	var due: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
+	for row in _row_model.take_rows_to_predict():
+		due[row] = true
+	var targets: Array[DialogicTimelineRowModel.Row] = []
+	for row in _row_model.rows:
+		if row.entry and row.measured_height >= 0.0:
+			continue
+		if _predict_all or row.predicted_height < 0.0 or due.has(row) or learned and row_metrics.is_outdated(row):
+			targets.append(row)
+	_predict_all = false
+	if targets:
+		predict_row_heights(targets)
 	_row_model.mark_layout_changed()
 
 
@@ -1965,6 +2008,8 @@ func _refit_chips() -> void:
 	# Rows never built predict from their own chip layout, which the same context change outdates.
 	for index in range(_chip_refit_from, mini(_chip_refit_to, _row_model.rows.size())):
 		row_metrics.forget_chip_layout(_row_model.rows[index])
+		_row_model.mark_for_prediction(_row_model.rows[index])
+	_queue_settle()
 	for index in range(_chip_refit_from, mini(_chip_refit_to, %Timeline.get_child_count())):
 		var block := %Timeline.get_child(index) as DialogicEventBlock
 		if block:

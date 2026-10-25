@@ -72,6 +72,9 @@ var _bar_style := StyleBoxFlat.new()
 # A scroll only moves the box; the bars redraw only when the map offset moves with it.
 var _viewport_box := ColorRect.new()
 var _drawn_offset := NAN
+# DialogicUtil.get_color_palette(), which reads a file: read again only as the map shows, since the
+# palette is edited on the settings page, with the timeline hidden.
+var _palette := {}
 
 
 ## rows lays out timeline's rows; the map redraws whenever it reports a change.
@@ -79,6 +82,7 @@ func setup(timeline_area: DialogicTimelineArea, timeline: Control, rows: Dialogi
 	_timeline_area = timeline_area
 	_timeline = timeline
 	_rows = rows
+	_palette = DialogicUtil.get_color_palette()
 	_scroll_bar = timeline_area.get_v_scroll_bar()
 	_bar_style.set_corner_radius_all(int(CORNER_RADIUS * DialogicUtil.get_editor_scale()))
 	_bar_style.anti_aliasing = true
@@ -98,16 +102,15 @@ func setup(timeline_area: DialogicTimelineArea, timeline: Control, rows: Dialogi
 func get_bars(first: int, last: int) -> Array[Bar]:
 	var shown: Array[Descriptor] = []
 	var rows := _rows.rows
-	var palette := DialogicUtil.get_color_palette()
 	for i in range(first, last):
 		if rows[i].is_shown():
 			var next: DialogicTimelineRowModel.Row = rows[i + 1] if i + 1 < rows.size() else null
-			shown.append(describe(rows[i], next, _rows.get_offset(rows[i]), palette))
+			shown.append(describe(rows[i], next, _rows.get_offset(rows[i]), _palette))
 	return stitch_bars(shown, size.x, _timeline.size.x, MAP_SCALE)
 
 
 ## A shown row's bar at y; next is the row after it, or null. palette is
-## DialogicUtil.get_color_palette(), read once per draw: DialogicEvent.event_color reads it per call.
+## DialogicUtil.get_color_palette(), read ahead: DialogicEvent.event_color reads it per call.
 static func describe(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, y: float,
 		palette: Dictionary) -> Descriptor:
 	var descriptor := Descriptor.new()
@@ -229,6 +232,12 @@ func _draw() -> void:
 	for bar in get_bars(first, last):
 		_bar_style.bg_color = bar.color
 		draw_style_box(_bar_style, Rect2(bar.rect.position - Vector2(0, map_offset), bar.rect.size))
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree():
+		_palette = DialogicUtil.get_color_palette()
+		queue_redraw()
 
 
 func _place_viewport() -> void:

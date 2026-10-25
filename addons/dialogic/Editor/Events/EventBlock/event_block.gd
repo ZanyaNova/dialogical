@@ -173,7 +173,7 @@ func initialize_ui() -> void:
 	%PanelContainer.add_theme_stylebox_override("panel", _row_style)
 	# The bar sits outside the row's panel; matching its right margin lines its chevron up with the rows'.
 	%GroupBar.add_theme_constant_override("margin_right", int(_row_style.get_margin(SIDE_RIGHT)))
-	settings.changed.connect(_apply_settings)
+	settings.changed.connect(_apply_settings.unbind(1))
 	# A row wider than the window keeps its size as the window does, but its lines' room changes.
 	if timeline_area:
 		timeline_area.resized.connect(_layout_lines)
@@ -1334,7 +1334,7 @@ func _layout_body_text() -> void:
 func _get_line_room(holder: Control) -> float:
 	var room := holder.size.x
 	if timeline_area:
-		room = minf(room, timeline_area.get_global_rect().end.x - holder.global_position.x)
+		room = minf(room, timeline_area.get_room_to_edge(holder.global_position.x))
 	return maxf(room, 0.0)
 
 

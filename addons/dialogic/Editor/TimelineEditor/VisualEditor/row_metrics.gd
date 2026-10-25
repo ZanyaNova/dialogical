@@ -6,7 +6,11 @@ extends RefCounted
 ## decisions a block makes about its line (header or body, how wide, whether it rises) are the
 ## static helpers here, so a block's live layout and a prediction can't disagree. What fonts can't
 ## give (a type's header, panel and body chrome) is learned from built blocks, keyed by the row
-## state that changes it; see learn(). Cleared when settings or the theme change.
+## state that changes it; see learn(). Cleared when a layout setting or the theme changes.
+
+## The settings that change a row's size; any other only changes how it draws.
+const LAYOUT_SETTINGS: Array[StringName] = [&"dialogue_right_justified", &"choices_right_justified",
+		&"dialogue_max_width", &"bold_dialogue"]
 
 ## Room a line in the body must gain over its width before it moves to the header, in unscaled
 ## pixels, so a line at the edge doesn't flip at every pixel of resizing.
@@ -62,6 +66,9 @@ class TextStyle:
 		style.line_spacing = edit.get_theme_constant("line_spacing")
 		style.style_height = stylebox.get_minimum_size().y
 		return style
+
+	func get_values() -> Array:
+		return [font, font_size, padding, min_width, wrap_inset, line_spacing, style_height]
 
 	func get_text_width(text: String) -> float:
 		return font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
@@ -161,6 +168,8 @@ class RowShape:
 
 	## The clear() count it was learned in; an older shape was measured in another theme or scale.
 	var epoch := 0
+	## Moves whenever what was learned changes; see learn().
+	var version := 0
 	var header_offset := -1.0
 	var body_offset := -1.0
 	## The raw line layout_text was taken for: a later edit outdates it. Empty while the shape has
@@ -175,6 +184,10 @@ class Memo:
 	extends RefCounted
 
 	var inputs := []
+	## The type and state the prediction read, and their versions then; see is_outdated().
+	var type_key := ""
+	var state_key := ""
+	var versions := Vector2i(-1, -1)
 	var height := 0.0
 	## The predicted minimap span, from the timeline's left edge.
 	var span := Vector2.ZERO
@@ -187,6 +200,8 @@ class Memo:
 class StateShape:
 	extends RefCounted
 
+	## Moves whenever what was learned changes; see learn().
+	var version := 0
 	## Height less the body line, with the line in the header and in the body; -1 until seen.
 	var base_inline := -1.0
 	var base_body := -1.0
@@ -199,15 +214,25 @@ class StateShape:
 	var span_inline: SpanShape = null
 	var span_body: SpanShape = null
 
+	## The values whose change outdates predictions. Not the spans: they vary per row with its fields'
+	## widths, and only place the minimap's bars.
+	func get_values() -> Array:
+		return [base_inline, base_body, header_offset, body_offset, right_margin, rise, header_height,
+				span_inline != null, span_body != null]
+
 
 # What one event type shows of its layout, from its blocks.
 class TypeShape:
 	extends RefCounted
 
+	## Moves whenever what was learned changes; see learn().
+	var version := 0
 	var states: Dictionary[String, StateShape] = {}
-	## The latest state learned, whose geometry stands in for states never seen.
+	## The state first seen last, whose geometry stands in for states never seen. Not the one learned
+	## last: that alternates as rows settle, and each change outdates every prediction it stands in for.
 	var latest: StateShape = null
-	## The latest body offset, for states whose line never showed in the body.
+	## The first body offset seen, for states whose line never showed in the body; the first for the
+	## same reason.
 	var body_offset := -1.0
 	var inline_style: TextStyle = null
 	var body_style: TextStyle = null
@@ -215,12 +240,17 @@ class TypeShape:
 	## What the body editor shows while the line is empty.
 	var placeholder := ""
 
+	func get_values() -> Array:
+		return [latest, body_offset, inline_style.get_values() if inline_style else null,
+				body_style.get_values() if body_style else null, property, placeholder]
+
 
 var _types: Dictionary[String, TypeShape] = {}
 # Per event script, its fields' visibility conditions, parsed: Array[Expression].
 var _conditions: Dictionary[Script, Array] = {}
-# Bumped by everything learned, which outdates every memo.
-var _generation := 0
+# Source of every version: bumped by each change learned, so no version is reused, not even across
+# clear().
+var _version := 0
 # Bumped by clear(), which outdates every row's shape.
 var _epoch := 0
 
@@ -274,24 +304,23 @@ static func get_indent_width(depth: int, group_starter: bool) -> float:
 ## Drops everything learned, for when settings, the theme or the editor scale changed.
 func clear() -> void:
 	_types.clear()
-	_generation += 1
+	_version += 1
 	_epoch += 1
+
+
+## Moves whenever anything learned changes, and only then.
+func get_version() -> int:
+	return _version
 
 
 ## Learns row's type layout from its built block's sample, and the row's own shape. next is the
 ## row after it, or null. A block with its properties panel open teaches only the row's shape: the
 ## panel's height belongs to no state.
+## Each shape's version moves only when its values change, so a settle that teaches nothing new
+## outdates no prediction.
 func learn(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, sample: Sample) -> void:
-	_generation += 1
 	if sample.inline_style:
-		if row.shape == null or row.shape.epoch != _epoch:
-			row.shape = RowShape.new()
-			row.shape.epoch = _epoch
-		row.shape.header_offset = sample.header_offset
-		row.shape.raw_text = str(row.event.get(sample.property)) if sample.body_offset >= 0.0 else ""
-		row.shape.layout_text = sample.layout_text
-		if sample.body_offset >= 0.0:
-			row.shape.body_offset = sample.body_offset
+		_learn_row_shape(row, sample)
 	if sample.properties_open:
 		return
 	var type_key := _get_type_key(row)
@@ -301,10 +330,38 @@ func learn(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row
 		_types[type_key] = type
 	var key := _get_key(row, next)
 	var state: StateShape = type.states.get(key)
+	var type_before := type.get_values()
 	if state == null:
 		state = StateShape.new()
 		type.states[key] = state
-	type.latest = state
+		type.latest = state
+	var state_before := state.get_values()
+	_learn_state(type, state, row, sample)
+	if state.get_values() != state_before:
+		_version += 1
+		state.version = _version
+	if type.get_values() != type_before:
+		_version += 1
+		type.version = _version
+
+
+func _learn_row_shape(row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
+	if row.shape == null or row.shape.epoch != _epoch:
+		row.shape = RowShape.new()
+		row.shape.epoch = _epoch
+	var shape := row.shape
+	var before := [shape.header_offset, shape.body_offset, shape.raw_text, shape.layout_text]
+	shape.header_offset = sample.header_offset
+	shape.raw_text = str(row.event.get(sample.property)) if sample.body_offset >= 0.0 else ""
+	shape.layout_text = sample.layout_text
+	if sample.body_offset >= 0.0:
+		shape.body_offset = sample.body_offset
+	if [shape.header_offset, shape.body_offset, shape.raw_text, shape.layout_text] != before:
+		_version += 1
+		shape.version = _version
+
+
+func _learn_state(type: TypeShape, state: StateShape, row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
 	var base := sample.height - sample.text_height
 	if sample.inline_style == null or row.text_inline:
 		state.base_inline = base
@@ -316,7 +373,10 @@ func learn(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row
 		return
 	type.inline_style = sample.inline_style
 	type.property = sample.property
-	state.header_offset = sample.header_offset
+	# Varies per row with its other fields' widths, so the first seen stands in: taking each row's
+	# would move the version at every row learned.
+	if state.header_offset < 0.0:
+		state.header_offset = sample.header_offset
 	state.right_margin = sample.right_margin
 	state.rise = sample.rise
 	state.header_height = sample.header_height
@@ -325,7 +385,8 @@ func learn(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row
 		type.placeholder = sample.placeholder
 	if sample.body_offset >= 0.0:
 		state.body_offset = sample.body_offset
-		type.body_offset = sample.body_offset
+		if type.body_offset < 0.0:
+			type.body_offset = sample.body_offset
 
 
 ## Whether a built block of row's type has shown the state row is in.
@@ -335,6 +396,23 @@ func knows(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row
 	if state == null:
 		return false
 	return (state.base_inline if row.text_inline or type.inline_style == null else state.base_body) >= 0.0
+
+
+## Whether row's last prediction read a type or state whose learned values changed since. A change to
+## the row's own state isn't seen here; see DialogicTimelineRowModel.take_rows_to_predict().
+func is_outdated(row: DialogicTimelineRowModel.Row) -> bool:
+	return row.memo == null or row.memo.inputs.is_empty() \
+			or _get_versions(row.memo.type_key, row.memo.state_key) != row.memo.versions
+
+
+# The versions a prediction for a row of type_key in state key reads: its type's, and its state's or,
+# for a state never seen, its stand-in's (TypeShape.latest).
+func _get_versions(type_key: String, key: String) -> Vector2i:
+	var type: TypeShape = _types.get(type_key)
+	if type == null:
+		return Vector2i(-1, -1)
+	var geometry: StateShape = type.states.get(key, type.latest)
+	return Vector2i(type.version, geometry.version if geometry else -1)
 
 
 ## Drops the chip layout row keeps, for when its chips' context changed (a speaker or cast before
@@ -359,7 +437,8 @@ func predict(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.R
 	var has_line := type != null and type.inline_style != null
 	var raw: String = str(row.event.get(type.property)) if has_line else ""
 	var shape := row.shape if row.shape and row.shape.epoch == _epoch else null
-	var inputs := [_generation, type_key, key, raw, shape, row.depth, row.is_group_starter(), width, visible_width,
+	var versions := _get_versions(type_key, key)
+	var inputs := [versions, type_key, key, raw, shape.version if shape else -1, row.depth, row.is_group_starter(), width, visible_width,
 			row.text_inline, row.entry == null, hugs_right(row.event, settings), settings.dialogue_max_width,
 			DialogicUtil.get_editor_scale()]
 	if row.memo and row.memo.inputs == inputs:
@@ -381,6 +460,9 @@ func predict(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.R
 	# Settling text_inline changed an input; the memo keeps the settled one.
 	inputs[9] = row.text_inline
 	row.memo.inputs = inputs
+	row.memo.type_key = type_key
+	row.memo.state_key = key
+	row.memo.versions = versions
 	return row.memo.height
 
 

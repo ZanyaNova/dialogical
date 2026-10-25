@@ -24,7 +24,7 @@ class Row:
 	extends RefCounted
 
 	var event: DialogicEvent
-	## The block built for the row, or null until it is built.
+	## The block built for the row, or null until it is built. Set through set_entry().
 	var entry: DialogicTimelineEntry = null
 	## Position in timeline order.
 	var index := -1
@@ -140,6 +140,8 @@ var separation := 0.0:
 			separation = value
 			mark_layout_changed()
 var _rows_by_event: Dictionary[DialogicEvent, Row] = {}
+# Rows to predict again; see take_rows_to_predict().
+var _to_predict: Dictionary[Row, bool] = {}
 # Prefix sums of the shown rows' heights and separations: _offsets[i] is row i's top. Re-summed on
 # read after mark_layout_changed(); a full re-sum is cheap next to anything that changes a height.
 var _offsets := PackedFloat32Array([0.0])
@@ -239,6 +241,7 @@ func set_order(order: Array[Row]) -> void:
 	for row in old_rows:
 		if _rows_by_event.get(row.event) != row:
 			row._clear_links()
+			_to_predict.erase(row)
 
 
 ## Drops every row.
@@ -247,7 +250,36 @@ func clear() -> void:
 		row._clear_links()
 	rows = []
 	_rows_by_event.clear()
+	_to_predict.clear()
 	mark_layout_changed()
+
+
+## Attaches entry to row, or with null drops its entry. Either way the row has no measured layout
+## until the new block is laid out, and a new block starts unstyled (see take_changed_rows()); a
+## dropped one leaves the row to be predicted again.
+func set_entry(row: Row, entry: DialogicTimelineEntry) -> void:
+	row.entry = entry
+	row.measured_height = -1.0
+	row.measured_span = -Vector2.ONE
+	row._taken_signature = []
+	if entry == null and _rows_by_event.get(row.event) == row:
+		_to_predict[row] = true
+	mark_layout_changed()
+
+
+## Marks row to be predicted again: something its prediction reads changed that no signature tracks,
+## such as its chips' context.
+func mark_for_prediction(row: Row) -> void:
+	_to_predict[row] = true
+
+
+## The rows to predict again since the last call: those marked, those whose block was dropped, and
+## rows without a block whose layout changed (see take_changed_rows()).
+func take_rows_to_predict() -> Array[Row]:
+	var taken: Array[Row] = []
+	taken.assign(_to_predict.keys())
+	_to_predict.clear()
+	return taken
 
 
 ## Recomputes index, depth, parent, end and opener, groups, contained events and hidden from the
@@ -444,15 +476,18 @@ func deselect_all() -> void:
 
 
 ## The built rows whose layout changed since the last call (all of them on the first), for
-## applying to their entries. A row without an entry is skipped until it has one.
+## applying to their entries. A row without an entry whose layout changed is left for
+## take_rows_to_predict() instead.
 func take_changed_rows() -> Array[Row]:
 	var changed: Array[Row] = []
 	for index in rows.size():
 		var row := rows[index]
-		if row.entry == null:
-			continue
 		var signature := row._signature(rows[index + 1] if index + 1 < rows.size() else null)
-		if signature != row._taken_signature:
-			row._taken_signature = signature
+		if signature == row._taken_signature:
+			continue
+		row._taken_signature = signature
+		if row.entry:
 			changed.append(row)
+		else:
+			_to_predict[row] = true
 	return changed
