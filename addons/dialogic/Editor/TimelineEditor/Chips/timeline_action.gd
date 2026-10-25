@@ -5,17 +5,21 @@ extends RefCounted
 ## A toolbar button the timeline editor shows for a provider, from
 ## DialogicChipProvider.get_timeline_actions().
 
+## Leads the tooltip; shown as text only when there is no icon.
 var label := ""
 var tooltip := ""
 ## Optional; null shows the label only.
 var icon: Texture2D = null
+## Tints the icon (e.g. Godot's 3D red for an action that runs a 3D scene).
+var icon_color := Color.WHITE
 ## Called with the open DialogicTimeline, after the editor saved it, and the selected event's
 ## index (timeline_editor.gd get_selected_event_index(), -1 for none). May await.
 var run: Callable
 
 
-func _init(action_label: String, action_run: Callable, action_tooltip := "", action_icon: Texture2D = null) -> void:
+func _init(action_label: String, action_run: Callable, action_tooltip := "", action_icon: Texture2D = null, action_icon_color := Color.WHITE) -> void:
 	label = action_label
 	run = action_run
 	tooltip = action_tooltip
 	icon = action_icon
+	icon_color = action_icon_color

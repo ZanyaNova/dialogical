@@ -43,10 +43,11 @@ func _register() -> void:
 	visibility_changed.connect(_update_title)
 
 	# play timeline button
+	# Icon-only like every timeline toolbar button; the name is in the tooltip.
 	play_timeline_button = editors_manager.add_button(
 		get_theme_icon("PlayScene", "EditorIcons"),
-		"Play Timeline",
-		"Play the current timeline {0}".format(["(Command+B)" if OS.get_name() == "macOS" else "(CTRL+F6)"]),
+		"",
+		"Play Timeline {0}".format(["(Command+B)" if OS.get_name() == "macOS" else "(CTRL+F6)"]),
 		self,
 		editors_manager.ButtonPlacement.TOOLBAR_MAIN)
 	play_timeline_button.pressed.connect(play_timeline)
@@ -190,9 +191,15 @@ func _update_title() -> void:
 	timeline_title.text = current_resource.get_identifier() + ("(*)" if unsaved else "")
 
 
+## Icon-only: the label leads the tooltip.
 func _add_timeline_action_buttons() -> void:
 	for action in DialogicChipRegistry.get_timeline_actions():
-		var button: Button = editors_manager.add_button(action.icon, action.label, action.tooltip, self)
+		var tooltip := action.label if action.tooltip.is_empty() else "%s
+%s" % [action.label, action.tooltip]
+		var button: Button = editors_manager.add_button(action.icon, "" if action.icon else action.label, tooltip, self)
+		if action.icon_color != Color.WHITE:
+			for state in ["icon_normal_color", "icon_hover_color", "icon_pressed_color", "icon_focus_color", "icon_hover_pressed_color"]:
+				button.add_theme_color_override(state, action.icon_color)
 		button.pressed.connect(_run_timeline_action.bind(action))
 		timeline_action_buttons.append(button)
 
