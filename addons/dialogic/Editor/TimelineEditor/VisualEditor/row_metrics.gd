@@ -376,7 +376,7 @@ func predict(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.R
 	if state:
 		base = state.base_inline if row.text_inline or not has_line else state.base_body
 	row.memo.height = (base if base >= 0.0 else ESTIMATED_ROW_HEIGHT * DialogicUtil.get_editor_scale()) + line.y
-	row.memo.span = _predict_span(row, geometry, row.text_inline or not has_line, line.x, minf(width, visible_width),
+	row.memo.span = _predict_span(row, geometry, row.text_inline or not has_line, line.x, width, visible_width,
 			hugs_right(row.event, settings))
 	# Settling text_inline changed an input; the memo keeps the settled one.
 	inputs[9] = row.text_inline
@@ -422,9 +422,9 @@ func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, geometry:
 
 
 # row's minimap span from the timeline's left, its line line_width wide (-1 unpredicted), in a row
-# whose right edge is at right. inline picks geometry's span with the line in the header.
+# width wide of which visible_width shows. inline picks geometry's span with the line in the header.
 static func _predict_span(row: DialogicTimelineRowModel.Row, geometry: StateShape, inline: bool, line_width: float,
-		right: float, hug: bool) -> Vector2:
+		width: float, visible_width: float, hug: bool) -> Vector2:
 	var indent := get_indent_width(row.depth, row.is_group_starter())
 	var span: SpanShape = null
 	if geometry:
@@ -432,17 +432,18 @@ static func _predict_span(row: DialogicTimelineRowModel.Row, geometry: StateShap
 		if span == null:
 			span = geometry.span_body if inline else geometry.span_inline
 	if span == null:
-		return Vector2(indent, right)
+		return Vector2(indent, minf(width, visible_width))
 	if span.end_inset >= 0.0:
-		return Vector2(indent + span.start, right - span.end_inset)
+		return Vector2(indent + span.start, width - span.end_inset)
 	if line_width < 0.0:
 		line_width = span.line_width
+	# A hugging line ends at the header's end even past the view's edge; only its width is cut there.
+	var line_end := width - span.line_inset
 	if span.is_line:
-		var line_end := right - span.line_inset
 		return Vector2(line_end - line_width, line_end)
 	var end := indent + span.fixed_end
 	if span.line_left >= 0.0:
-		end = maxf(end, right - span.line_inset if hug else indent + span.line_left + line_width)
+		end = maxf(end, line_end if hug else indent + span.line_left + line_width)
 	return Vector2(indent + span.start, end)
 
 
