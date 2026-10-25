@@ -153,7 +153,12 @@ func _apply_settings() -> void:
 func update_selection() -> void:
 	queue_redraw()
 	if minimap:
-		minimap.update_selection()
+		minimap.queue_redraw()
+
+
+## The visual editor's rows, which the minimap draws.
+func set_row_model(rows: DialogicTimelineRowModel) -> void:
+	minimap.setup(self, %Timeline, rows)
 
 
 ## Highlights the row whose whole rect holds the mouse. Tracked here from every mouse motion,
@@ -497,15 +502,14 @@ func _draw_group_line(starter: DialogicEventBlock, line_width: float) -> void:
 ################################################################################
 
 ## Puts the minimap where the vertical scroll bar was, beside this area. The wheel still scrolls.
-## _apply_settings() hides it and brings the scroll bar back when the minimap setting is off.
+## _apply_settings() hides it and brings the scroll bar back when the minimap setting is off;
+## set_row_model() gives it its rows.
 func _add_minimap() -> void:
 	minimap = DialogicTimelineMinimap.new()
 	minimap.name = "Minimap"
 	minimap.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	minimap.offset_left = -DialogicTimelineMinimap.WIDTH * DialogicUtil.get_editor_scale()
 	get_parent().add_child.call_deferred(minimap)
-	minimap.setup(self, %Timeline)
-	_apply_settings()
 
 #endregion
 

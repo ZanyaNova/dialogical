@@ -70,8 +70,18 @@ var _load_generation := 0
 ## The rows' tree state: nesting, groups, collapses, folds and the filter. Its order follows
 ## The timeline's rows; %Timeline's children follow its order (see _sync_entries()).
 var _row_model := DialogicTimelineRowModel.new()
-## Predicts the heights of rows without blocks; see update_row_heights().
+## Predicts the heights and spans of rows without blocks; see _settle_rows().
 var row_metrics := DialogicRowMetrics.new()
+## Whether built rows teach row_metrics as they settle. A probe turns it off to hold a calibration
+## fixed while it compares predictions at other widths.
+var learns_row_metrics := true
+# Built rows whose block changed since the last _settle_rows().
+var _unsettled_rows: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
+# Set when every built row must be learned again (row_metrics was cleared), or every row predicted.
+var _relearn_all := false
+var _predict_all := false
+# The row widths, (width, visible width), the last full prediction ran at.
+var _predicted_widths := -Vector2.ONE
 var drag_allowed := false
 ## Where the left button went down on a block; a drag starts only once the mouse
 ## moves DialogicTimelineArea.DRAG_THRESHOLD away.
@@ -123,7 +133,7 @@ func _notification(what:int) -> void:
 	elif what == NOTIFICATION_PREDELETE:
 		_row_model.clear()
 	elif what == NOTIFICATION_THEME_CHANGED:
-		row_metrics.clear()
+		_forget_row_metrics()
 
 
 func load_timeline(resource:DialogicTimeline) -> void:
@@ -152,6 +162,8 @@ func load_timeline(resource:DialogicTimeline) -> void:
 		var events: Array[DialogicEvent] = []
 		events.assign(resource.events)
 		_row_model.load_events(events)
+		# Before any block is built: rows whose type was never shown get the estimate.
+		predict_row_heights()
 		var data := _row_model.rows
 		var page := 1
 		var batch_size := 10
@@ -216,6 +228,9 @@ func _on_batch_loaded() -> void:
 	indent_events()
 	update_content_list()
 	_building_timeline = false
+	# Every type has now shown its blocks; predict again from what they taught.
+	_predict_all = true
+	_queue_settle()
 	# Drops saved entries that no longer matched; the save in indent_events() skipped while loading.
 	_save_fold_state()
 
@@ -224,6 +239,7 @@ func clear_timeline_nodes() -> void:
 	deselect_all_items()
 	%StickyHeaders.clear_rows()
 	_row_model.clear()
+	_unsettled_rows.clear()
 	for event in %Timeline.get_children():
 		event.free()
 #endregion
@@ -233,6 +249,8 @@ func clear_timeline_nodes() -> void:
 ################################################################################
 
 func _ready() -> void:
+	# _settle_rows() runs only when queued.
+	set_process(false)
 	if get_parent() is SubViewport or owner.get_parent() is SubViewport:
 		return
 
@@ -245,7 +263,10 @@ func _ready() -> void:
 	%EventPalette.draw.connect(_draw_palette_background)
 	%TimelineArea.sticky_headers = %StickyHeaders
 	%TimelineArea.set_settings(settings)
-	settings.changed.connect(row_metrics.clear)
+	%TimelineArea.set_row_model(_row_model)
+	settings.changed.connect(_forget_row_metrics)
+	# A width change re-wraps every row; _settle_rows() predicts again at the new width.
+	%Timeline.resized.connect(_queue_settle)
 	%SettingsPanel.setup(settings)
 	_set_settings_panel_open(DialogicUtil.get_editor_setting(SETTINGS_PANEL_OPEN_SETTING, false), false)
 	get_viewport().gui_focus_changed.connect(_on_gui_focus_changed)
@@ -615,6 +636,11 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	%Timeline.add_child(entry)
 	%Timeline.move_child(entry, row.index)
 	entry.resized.connect(_on_entry_resized.bind(entry))
+	# Content edits, re-layouts and reveals change the span or what the row teaches.
+	entry.sort_children.connect(_queue_settle.bind(entry))
+	entry.visibility_changed.connect(_queue_settle.bind(entry))
+	if entry is DialogicEventBlock:
+		(entry as DialogicEventBlock).content_changed.connect(_queue_settle.bind(entry))
 	entry.gui_input.connect(_on_event_block_gui_input.bind(entry))
 	if entry is DialogicEventBlock:
 		(entry as DialogicEventBlock).build_editor()
@@ -955,12 +981,10 @@ func _reveal_block(block: DialogicEventBlock) -> void:
 	while current:
 		if current.group_starter and current.group_starter.group_folded:
 			current.group_starter.group_folded = false
-			_mark_map_dirty(current.group_starter)
 			revealed = true
 		current = current.parent_block
 		if current and current.collapsed:
 			current.restore_collapsed(false)
-			_mark_map_dirty(current)
 			revealed = true
 	if revealed:
 		indent_events()
@@ -1127,34 +1151,105 @@ func scroll_to_piece(piece_index:int) -> void:
 		%TimelineArea.scroll_vertical = height
 
 
-## Lays out every entry from the row model: indent, visibility, groups and the filter. Only
-## entries whose row changed are touched.
 func _on_entry_resized(entry: DialogicTimelineEntry) -> void:
 	if entry.row:
 		entry.row.measured_height = entry.size.y
+		_row_model.mark_layout_changed()
+	_queue_settle(entry)
 
 
 ## Teaches row_metrics every shown built row's layout. Call once the blocks are laid out.
 func learn_row_metrics() -> void:
+	for row in _row_model.rows:
+		if row.entry and row.is_shown():
+			_learn_row(row)
+
+
+func _learn_row(row: DialogicTimelineRowModel.Row) -> void:
 	var rows := _row_model.rows
-	for index in rows.size():
-		var row := rows[index]
-		if row.entry == null or not row.is_shown():
+	var next: DialogicTimelineRowModel.Row = rows[row.index + 1] if row.index + 1 < rows.size() else null
+	var block := row.entry as DialogicEventBlock
+	var sample := block.sample_metrics() if block else DialogicRowMetrics.Sample.new()
+	if block == null:
+		sample.height = row.entry.size.y
+	row_metrics.learn(row, next, sample)
+
+
+## Predicts the height and span of every row, or of only those given, at the timeline's current
+## width into each row's predicted_height and predicted_span.
+func predict_row_heights(only: Array[DialogicTimelineRowModel.Row] = []) -> void:
+	var widths := get_row_widths()
+	if only.is_empty():
+		_predicted_widths = widths
+	_row_model.predict_heights(row_metrics, widths.x, widths.y, settings, timeline_editor.current_resource, only)
+
+
+## The width rows lay out in, and how much of it shows: cut at the area's visible right edge.
+func get_row_widths() -> Vector2:
+	var width: float = %Timeline.size.x
+	return Vector2(width, minf(width, %TimelineArea.get_global_rect().end.x - %Timeline.global_position.x))
+
+
+# Settings, the theme or the editor scale changed: what was learned no longer holds.
+func _forget_row_metrics() -> void:
+	row_metrics.clear()
+	_relearn_all = true
+	_predict_all = true
+	_queue_settle()
+
+
+# Settles entry's row, if any, on the next _process(): after the deferred sorts that follow a
+# change, so its block is read laid out.
+func _queue_settle(entry: DialogicTimelineEntry = null) -> void:
+	if entry and entry.row:
+		_unsettled_rows[entry.row] = true
+	set_process(true)
+
+
+func _process(_delta: float) -> void:
+	set_process(false)
+	_settle_rows()
+
+
+# Brings the row model up to date with the built blocks: re-measures changed rows' spans and
+# teaches row_metrics from them, then predicts the rows never predicted, or every row after a
+# width, settings or theme change; at most once per frame.
+func _settle_rows() -> void:
+	if _row_model.rows.is_empty():
+		_unsettled_rows.clear()
+		return
+	_row_model.separation = %Timeline.get_theme_constant("separation")
+	if _relearn_all:
+		_relearn_all = false
+		for row in _row_model.rows:
+			if row.entry:
+				_unsettled_rows[row] = true
+	var timeline_x: float = %Timeline.global_position.x
+	for row: DialogicTimelineRowModel.Row in _unsettled_rows:
+		if row.entry == null or not row.entry.visible or _row_model.get_row(row.event) != row:
 			continue
-		var next: DialogicTimelineRowModel.Row = rows[index + 1] if index + 1 < rows.size() else null
+		row.measured_height = row.entry.size.y
 		var block := row.entry as DialogicEventBlock
-		var sample := block.sample_metrics() if block else DialogicRowMetrics.Sample.new()
-		if block == null:
-			sample.height = row.entry.size.y
-		row_metrics.learn(row, next, sample)
+		if block:
+			row.measured_span = block.get_content_span() - Vector2.ONE * timeline_x
+		if learns_row_metrics:
+			_learn_row(row)
+	_unsettled_rows.clear()
+	if _predict_all or get_row_widths() != _predicted_widths:
+		_predict_all = false
+		predict_row_heights()
+	else:
+		var unpredicted: Array[DialogicTimelineRowModel.Row] = []
+		for row in _row_model.rows:
+			if row.predicted_height < 0.0:
+				unpredicted.append(row)
+		if unpredicted:
+			predict_row_heights(unpredicted)
+	_row_model.mark_layout_changed()
 
 
-## Predicts every row's height in rows width wide, of which visible_width shows, into each row's
-## predicted_height.
-func predict_row_heights(width: float, visible_width: float) -> void:
-	_row_model.predict_heights(row_metrics, width, visible_width, settings, timeline_editor.current_resource)
-
-
+## Lays out every entry from the row model: indent, visibility, groups and the filter. Only
+## entries whose row changed are touched.
 func indent_events() -> void:
 	_row_model.rebuild()
 	_save_fold_state()
@@ -1274,14 +1369,12 @@ func _get_saved_rows(entries: Variant, indexes_by_fingerprint: Dictionary) -> Ar
 ## parent_block that collapses the same kind of content: branches with branches, lines with lines.
 func collapse_content(block: DialogicEventBlock, value: bool, with_siblings := false) -> void:
 	block.restore_collapsed(value)
-	_mark_map_dirty(block)
 	if with_siblings:
 		for row in _row_model.rows:
 			var other := row.entry as DialogicEventBlock
 			if other and row.parent == block.row.parent and other.can_collapse() \
 					and other.collapses_branch() == block.collapses_branch():
 				other.restore_collapsed(value)
-				_mark_map_dirty(other)
 	indent_events()
 
 
@@ -1289,12 +1382,10 @@ func collapse_content(block: DialogicEventBlock, value: bool, with_siblings := f
 ## starter shares its parent_block.
 func fold_group(block: DialogicEventBlock, folded: bool, with_siblings := false) -> void:
 	block.row.group_folded = folded
-	_mark_map_dirty(block)
 	if with_siblings:
 		for row in _row_model.rows:
 			if row.is_group_starter() and row.parent == block.row.parent:
 				row.group_folded = folded
-				_mark_map_dirty(row.entry as DialogicEventBlock)
 	indent_events()
 
 
@@ -1308,19 +1399,9 @@ func collapse_all(value: bool) -> void:
 		# measured mid-change would otherwise stay collapsed.
 		if row.collapsed != value and (block.can_collapse() or not value):
 			block.restore_collapsed(value)
-			_mark_map_dirty(block)
 		if row.is_group_starter() and row.group_folded != value:
 			row.group_folded = value
-			_mark_map_dirty(block)
 	indent_events()
-
-
-# A collapse or fold changes its header's marker on the minimap. Its hidden rows report their own
-# visibility change, but when a filter already hides them all none does, so the header is marked
-# here.
-func _mark_map_dirty(block: DialogicEventBlock) -> void:
-	if %TimelineArea.minimap:
-		%TimelineArea.minimap.mark_dirty(block)
 
 
 #region SPECIAL BLOCK OPERATIONS

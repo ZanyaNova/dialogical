@@ -32,6 +32,8 @@ class TextStyle:
 	var font_size := 0
 	## Width the editor takes beyond its text's advance.
 	var padding := 0.0
+	## The one-line editor's minimum width, which a very short line can't go below.
+	var min_width := 0.0
 	## Width TextEdit takes from its own width before it wraps; body editors only.
 	var wrap_inset := 0.0
 	var line_spacing := 0.0
@@ -45,6 +47,7 @@ class TextStyle:
 		style.font = edit.get_theme_font("font")
 		style.font_size = edit.get_theme_font_size("font_size")
 		style.padding = edit.get_theme_stylebox("normal").get_minimum_size().x + edit.get_theme_constant("caret_width") + 2.0
+		style.min_width = edit.get_combined_minimum_size().x
 		return style
 
 	## The body editor's style, everything TextEdit takes from its width before it wraps included.
@@ -126,6 +129,29 @@ class Sample:
 	var placeholder := ""
 	## Whether the properties panel shows, whose height no state key tracks.
 	var properties_open := false
+	## The row's minimap span; see SpanShape.
+	var span := SpanShape.new()
+
+
+## Where a row's minimap span (DialogicEventBlock.get_content_span()) lies, past its indent unless
+## said otherwise, so a prediction can place it at another indent, width and line.
+class SpanShape:
+	extends RefCounted
+
+	## Where the content starts: the icon, or a folded group's bar.
+	var start := 0.0
+	## Where the fields other than the line end.
+	var fixed_end := 0.0
+	## The shown line's left, or -1 without one.
+	var line_left := -1.0
+	## The row's right edge less the shown line's right end.
+	var line_inset := 0.0
+	## The shown line's width, for a line whose width isn't predicted (a choice's header field).
+	var line_width := 0.0
+	## Whether the span is the hugging line alone.
+	var is_line := false
+	## On a folded group: the row's right edge less the bar's end; -1 otherwise.
+	var end_inset := -1.0
 
 
 ## What a built block showed of one row that its type doesn't share: its header fields' widths
@@ -150,6 +176,8 @@ class Memo:
 
 	var inputs := []
 	var height := 0.0
+	## The predicted minimap span, from the timeline's left edge.
+	var span := Vector2.ZERO
 	## The raw line layout_text was built for; empty when a chip refit outdated it.
 	var raw_text := ""
 	var layout_text := ""
@@ -167,6 +195,9 @@ class StateShape:
 	var right_margin := 0.0
 	var rise := 0.0
 	var header_height := 0.0
+	## The span with the line in the header (or without a line), and in the body; null until seen.
+	var span_inline: SpanShape = null
+	var span_body: SpanShape = null
 
 
 # What one event type shows of its layout, from its blocks.
@@ -277,8 +308,10 @@ func learn(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row
 	var base := sample.height - sample.text_height
 	if sample.inline_style == null or row.text_inline:
 		state.base_inline = base
+		state.span_inline = sample.span
 	else:
 		state.base_body = base
+		state.span_body = sample.span
 	if sample.inline_style == null:
 		return
 	type.inline_style = sample.inline_style
@@ -334,25 +367,28 @@ func predict(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.R
 	if row.memo == null:
 		row.memo = Memo.new()
 	var state: StateShape = type.states.get(key) if type else null
-	var text_height := 0.0
+	var geometry := state if state else (type.latest if type else null)
+	# The line's width and the height it adds in the body.
+	var line := Vector2(-1.0, 0.0)
 	if has_line:
-		text_height = _predict_line(row, type, state if state else type.latest, shape, raw, width, visible_width,
-				settings, chips)
+		line = _predict_line(row, type, geometry, shape, raw, width, visible_width, settings, chips)
 	var base := -1.0
 	if state:
 		base = state.base_inline if row.text_inline or not has_line else state.base_body
-	row.memo.height = (base if base >= 0.0 else ESTIMATED_ROW_HEIGHT * DialogicUtil.get_editor_scale()) + text_height
+	row.memo.height = (base if base >= 0.0 else ESTIMATED_ROW_HEIGHT * DialogicUtil.get_editor_scale()) + line.y
+	row.memo.span = _predict_span(row, geometry, row.text_inline or not has_line, line.x, minf(width, visible_width),
+			hugs_right(row.event, settings))
 	# Settling text_inline changed an input; the memo keeps the settled one.
 	inputs[9] = row.text_inline
 	row.memo.inputs = inputs
 	return row.memo.height
 
 
-# Settles where row's line shows and returns the height it adds in the body. geometry is the
-# row's state, or the type's latest one.
+# Settles where row's line shows and returns its width and the height it adds in the body.
+# geometry is the row's state, or the type's latest one.
 func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, geometry: StateShape, shape: RowShape,
 		raw: String, width: float, visible_width: float, settings: DialogicVisualEditorSettings,
-		chips: DialogicChipContext) -> float:
+		chips: DialogicChipContext) -> Vector2:
 	var header_offset := shape.header_offset if shape else geometry.header_offset
 	var body_offset := geometry.body_offset if geometry.body_offset >= 0.0 else type.body_offset
 	if shape and shape.body_offset >= 0.0:
@@ -367,17 +403,47 @@ func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, geometry:
 		inline = decide_inline(may_inline, inline and may_inline, type.inline_style.get_inline_width(raw), header_room, max_width)
 		if row.entry == null:
 			row.text_inline = inline
-	if inline or row.collapsed or type.body_style == null:
-		return 0.0
-	var text := _get_layout_text(row, type, shape, raw, has_chips, chips)
 	var hug := hugs_right(row.event, settings)
+	var header_width := minf(header_room, max_width)
+	if inline:
+		var shown := raw if not raw.is_empty() else type.placeholder
+		return Vector2(minf(maxf(type.inline_style.get_inline_width(shown), type.inline_style.min_width), header_width), 0.0)
+	if row.collapsed or type.body_style == null:
+		# The collapsed preview: as wide as its text hugging the right, else the whole room.
+		return Vector2(minf(type.inline_style.get_inline_width(raw), header_width) if hug else header_room, 0.0)
+	var text := _get_layout_text(row, type, shape, raw, has_chips, chips)
 	var room := _get_room(width, visible_width, indent + body_offset, geometry.right_margin)
 	if hug:
 		room = minf(room, header_room)
 	var field_width := type.body_style.get_body_width(text, minf(room, max_width))
 	var field_height := type.body_style.get_body_height(text, field_width)
 	var rises := decide_rise(hug, room, type.body_style.get_min_rise_room(), field_height, geometry.header_height)
-	return get_body_extent(field_height, geometry.rise if rises else 0.0)
+	return Vector2(field_width, get_body_extent(field_height, geometry.rise if rises else 0.0))
+
+
+# row's minimap span from the timeline's left, its line line_width wide (-1 unpredicted), in a row
+# whose right edge is at right. inline picks geometry's span with the line in the header.
+static func _predict_span(row: DialogicTimelineRowModel.Row, geometry: StateShape, inline: bool, line_width: float,
+		right: float, hug: bool) -> Vector2:
+	var indent := get_indent_width(row.depth, row.is_group_starter())
+	var span: SpanShape = null
+	if geometry:
+		span = geometry.span_inline if inline else geometry.span_body
+		if span == null:
+			span = geometry.span_body if inline else geometry.span_inline
+	if span == null:
+		return Vector2(indent, right)
+	if span.end_inset >= 0.0:
+		return Vector2(indent + span.start, right - span.end_inset)
+	if line_width < 0.0:
+		line_width = span.line_width
+	if span.is_line:
+		var line_end := right - span.line_inset
+		return Vector2(line_end - line_width, line_end)
+	var end := indent + span.fixed_end
+	if span.line_left >= 0.0:
+		end = maxf(end, right - span.line_inset if hug else indent + span.line_left + line_width)
+	return Vector2(indent + span.start, end)
 
 
 # What row's body editor lays out: its placeholder while empty, else its buffer, chips as runs as

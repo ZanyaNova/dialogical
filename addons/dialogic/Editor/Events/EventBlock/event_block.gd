@@ -389,20 +389,65 @@ func get_content_span() -> Vector2:
 	if is_group_folded():
 		var bar_rect: Rect2 = %GroupBar.get_global_rect()
 		return Vector2(bar_rect.position.x, bar_rect.end.x)
+	var hugging := _get_hugging_field()
+	if hugging:
+		var line_rect := hugging.get_global_rect()
+		return Vector2(line_rect.position.x, line_rect.end.x)
+	return Vector2(%IconPanel.get_global_rect().position.x, _get_fields_end([]))
+
+
+# The dialogue field a right-hugging row's span is: the first one shown; null when none shows or
+# the row doesn't hug.
+func _get_hugging_field() -> Control:
 	if _hugs_right():
 		for node in _dialogue_fields:
 			if node.is_visible_in_tree() and node.size.x > 0.0:
-				var line_rect := node.get_global_rect()
-				return Vector2(line_rect.position.x, line_rect.end.x)
-	var icon_rect: Rect2 = %IconPanel.get_global_rect()
-	var end := icon_rect.end.x
+				return node
+	return null
+
+
+# Global x where the icon and the shown fields end, those in skip left out.
+func _get_fields_end(skip: Array[Control]) -> float:
+	var end: float = %IconPanel.get_global_rect().end.x
 	var shown: Array[Control] = [_inline_edit, _inline_preview]
 	for info in field_list:
 		shown.append(info.node)
 	for node in shown:
-		if node != null and node.is_visible_in_tree():
+		if node != null and node.is_visible_in_tree() and not node in skip:
 			end = maxf(end, node.get_global_rect().end.x)
-	return Vector2(icon_rect.position.x, end)
+	return end
+
+
+# The control showing the line: the header editor, the collapsed preview or the body editor; null
+# when none shows.
+func _get_shown_line() -> Control:
+	if _inline_slot == null:
+		return null
+	for node: Control in [_inline_edit, _inline_preview, _get_body_text_field()]:
+		if node and node.is_visible_in_tree():
+			return node
+	return null
+
+
+# The span's shape for DialogicRowMetrics, past left (the row's indent) and short of right (its edge).
+func _sample_span(left: float, right: float) -> DialogicRowMetrics.SpanShape:
+	var span := DialogicRowMetrics.SpanShape.new()
+	var content := get_content_span()
+	span.start = content.x - left
+	if is_group_folded():
+		span.end_inset = right - content.y
+		return span
+	var hugging := _get_hugging_field()
+	span.is_line = hugging != null
+	var line := hugging if hugging else _get_shown_line()
+	var line_nodes: Array[Control] = [_inline_edit, _inline_preview, _get_body_text_field()]
+	span.fixed_end = _get_fields_end(line_nodes) - left
+	if line:
+		var line_rect := line.get_global_rect()
+		span.line_left = line_rect.position.x - left
+		span.line_inset = right - line_rect.end.x
+		span.line_width = line_rect.size.x
+	return span
 
 
 func set_warning(text:String= "") -> void:
@@ -1303,9 +1348,10 @@ func sample_metrics() -> DialogicRowMetrics.Sample:
 	var sample := DialogicRowMetrics.Sample.new()
 	sample.height = size.y
 	sample.properties_open = %PropertiesPanel.visible
+	var indent := DialogicRowMetrics.get_indent_width(current_indent_level, is_group_starter())
+	sample.span = _sample_span(global_position.x + indent, global_position.x + size.x)
 	if _inline_slot == null:
 		return sample
-	var indent := DialogicRowMetrics.get_indent_width(current_indent_level, is_group_starter())
 	var header_min: float = %Header.get_combined_minimum_size().y
 	# Offsets from the unclipped rooms: the visible edge clips them only in a row wider than the view.
 	sample.header_offset = size.x - indent - (%Header.size.x - _get_header_others())

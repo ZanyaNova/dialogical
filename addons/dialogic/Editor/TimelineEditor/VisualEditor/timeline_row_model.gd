@@ -5,7 +5,11 @@ extends RefCounted
 ## The visual timeline's rows as data: their order, nesting, groups, and what collapses, folds and
 ## the filter hide. Owned by DialogicVisualTimelineEditor, which edits the order here and builds
 ## and places entries to follow it. Never touches nodes, so it can be tested and run ahead of what
-## is built.
+## is built. Lays the rows out as %Timeline's VBoxContainer does: each row's top is get_offset().
+
+## Emitted when a row's height, span or visibility may have changed; the offsets re-sum on the
+## next read.
+signal layout_changed
 
 ## How the filter shows a row.
 enum Filter {
@@ -55,10 +59,14 @@ class Row:
 	var shape: DialogicRowMetrics.RowShape = null
 	## The row's last height prediction and its inputs; see DialogicRowMetrics.predict().
 	var memo: DialogicRowMetrics.Memo = null
-	## Height predict_heights() gave the row, shown or not.
-	var predicted_height := 0.0
+	## Height predict_heights() gave the row, shown or not; -1 until predicted.
+	var predicted_height := -1.0
 	## The built block's height, or -1 without one.
 	var measured_height := -1.0
+	## The row's minimap span (see DialogicEventBlock.get_content_span()) from the timeline's left
+	## edge, as predict_heights() gave it and as the built block last showed it; -1 until set.
+	var predicted_span := -Vector2.ONE
+	var measured_span := -Vector2.ONE
 	# What this row looked like when take_changed_rows() last returned; see _signature().
 	var _taken_signature := []
 
@@ -80,11 +88,20 @@ class Row:
 	func is_end() -> bool:
 		return event is DialogicEndBranchEvent
 
-	## Height the row takes in the timeline: its block's when built, else predicted; 0 hidden.
+	## Height the row takes in the timeline: its block's when built, else predicted, else
+	## DialogicRowMetrics.ESTIMATED_ROW_HEIGHT; 0 hidden.
 	func get_height() -> float:
 		if not is_shown():
 			return 0.0
-		return measured_height if entry and measured_height >= 0.0 else predicted_height
+		if entry and measured_height >= 0.0:
+			return measured_height
+		if predicted_height >= 0.0:
+			return predicted_height
+		return DialogicRowMetrics.ESTIMATED_ROW_HEIGHT * DialogicUtil.get_editor_scale()
+
+	## The row's minimap span: its block's when built and measured, else predicted.
+	func get_span() -> Vector2:
+		return measured_span if entry and measured_span.y >= 0.0 else predicted_span
 
 	## Whether the row shows: the filter decides while it runs, collapses and folds otherwise.
 	func is_shown() -> bool:
@@ -116,7 +133,18 @@ class Row:
 
 ## Every row in timeline order.
 var rows: Array[Row] = []
+## Space between shown rows: %Timeline's separation.
+var separation := 0.0:
+	set(value):
+		if separation != value:
+			separation = value
+			mark_layout_changed()
 var _rows_by_event: Dictionary[DialogicEvent, Row] = {}
+# Prefix sums of the shown rows' heights and separations: _offsets[i] is row i's top. Re-summed on
+# read after mark_layout_changed(); a full re-sum is cheap next to anything that changes a height.
+var _offsets := PackedFloat32Array([0.0])
+var _content_height := 0.0
+var _offsets_dirty := true
 
 
 func get_row(event: DialogicEvent) -> Row:
@@ -219,6 +247,7 @@ func clear() -> void:
 		row._clear_links()
 	rows = []
 	_rows_by_event.clear()
+	mark_layout_changed()
 
 
 ## Recomputes index, depth, parent, end and opener, groups, contained events and hidden from the
@@ -264,6 +293,7 @@ func rebuild() -> void:
 		indent += delayed_indent
 		previous = row
 	_assign_hidden()
+	mark_layout_changed()
 
 
 # Links a row to its group run. A run continues while the next event of the same kind starts
@@ -310,6 +340,7 @@ func apply_filter(matches: Callable) -> void:
 	if not matches.is_valid():
 		for row in rows:
 			row.filter = Filter.OFF
+		mark_layout_changed()
 		return
 	for row in rows:
 		row.filter = Filter.OUT
@@ -328,18 +359,66 @@ func apply_filter(matches: Callable) -> void:
 	for row in rows:
 		if row.is_end() and row.opener and row.opener.filter != Filter.OUT:
 			row.filter = Filter.CONTEXT
+	mark_layout_changed()
 
 
-## Predicts every row's height in a timeline width wide; see DialogicRowMetrics.predict().
+## Predicts the height and span of every row, or of only those given, in a timeline width wide;
+## see DialogicRowMetrics.predict().
 func predict_heights(metrics: DialogicRowMetrics, width: float, visible_width: float,
-		settings: DialogicVisualEditorSettings, timeline: DialogicTimeline) -> void:
+		settings: DialogicVisualEditorSettings, timeline: DialogicTimeline, only: Array[Row] = []) -> void:
 	var events: Array[DialogicEvent] = []
 	for row in rows:
 		events.append(row.event)
 	var chips := DialogicChipContext.new(timeline, events)
-	for index in rows.size():
-		var next: Row = rows[index + 1] if index + 1 < rows.size() else null
-		rows[index].predicted_height = metrics.predict(rows[index], next, width, visible_width, settings, chips)
+	for row in only if only else rows:
+		var next: Row = rows[row.index + 1] if row.index + 1 < rows.size() else null
+		row.predicted_height = metrics.predict(row, next, width, visible_width, settings, chips)
+		row.predicted_span = row.memo.span
+	mark_layout_changed()
+
+
+## Marks the offsets for a re-sum: a row's height or visibility changed, or the separation.
+func mark_layout_changed() -> void:
+	_offsets_dirty = true
+	layout_changed.emit()
+
+
+## The y of row's top in the timeline. A hidden row gets the top of the next shown one.
+func get_offset(row: Row) -> float:
+	_update_offsets()
+	return _offsets[row.index]
+
+
+## Height of every shown row and the separations between them: %Timeline's minimum height.
+func get_content_height() -> float:
+	_update_offsets()
+	return _content_height
+
+
+## The row at y in the timeline: the last shown row whose top is at or above it, or the first row
+## for y above the first. Null without rows.
+func get_row_at_y(y: float) -> Row:
+	if rows.is_empty():
+		return null
+	_update_offsets()
+	# Hidden rows share the next shown row's top, and the bisect lands past them.
+	return rows[clampi(_offsets.bsearch(y, false) - 1, 0, rows.size() - 1)]
+
+
+func _update_offsets() -> void:
+	if not _offsets_dirty and _offsets.size() == rows.size() + 1:
+		return
+	_offsets_dirty = false
+	_offsets.resize(rows.size() + 1)
+	var y := 0.0
+	var shown := 0
+	for i in rows.size():
+		_offsets[i] = y
+		if rows[i].is_shown():
+			y += rows[i].get_height() + separation
+			shown += 1
+	_offsets[rows.size()] = y
+	_content_height = y - separation if shown > 0 else 0.0
 
 
 ## The selected rows, in timeline order.
