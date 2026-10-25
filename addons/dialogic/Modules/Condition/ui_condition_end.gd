@@ -17,9 +17,9 @@ func refresh() -> void:
 		$Label.text = "End of "+["IF", "ELIF", "ELSE"][parent_resource.condition_type]+" ("+parent_resource.condition+")"
 
 		# hide add add else button if followed by ELIF or ELSE event
-		var block_below := visual_editor.get_block_below(get_parent()) as DialogicTimelineEntry
-		if block_below and block_below.resource is DialogicConditionEvent:
-			if block_below.resource.condition_type != DialogicConditionEvent.ConditionTypes.IF:
+		var event_below := visual_editor.get_event_below(get_parent()) as DialogicConditionEvent
+		if event_below:
+			if event_below.condition_type != DialogicConditionEvent.ConditionTypes.IF:
 				$AddElse.hide()
 		if parent_resource.condition_type == DialogicConditionEvent.ConditionTypes.ELSE:
 			$Label.text = "End of ELSE"

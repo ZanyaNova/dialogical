@@ -273,7 +273,7 @@ func _ready() -> void:
 	%EventPalette.draw.connect(_draw_palette_background)
 	%TimelineArea.sticky_headers = %StickyHeaders
 	%TimelineArea.set_settings(settings)
-	%TimelineArea.set_row_model(_row_model)
+	%TimelineArea.setup(self, _row_model)
 	settings.changed.connect(_on_settings_changed)
 	# A width change re-wraps every row; _settle_rows() predicts again at the new width.
 	%Timeline.resized.connect(_queue_settle)
@@ -290,7 +290,6 @@ func _ready() -> void:
 
 	await find_parent('EditorView').ready
 	timeline_editor.editors_manager.sidebar.content_item_activated.connect(_on_content_item_clicked)
-	%Timeline.child_order_changed.connect(update_content_list)
 
 	load_event_buttons()
 
@@ -409,17 +408,17 @@ func _make_event_button(button_scene: PackedScene, event_resource: DialogicEvent
 func _on_content_item_clicked(label:String) -> void:
 	if label == "~ Top":
 		_row_model.deselect_all()
-		select_item(%Timeline.get_child(0))
+		if _row_model.rows:
+			select_row(_row_model.rows[0])
 		%TimelineArea.scroll_vertical = 0
 		return
 
-	for event in %Timeline.get_children():
-		if 'event_name' in event.resource and event.resource is DialogicLabelEvent:
-			if event.resource.name == label:
-				_row_model.deselect_all()
-				select_item(event)
-				scroll_to_piece(get_entry_index(event))
-				return
+	for row in _row_model.rows:
+		if row.event is DialogicLabelEvent and row.event.name == label:
+			_row_model.deselect_all()
+			select_row(row)
+			scroll_to_piece(row.index)
+			return
 
 
 func update_content_list() -> void:
@@ -429,14 +428,11 @@ func update_content_list() -> void:
 	var channels: PackedStringArray = []
 	var labels: PackedStringArray = []
 
-	for event in %Timeline.get_children():
-
-		if 'event_name' in event.resource and event.resource is DialogicLabelEvent:
-			labels.append(event.resource.name)
-
-		if 'event_name' in event.resource and event.resource is DialogicAudioEvent:
-			if not event.resource.channel_name in channels:
-				channels.append(event.resource.channel_name)
+	for row in _row_model.rows:
+		if row.event is DialogicLabelEvent:
+			labels.append(row.event.name)
+		if row.event is DialogicAudioEvent and not row.event.channel_name in channels:
+			channels.append(row.event.channel_name)
 
 	timeline_editor.update_label_cache(labels)
 	timeline_editor.update_audio_channel_cache(channels)
@@ -477,7 +473,7 @@ func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
 		if _row_model.get_selected():
 			var past_threshold := DialogicTimelineArea.is_past_drag_threshold(drag_press_position, get_global_mouse_position())
 			if not %TimelineArea.dragging and not get_viewport().gui_is_dragging() and drag_allowed and past_threshold:
-				%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, _selected_entries())
+				%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, _row_model.get_selected())
 
 
 ## A drag from a sticky row moves its timeline block, as a drag from the block itself would:
@@ -488,7 +484,7 @@ func _on_sticky_drag_requested(block: DialogicEventBlock, whole_group: bool) -> 
 	else:
 		_row_model.select([block.row])
 		visual_update_selection()
-	%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, _selected_entries())
+	%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, _row_model.get_selected())
 
 
 func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
@@ -547,8 +543,10 @@ func _on_timeline_area_drag_completed(type:int, index:int, data:Variant) -> void
 		get_viewport().gui_cancel_drag()
 
 	elif type == %TimelineArea.DragTypes.EXISTING_EVENTS:
-		if not (len(data) == 1 and get_entry_index(data[0])+1 == index):
-			move_blocks_to_index(data, index)
+		var moved: Array[DialogicTimelineRowModel.Row] = []
+		moved.assign(data)
+		if not (moved.size() == 1 and moved[0].index + 1 == index):
+			move_rows_to_index(moved, index)
 
 	await get_tree().process_frame
 	something_changed()
@@ -592,7 +590,7 @@ func _insert_event(event_resource: DialogicEvent, with_end: bool, at_index: int,
 	var row: DialogicTimelineRowModel.Row = _row_model.insert_events(at_index, [event_resource], with_end)[0]
 	_sync_entries()
 	if auto_select:
-		select_item(row.entry, false)
+		select_row(row, false)
 	if indent:
 		indent_events()
 	return row.entry
@@ -659,11 +657,18 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	entry.gui_input.connect(_on_event_block_gui_input.bind(entry))
 	if entry is DialogicEventBlock:
 		(entry as DialogicEventBlock).build_editor()
+		_highlight_search(entry as DialogicEventBlock)
 	elif row.opener:
 		# Added once the marker is placed, so the control's first refresh() sees its neighbours.
 		(entry as DialogicBranchEndBlock).add_end_control(row.opener.event._get_end_branch_control())
 	_draw_selection(row)
 	return entry
+
+
+## row's block, for code that needs a node for any row: to focus a field, open chips, select text.
+## Everything that only draws or hit-tests reads the row model and skips rows without one.
+func ensure_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
+	return row.entry
 
 
 ## Adds an event (either single nodes or with end branches) to the timeline with UndoRedo support
@@ -685,38 +690,22 @@ func add_event_undoable(event_resource: DialogicEvent, at_index: int = -1) -> vo
 #region DELETING, COPY, PASTE
 ################################################################################
 
-## Lists the given events (as text) based on their indexes.
-## This is used to store info for undo/redo.
-## Based on the action you might want to include END_BRANCHES or not (see EndBranchMode)
-func get_events_indexed(events:Array) -> Dictionary:
+## The rows' events as text by row index, for undo and redo. Selected end rows are skipped; a
+## branch brings its own end row.
+func get_events_indexed(rows: Array[DialogicTimelineRowModel.Row]) -> Dictionary:
 	var indexed_dict := {}
-	for event in events:
-		# do not collect selected end branches (e.g. on delete, copy, etc.)
-		if event.resource is DialogicEndBranchEvent:
+	for row in rows:
+		if row.is_end():
 			continue
-
-		indexed_dict[get_entry_index(event)] = event.resource._store_as_string()
-
-		# store an end branch if it is selected or connected to a selected event
-		if 'end_node' in event and event.end_node:
-			event = event.end_node
-			indexed_dict[get_entry_index(event)] = event.resource._store_as_string()
-		elif event.resource is DialogicEndBranchEvent:
-			if event.parent_node in events: # add local index
-				indexed_dict[get_entry_index(event)] += str(events.find(event.parent_node))
-			else: # add global index
-				indexed_dict[get_entry_index(event)] += '#'+str(get_entry_index(event.parent_node))
+		indexed_dict[row.index] = row.event._store_as_string()
+		if row.end:
+			indexed_dict[row.end.index] = row.end.event._store_as_string()
 	return indexed_dict
 
 
 ## Returns an indexed dictionary of [amount] events at [index]
 func get_events_at_index_indexed(index:int, amount:int) -> Dictionary:
-	var events := []
-
-	for i in range(amount):
-		events.append(_row_model.rows[index+i].entry)
-
-	return get_events_indexed(events)
+	return get_events_indexed(_row_model.rows.slice(index, index + amount))
 
 
 ## Selects events based on an indexed dictionary
@@ -772,7 +761,7 @@ func delete_events_indexed(indexed_events:Dictionary) -> void:
 
 func delete_selected_events() -> void:
 	# try to find which item to select afterwards
-	var indexed := get_events_indexed(_selected_entries())
+	var indexed := get_events_indexed(_row_model.get_selected())
 	if indexed.is_empty():
 		return
 	# The row after the last deleted one, else the last row.
@@ -782,7 +771,7 @@ func delete_selected_events() -> void:
 	if _row_model.rows.is_empty():
 		deselect_all_items()
 	else:
-		select_item(_row_model.rows[mini(next_index, _row_model.rows.size() - 1)].entry, false)
+		select_row(_row_model.rows[mini(next_index, _row_model.rows.size() - 1)], false)
 
 
 func cut_events_indexed(indexed_events:Dictionary) -> void:
@@ -792,18 +781,18 @@ func cut_events_indexed(indexed_events:Dictionary) -> void:
 
 
 func copy_selected_events() -> void:
-	var selection := _selected_entries()
+	var selection := _row_model.get_selected()
 	if selection.is_empty():
 		return
 
 	var event_copy_array := []
-	for item in selection:
-		event_copy_array.append(item.resource._store_as_string())
-		if item.resource is DialogicEndBranchEvent:
-			if item.parent_node in selection: # add local index
-				event_copy_array[-1] += str(selection.find(item.parent_node))
+	for row in selection:
+		event_copy_array.append(row.event._store_as_string())
+		if row.is_end() and row.opener:
+			if row.opener in selection: # add local index
+				event_copy_array[-1] += str(selection.find(row.opener))
 			else: # add global index
-				event_copy_array[-1] += '#'+str(get_entry_index(item.parent_node))
+				event_copy_array[-1] += '#'+str(row.opener.index)
 
 	DisplayServer.clipboard_set(var_to_str({
 			"events":event_copy_array,
@@ -850,13 +839,6 @@ func _is_item_selected(item: Node) -> bool:
 	return (item as DialogicTimelineEntry).is_selected()
 
 
-# The selected rows' entries, in timeline order.
-func _selected_entries() -> Array:
-	var entries := []
-	for row in _row_model.get_selected():
-		entries.append(row.entry)
-	return entries
-
 
 ## The index of the topmost selected event, -1 when nothing is selected.
 func get_first_selected_index() -> int:
@@ -864,13 +846,15 @@ func get_first_selected_index() -> int:
 	return selection[0].index if selection else -1
 
 
-## Shift extends the selection from its last row in timeline order to item; Ctrl toggles item.
-## A plain click selects item alone, or deselects it when it is the only selected row.
+## Selects item's row; see select_row().
 func select_item(item: Node, multi_possible:bool = true) -> void:
-	if item == null:
-		return
+	if item != null:
+		select_row((item as DialogicTimelineEntry).row, multi_possible)
 
-	var row := (item as DialogicTimelineEntry).row
+
+## Shift extends the selection from its last row in timeline order to row; Ctrl toggles row.
+## A plain click selects row alone, or deselects it when it is the only selected row.
+func select_row(row: DialogicTimelineRowModel.Row, multi_possible := true) -> void:
 	var selection := _row_model.get_selected()
 	if Input.is_key_pressed(KEY_SHIFT) and multi_possible and selection:
 		var anchor := selection[-1].index
@@ -923,11 +907,6 @@ func _on_gui_focus_changed(control: Control) -> void:
 	visual_update_selection()
 
 
-## Compares two event blocks based on their position in the timeline
-func custom_sort_selection(item1, item2) -> bool:
-	return get_entry_index(item1) < get_entry_index(item2)
-
-
 func select_all_items() -> void:
 	_row_model.select(_row_model.rows)
 	visual_update_selection()
@@ -958,16 +937,16 @@ func _add_event_button_pressed(event_resource:DialogicEvent, force_resource := f
 		return
 
 	var at_index := -1
-	var selected_choice: DialogicEventBlock = null
-	var selection := _selected_entries()
-	if selection and event_resource is DialogicChoiceEvent and selection[-1].resource is DialogicChoiceEvent:
+	var selected_choice: DialogicTimelineRowModel.Row = null
+	var selection := _row_model.get_selected()
+	if selection and event_resource is DialogicChoiceEvent and selection[-1].event is DialogicChoiceEvent:
 		selected_choice = selection[-1]
-	if selected_choice and selected_choice.end_node:
-		at_index = get_entry_index(selected_choice) + 1 if nested else get_entry_index(selected_choice.end_node) + 1
+	if selected_choice and selected_choice.end:
+		at_index = selected_choice.index + 1 if nested else selected_choice.end.index + 1
 	elif selection:
-		at_index = get_entry_index(selection[-1])+1
+		at_index = selection[-1].index + 1
 	else:
-		at_index = %Timeline.get_child_count()
+		at_index = _row_model.rows.size()
 
 	var resource: DialogicEvent = null
 	if force_resource:
@@ -984,22 +963,25 @@ func _add_event_button_pressed(event_resource:DialogicEvent, force_resource := f
 
 	something_changed()
 	indent_events()
-	_reveal_block(%Timeline.get_child(at_index) as DialogicEventBlock)
+	_reveal_row(_row_model.rows[at_index])
 	scroll_to_piece(at_index)
 
 
 # A row added by a button lands where the writer can see it: every collapsed branch around it
 # expands and every folded group holding it or its branches unfolds.
-func _reveal_block(block: DialogicEventBlock) -> void:
+func _reveal_row(row: DialogicTimelineRowModel.Row) -> void:
 	var revealed := false
-	var current := block
+	var current := row
 	while current:
 		if current.group_starter and current.group_starter.group_folded:
 			current.group_starter.group_folded = false
 			revealed = true
-		current = current.parent_block
+		current = current.parent
 		if current and current.collapsed:
-			current.restore_collapsed(false)
+			if current.entry:
+				(current.entry as DialogicEventBlock).restore_collapsed(false)
+			else:
+				current.collapsed = false
 			revealed = true
 	if revealed:
 		indent_events()
@@ -1019,9 +1001,10 @@ func get_block_above(block: DialogicTimelineEntry) -> DialogicTimelineEntry:
 	return _row_model.rows[index - 1].entry if index > 0 else null
 
 
-func get_block_below(block: DialogicTimelineEntry) -> DialogicTimelineEntry:
-	var index := get_entry_index(block)
-	return _row_model.rows[index + 1].entry if index + 1 < _row_model.rows.size() else null
+## The event of the row after entry's, or null after the last row.
+func get_event_below(entry: DialogicTimelineEntry) -> DialogicEvent:
+	var index := get_entry_index(entry)
+	return _row_model.rows[index + 1].event if index + 1 < _row_model.rows.size() else null
 #endregion
 
 
@@ -1029,65 +1012,61 @@ func get_block_below(block: DialogicTimelineEntry) -> DialogicTimelineEntry:
 ################################################################################
 
 
-func move_blocks_to_index(moved:Array, index:int):
-	var blocks := _with_branch_contents(moved)
+## Moves moved, with everything each one stands for, to index in one undo step, unless that would
+## tangle branches.
+func move_rows_to_index(moved: Array[DialogicTimelineRowModel.Row], index: int) -> void:
+	var rows := _with_branch_contents(moved)
 	# A contiguous run (e.g. a group) dropped inside itself would tear it apart.
-	var first_index: int = get_entry_index(blocks[0])
-	var last_index: int = get_entry_index(blocks[-1])
-	if last_index - first_index + 1 == blocks.size() and index > first_index and index <= last_index:
+	var first_index := rows[0].index
+	var last_index := rows[-1].index
+	if last_index - first_index + 1 == rows.size() and index > first_index and index <= last_index:
 		return
 	# the amount of events that were BEFORE the new index (thus shifting the index)
 	var index_shift := 0
-	for event in blocks:
-		if event.resource is DialogicEndBranchEvent:
-			if !event.parent_node in blocks:
-				if index <= get_entry_index(event.parent_node):
-					return
-		elif event is DialogicEventBlock and event.end_node:
-			# A branch can't be dropped inside its own contents.
-			if index > get_entry_index(event) and index <= get_entry_index(event.end_node):
+	for row in rows:
+		if row.is_end():
+			if row.opener and not row.opener in rows and index <= row.opener.index:
 				return
-		index_shift += int(get_entry_index(event) < index)
+		elif row.end:
+			# A branch can't be dropped inside its own contents.
+			if index > row.index and index <= row.end.index:
+				return
+		index_shift += int(row.index < index)
 
 	var do_indexes := {}
 	var undo_indexes := {}
 
 	var event_count := 0
-	for event in blocks:
-		do_indexes[get_entry_index(event)] = index + event_count
-		undo_indexes[index -index_shift+event_count] = get_entry_index(event)+index_shift*int(index < get_entry_index(event))#+int((index -index_shift+event_count) < get_entry_index(event))
+	for row in rows:
+		do_indexes[row.index] = index + event_count
+		undo_indexes[index - index_shift + event_count] = row.index + index_shift * int(index < row.index)
 		event_count += 1
 
 	# complex check to avoid tangling conditions & choices
-	for idx in do_indexes:
-		var event := %Timeline.get_child(idx)
-		if !event.resource is DialogicEndBranchEvent and !event.resource.can_contain_events:
-				continue
-
-		if event.resource is DialogicEndBranchEvent:
-			if !event.parent_node or get_entry_index(event.parent_node) in do_indexes:
-				continue
-		elif event.resource.can_contain_events:
-			if !event.end_node or get_entry_index(event.end_node) in do_indexes:
-				continue
-
+	for idx: int in do_indexes:
+		var row := _row_model.rows[idx]
 		var check_from := 0
 		var check_to := 0
-
-		if event.resource is DialogicEndBranchEvent:
-			check_from = get_entry_index(event.parent_node)+1
+		if row.is_end():
+			if not row.opener or row.opener.index in do_indexes:
+				continue
+			check_from = row.opener.index + 1
 			check_to = index
-		else:
+		elif row.event.can_contain_events:
+			if not row.end or row.end.index in do_indexes:
+				continue
 			check_from = index
-			check_to = get_entry_index(event.end_node)
+			check_to = row.end.index
+		else:
+			continue
 
 		for c_idx in range(check_from, check_to):
 			if c_idx in do_indexes:
 				continue
-			var c_event := %Timeline.get_child(c_idx)
-			if c_event.resource is DialogicEndBranchEvent and get_entry_index(c_event.parent_node) < check_from:
+			var c_row := _row_model.rows[c_idx]
+			if c_row.is_end() and c_row.opener and c_row.opener.index < check_from:
 				return
-			if c_event.resource.can_contain_events and get_entry_index(c_event.end_node) > check_to:
+			if c_row.event.can_contain_events and c_row.end and c_row.end.index > check_to:
 				return
 
 	TimelineUndoRedo.create_action('[D] Move events.')
@@ -1096,56 +1075,58 @@ func move_blocks_to_index(moved:Array, index:int):
 	TimelineUndoRedo.commit_action()
 
 
-## blocks plus everything each one stands for, in timeline order: a branch header carries its
-## section through its end marker, a folded group starter carries its whole run.
-func _with_branch_contents(blocks:Array) -> Array:
-	var result := blocks.duplicate()
-	for event in blocks:
-		var last: DialogicTimelineEntry = null
-		if event is DialogicEventBlock and event.is_group_folded():
-			last = event.get_group_end()
-		elif event is DialogicEventBlock and event.end_node:
-			last = event.end_node
+## rows plus everything each one stands for, in timeline order: a branch header carries its
+## section through its end row, a folded group starter carries its whole run.
+func _with_branch_contents(rows: Array[DialogicTimelineRowModel.Row]) -> Array[DialogicTimelineRowModel.Row]:
+	var result := rows.duplicate()
+	for row in rows:
+		var last: DialogicTimelineRowModel.Row = null
+		if row.is_group_folded():
+			last = row.get_group_end()
+		elif row.end:
+			last = row.end
 		if last:
-			for idx in range(get_entry_index(event) + 1, get_entry_index(last) + 1):
-				var contained := %Timeline.get_child(idx)
+			for contained in _row_model.rows.slice(row.index + 1, last.index + 1):
 				if not contained in result:
 					result.append(contained)
-	result.sort_custom(custom_sort_selection)
+	result.sort_custom(func(a: DialogicTimelineRowModel.Row, b: DialogicTimelineRowModel.Row) -> bool: return a.index < b.index)
 	return result
 
 
 func move_events_by_indexes(index_dict:Dictionary) -> void:
 	# Detached and re-added in index order, the rest never shift one by one.
 	for row in _row_model.move_rows(index_dict):
-		%Timeline.remove_child(row.entry)
+		if row.entry:
+			%Timeline.remove_child(row.entry)
 	_sync_entries()
 	indent_events()
 	visual_update_selection()
 	something_changed()
 
 
-func offset_blocks_by_index(blocks:Array, offset:int):
+## Moves rows up (offset -1) or down (+1) one row in one undo step; a branch moved past its own
+## end row takes it along when it is right below.
+func offset_rows_by_index(rows: Array[DialogicTimelineRowModel.Row], offset: int) -> void:
 	if is_filtering():
 		push_warning("Dialogic: events can't be moved while the timeline is filtered. Close the filter bar first.")
 		return
 	var do_indexes := {}
 	var undo_indexes := {}
 
-	for event in blocks:
-		if event.resource is DialogicEndBranchEvent:
-			if !event.parent_node in blocks:
-				if get_entry_index(event)+offset+int(offset>0) <= get_entry_index(event.parent_node):
+	for row in rows:
+		if row.is_end() and row.opener:
+			if not row.opener in rows:
+				if row.index + offset + int(offset > 0) <= row.opener.index:
 					continue
-		if "end_node" in event and event.end_node:
-			if !event.end_node in blocks:
-				if get_entry_index(event)+offset+int(offset>0) > get_entry_index(event.end_node):
-					if get_entry_index(event.end_node) == get_entry_index(event)+1:
-						blocks.append(event.end_node)
+		if row.end:
+			if not row.end in rows:
+				if row.index + offset + int(offset > 0) > row.end.index:
+					if row.end.index == row.index + 1:
+						rows.append(row.end)
 					else:
 						return
-		do_indexes[get_entry_index(event)] = get_entry_index(event)+offset+int(offset>0)
-		undo_indexes[get_entry_index(event)+offset] = get_entry_index(event)+int(offset<0)
+		do_indexes[row.index] = row.index + offset + int(offset > 0)
+		undo_indexes[row.index + offset] = row.index + int(offset < 0)
 
 
 	TimelineUndoRedo.create_action("[D] Move events.")
@@ -1159,11 +1140,15 @@ func offset_blocks_by_index(blocks:Array, offset:int):
 #region VISIBILITY/VISUALS
 ################################################################################
 
+## Scrolls the row at piece_index (or the last row past the end) to the top of the view, unless
+## its top is already in view. Waits a frame, for the layout of an edit made just before.
 func scroll_to_piece(piece_index:int) -> void:
 	await get_tree().process_frame
-	var height: float = %Timeline.get_child(min(piece_index, %Timeline.get_child_count()-1)).position.y
+	if _row_model.rows.is_empty():
+		return
+	var height := _row_model.get_offset(_row_model.rows[mini(piece_index, _row_model.rows.size() - 1)])
 	if height < %TimelineArea.scroll_vertical or height > %TimelineArea.scroll_vertical+%TimelineArea.size.y:
-		%TimelineArea.scroll_vertical = height
+		%TimelineArea.scroll_vertical = int(height)
 
 
 func _on_entry_resized(entry: DialogicTimelineEntry) -> void:
@@ -1319,6 +1304,9 @@ func indent_events() -> void:
 	for row in _row_model.rows:
 		if row.is_group_starter() and row.get_group_end().entry:
 			(row.entry as DialogicEventBlock).update_group_bar()
+	# Loading lists them once, when it ends.
+	if not _building_timeline:
+		update_content_list()
 
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -1472,10 +1460,7 @@ func _on_event_popup_menu_id_pressed(id:int) -> void:
 		EditorInterface.edit_script(item.resource.get_script(), 1, 1)
 
 	elif id == 4 or id == 5:
-		if id == 4:
-			offset_blocks_by_index(_selected_entries(), -1)
-		else:
-			offset_blocks_by_index(_selected_entries(), +1)
+		offset_rows_by_index(_row_model.get_selected(), -1 if id == 4 else +1)
 
 	elif id == ADD_VOICING_ID:
 		_pick_voice(item)
@@ -1483,9 +1468,9 @@ func _on_event_popup_menu_id_pressed(id:int) -> void:
 	elif id == 6:
 		var events_indexed : Dictionary
 		if _is_item_selected(item):
-			events_indexed =  get_events_indexed(_selected_entries())
+			events_indexed = get_events_indexed(_row_model.get_selected())
 		else:
-			events_indexed =  get_events_indexed([item])
+			events_indexed = get_events_indexed([(item as DialogicTimelineEntry).row])
 		TimelineUndoRedo.create_action("[D] Deleting 1 event.")
 		TimelineUndoRedo.add_do_method(delete_events_indexed.bind(events_indexed))
 		TimelineUndoRedo.add_undo_method(add_events_indexed.bind(events_indexed))
@@ -1513,16 +1498,25 @@ func bind_voice(block: DialogicEventBlock, audio_path: String) -> void:
 		return
 	var index := get_entry_index(block)
 	TimelineUndoRedo.create_action("[D] Bind a voice.")
-	TimelineUndoRedo.add_do_method(_set_block_property.bind(index, "voice", reference))
-	TimelineUndoRedo.add_undo_method(_set_block_property.bind(index, "voice", block.resource.get("voice")))
+	TimelineUndoRedo.add_do_method(_set_row_property.bind(index, "voice", reference))
+	TimelineUndoRedo.add_undo_method(_set_row_property.bind(index, "voice", block.resource.get("voice")))
 	TimelineUndoRedo.commit_action()
 
 
-func _set_block_property(index: int, property_name: String, value: Variant) -> void:
-	var block := %Timeline.get_child(index) as DialogicEventBlock
-	block.set_property(property_name, value)
-	block.resource.update_text_version()
-	block.resource.ui_update_needed.emit()
+# Sets a property of the event at row index, for undo steps: through its block when built, which
+# refreshes what shows it, else on the event alone.
+func _set_row_property(index: int, property_name: String, value: Variant) -> void:
+	var row := _row_model.rows[index]
+	var block := row.entry as DialogicEventBlock
+	if block:
+		block.set_property(property_name, value)
+	else:
+		row.event.set(property_name, value)
+		_row_model.mark_for_prediction(row)
+		_queue_settle()
+		something_changed()
+	row.event.update_text_version()
+	row.event.ui_update_needed.emit()
 
 
 func play_from_here(index:=-1) -> void:
@@ -1604,10 +1598,10 @@ func _apply_palette_collapsed() -> void:
 ################################################################################
 
 func duplicate_selected() -> void:
-	var selection := _selected_entries()
+	var selection := _row_model.get_selected()
 	if selection:
 		var events := get_events_indexed(selection).values()
-		var at_index: int = get_entry_index(selection[-1])+1
+		var at_index: int = selection[-1].index + 1
 		TimelineUndoRedo.create_action("[D] Duplicate "+str(len(events))+" event(s).")
 		TimelineUndoRedo.add_do_method(add_events_at_index.bind(events, at_index))
 		TimelineUndoRedo.add_undo_method(delete_events_at_index.bind(at_index, len(events)))
@@ -1692,25 +1686,23 @@ func _input(event:InputEvent) -> void:
 		"Up": #select previous
 			var selection := _row_model.get_selected()
 			if selection.size() == 1:
-				var prev := maxi(0, selection[0].index - 1)
-				var prev_node := %Timeline.get_child(prev)
-				if prev_node != selection[0].entry:
+				var prev := _row_model.rows[maxi(0, selection[0].index - 1)]
+				if prev != selection[0]:
 					_row_model.deselect_all()
-					select_item(prev_node)
+					select_row(prev)
 				get_viewport().set_input_as_handled()
 
 		"Down": #select next
 			var selection := _row_model.get_selected()
 			if selection.size() == 1:
-				var next := mini(%Timeline.get_child_count() - 1, selection[0].index + 1)
-				var next_node := %Timeline.get_child(next)
-				if next_node != selection[0].entry:
+				var next := _row_model.rows[mini(_row_model.rows.size() - 1, selection[0].index + 1)]
+				if next != selection[0]:
 					_row_model.deselect_all()
-					select_item(next_node)
+					select_row(next)
 				get_viewport().set_input_as_handled()
 
 		"Delete":
-			var selection := _selected_entries()
+			var selection := _row_model.get_selected()
 			if selection:
 				var events_indexed := get_events_indexed(selection)
 				TimelineUndoRedo.create_action("[D] Deleting "+str(len(selection))+" event(s).")
@@ -1730,7 +1722,7 @@ func _input(event:InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 		"Ctrl+C", "Command+C":
-			select_events_indexed(get_events_indexed(_selected_entries()))
+			select_events_indexed(get_events_indexed(_row_model.get_selected()))
 			copy_selected_events()
 			get_viewport().set_input_as_handled()
 
@@ -1741,7 +1733,7 @@ func _input(event:InputEvent) -> void:
 			if selection:
 				paste_position = selection[-1].index + 1
 			else:
-				paste_position = %Timeline.get_child_count()
+				paste_position = _row_model.rows.size()
 			if events_list:
 				TimelineUndoRedo.create_action("[D] Pasting "+str(len(events_list))+" event(s).")
 				TimelineUndoRedo.add_do_method(add_events_at_index.bind(events_list, paste_position))
@@ -1751,7 +1743,7 @@ func _input(event:InputEvent) -> void:
 
 
 		"Ctrl+X", "Command+X":
-			var selection := _selected_entries()
+			var selection := _row_model.get_selected()
 			var events_indexed := get_events_indexed(selection)
 			TimelineUndoRedo.create_action("[D] Cut "+str(len(selection))+" event(s).")
 			TimelineUndoRedo.add_do_method(cut_events_indexed.bind(events_indexed))
@@ -1764,47 +1756,46 @@ func _input(event:InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 		"Alt+Up", "Option+Up":
-			var selection := _selected_entries()
+			var selection := _row_model.get_selected()
 			if selection:
-				offset_blocks_by_index(selection, -1)
+				offset_rows_by_index(selection, -1)
 
 				get_viewport().set_input_as_handled()
 
 		"Alt+Down", "Option+Down":
-			var selection := _selected_entries()
+			var selection := _row_model.get_selected()
 			if selection:
-				offset_blocks_by_index(selection, +1)
+				offset_rows_by_index(selection, +1)
 
 				get_viewport().set_input_as_handled()
 
 
 func get_previous_character(double_previous := false) -> DialogicCharacter:
 	var character: DialogicCharacter = null
-	if %Timeline.get_child_count() == 0:
+	if _row_model.rows.is_empty():
 		return null
 	var idx := get_first_selected_index()
 	if idx == -1:
-		idx = %Timeline.get_child_count() - 1
+		idx = _row_model.rows.size() - 1
 	var one_skipped := false
 	idx += 1
 	for i in range(idx):
 		idx -= 1
-		if !('resource' in %Timeline.get_child(idx) and 'character' in %Timeline.get_child(idx).resource):
-			continue
-		if %Timeline.get_child(idx).resource.character == null:
+		var event := _row_model.rows[idx].event
+		if not 'character' in event or event.character == null:
 			continue
 		if double_previous:
-			if %Timeline.get_child(idx).resource.character == character:
+			if event.character == character:
 				continue
 			if character != null:
 				if one_skipped:
 					one_skipped = false
 				else:
-					character = %Timeline.get_child(idx).resource.character
+					character = event.character
 					break
-			character = %Timeline.get_child(idx).resource.character
+			character = event.character
 		else:
-			character = %Timeline.get_child(idx).resource.character
+			character = event.character
 			break
 	return character
 
@@ -1815,7 +1806,7 @@ func get_previous_character(double_previous := false) -> DialogicCharacter:
 
 # Lowercased; empty shows the whole timeline.
 var _filter_query := ""
-var _filter_matches: Array[DialogicEventBlock] = []
+var _filter_matches: Array[DialogicTimelineRowModel.Row] = []
 var _filter_match_index := -1
 
 
@@ -1841,11 +1832,9 @@ func select_next_filter_match(backwards: bool) -> void:
 		_filter_match_index = _filter_matches.size() - 1 if backwards else 0
 	else:
 		_filter_match_index = wrapi(_filter_match_index + (-1 if backwards else 1), 0, _filter_matches.size())
-	var block := _filter_matches[_filter_match_index]
-	if not is_instance_valid(block):
-		return
-	select_item(block, false)
-	%TimelineArea.ensure_control_visible(block)
+	var row := _filter_matches[_filter_match_index]
+	select_row(row, false)
+	%TimelineArea.ensure_row_visible(row)
 
 
 ## Called by indent_events() before it applies the rows: sets each row's filter state and
@@ -1857,7 +1846,7 @@ func _apply_filter() -> void:
 		return
 	for row in _row_model.rows:
 		if row.filter == DialogicTimelineRowModel.Filter.MATCH:
-			_filter_matches.append(row.entry as DialogicEventBlock)
+			_filter_matches.append(row)
 	filter_matches_changed.emit(_filter_matches.size())
 
 
@@ -1892,9 +1881,8 @@ func get_chip_context(block: DialogicEventBlock) -> DialogicChipContext:
 
 func _get_timeline_events() -> Array[DialogicEvent]:
 	var events: Array[DialogicEvent] = []
-	for child in %Timeline.get_children():
-		if 'event_name' in child.resource:
-			events.append(child.resource)
+	for row in _row_model.rows:
+		events.append(row.event)
 	return events
 
 
@@ -2012,8 +2000,8 @@ func _refit_chips() -> void:
 		row_metrics.forget_chip_layout(_row_model.rows[index])
 		_row_model.mark_for_prediction(_row_model.rows[index])
 	_queue_settle()
-	for index in range(_chip_refit_from, mini(_chip_refit_to, %Timeline.get_child_count())):
-		var block := %Timeline.get_child(index) as DialogicEventBlock
+	for index in range(_chip_refit_from, mini(_chip_refit_to, _row_model.rows.size())):
+		var block := _row_model.rows[index].entry as DialogicEventBlock
 		if block:
 			block.refit_chips()
 	_chip_refit_from = -1
@@ -2040,10 +2028,13 @@ func _on_chip_applied(shortcode: String, property_name: String, block: DialogicE
 	TimelineUndoRedo.commit_action()
 
 
-# Sets the chip field of the block at index, leaving a field that already shows raw untouched so
-# its caret stays.
+# Sets the chip field of the event at row index, leaving a built field that already shows raw
+# untouched so its caret stays.
 func _set_chip_text(index: int, property_name: String, raw: String) -> void:
-	var block := %Timeline.get_child(index) as DialogicEventBlock
+	var block := _row_model.rows[index].entry as DialogicEventBlock
+	if block == null:
+		_set_row_property(index, property_name, raw)
+		return
 	block.set_property(property_name, raw)
 	var field := block.get_field_node(property_name) as DialogicVisualEditorFieldTextMultiline
 	if field and field.chips.get_raw_text() != raw:
@@ -2055,39 +2046,120 @@ func _set_chip_text(index: int, property_name: String, raw: String) -> void:
 #region SEARCH
 ################################################################################
 
-var search_results := {}
+## One match of the search in a Text event's text, in the raw text the resource holds.
+class SearchMatch:
+	extends RefCounted
+	var row: DialogicTimelineRowModel.Row
+	var line: int
+	var column: int
+	## Position in the whole text, for replacing.
+	var offset: int
+
+	func _init(match_row: DialogicTimelineRowModel.Row, match_line: int, match_column: int, match_offset: int) -> void:
+		row = match_row
+		line = match_line
+		column = match_column
+		offset = match_offset
+
+
+## A claimed chip stands in the searched text as one placeholder, as it shows in its field.
+const _SEARCH_CHIP_PLACEHOLDER := ""
+
+# The search's matches in timeline order; see _search_timeline().
+var _search_matches: Array[SearchMatch] = []
+# The match navigation last selected, or -1.
+var _search_index := -1
+var _search_text := ""
+var _search_flags := 0
+
+
+## Finds search_text in every Text event's text, read from the events, so rows never built are
+## searched too. Returns whether anything matched, and selects the first match.
 func _search_timeline(search_text:String, match_case := false, whole_words := false) -> bool:
-	var flags := 0
-	if match_case:
-		flags = flags | TextEdit.SEARCH_MATCH_CASE
-	if whole_words:
-		flags = flags | TextEdit.SEARCH_WHOLE_WORDS
-
-	search_results.clear()
-
-	# This checks all text events for whether they contain the text.
-	# If so, the text field is stored in search_results
-	# which is later used to navigate through only the relevant text fields.
-
-	for block in %Timeline.get_children():
-		if block.resource is DialogicTextEvent:
-			var text_field: TextEdit = block.get_field_node("text")
-
-			text_field.deselect()
-			text_field.set_search_text(search_text)
-			text_field.set_search_flags(flags)
-
-			if text_field.search(search_text, flags, 0, 0).x != -1:
-				search_results[block] = text_field
-
-			text_field.queue_redraw()
-
-	set_meta("current_search", search_text)
-	set_meta("current_search_flags", flags)
+	_search_text = search_text
+	_search_flags = (TextEdit.SEARCH_MATCH_CASE if match_case else 0) | (TextEdit.SEARCH_WHOLE_WORDS if whole_words else 0)
+	_search_matches.clear()
+	_search_index = -1
+	for row in _row_model.rows:
+		if row.event is DialogicTextEvent:
+			for found in find_search_matches(row.event.text, _search_text, _search_flags):
+				_search_matches.append(SearchMatch.new(row, found.y, found.x, found.z))
+			if row.entry:
+				_highlight_search(row.entry as DialogicEventBlock)
 
 	search_navigate(false)
+	return not _search_matches.is_empty()
 
-	return not search_results.is_empty()
+
+## Each match of search_text in raw as Vector3i(column, line, offset in raw), in order, with
+## TextEdit.search()'s flags and semantics, as raw's field shows it: a chip a provider claims is a
+## placeholder there, so no match spans one and a chip never borders a whole word.
+static func find_search_matches(raw: String, search_text: String, flags: int) -> Array[Vector3i]:
+	var found: Array[Vector3i] = []
+	if search_text.is_empty():
+		return found
+	# Text already holding placeholder characters shows without chips; see DialogicChipEditing.
+	var has_chips := DialogicChipEditing.strip_placeholders(raw) == raw
+	var line_start := 0
+	var lines := raw.split("\n")
+	for line_index in lines.size():
+		var line := lines[line_index]
+		var shown := line
+		# Where each chip's placeholder sits in shown, and how much longer its shortcode is.
+		var chips: Array[Vector2i] = []
+		if has_chips:
+			shown = ""
+			var from := 0
+			for shortcode in DialogicChipRegistry.shortcode_regex.search_all(line):
+				if DialogicChipRegistry.get_provider(shortcode.get_string("command")) == null:
+					continue
+				shown += line.substr(from, shortcode.get_start() - from)
+				chips.append(Vector2i(shown.length(), shortcode.get_end() - shortcode.get_start() - 1))
+				shown += _SEARCH_CHIP_PLACEHOLDER
+				from = shortcode.get_end()
+			shown += line.substr(from)
+		var column := 0
+		while true:
+			var at := shown.find(search_text, column) if flags & TextEdit.SEARCH_MATCH_CASE else shown.findn(search_text, column)
+			if at == -1:
+				break
+			if flags & TextEdit.SEARCH_WHOLE_WORDS and not _is_whole_word(shown, at, search_text.length()):
+				column = at + 1
+				continue
+			var raw_column := at
+			for chip in chips:
+				if chip.x < at:
+					raw_column += chip.y
+			found.append(Vector3i(raw_column, line_index, line_start + raw_column))
+			column = at + search_text.length()
+		line_start += line.length() + 1
+	return found
+
+
+# TextEdit's whole-word test: the characters around the match are symbols or the line's ends.
+static func _is_whole_word(text: String, at: int, length: int) -> bool:
+	if at > 0 and not _is_symbol(text.unicode_at(at - 1)):
+		return false
+	return at + length >= text.length() or _is_symbol(text.unicode_at(at + length))
+
+
+# Godot's is_symbol(), which TextEdit's whole-word search uses.
+static func _is_symbol(c: int) -> bool:
+	return c != 0x5F and (c >= 0x21 and c <= 0x2F or c >= 0x3A and c <= 0x40 or c >= 0x5B and c <= 0x60 \
+			or c >= 0x7B and c <= 0x7E or c == 0x09 or c == 0x20)
+
+
+# Highlights the search in block's text field, as a Text block is built or searched.
+func _highlight_search(block: DialogicEventBlock) -> void:
+	if not block.resource is DialogicTextEvent:
+		return
+	var field := block.get_field_node("text") as TextEdit
+	if field == null:
+		return
+	field.deselect()
+	field.set_search_text(_search_text)
+	field.set_search_flags(_search_flags)
+	field.queue_redraw()
 
 
 func _search_navigate_down() -> void:
@@ -2098,170 +2170,90 @@ func _search_navigate_up() -> void:
 	search_navigate(true)
 
 
+## Selects the next match, or with navigate_up the previous, wrapping around: scrolls its row into
+## view and selects the match in its field.
 func search_navigate(navigate_up := false) -> void:
-	var next_pos := get_next_search_position(navigate_up)
-	if next_pos:
-		var event: Node = next_pos[0]
-		var field: TextEdit = next_pos[1]
-		var result: Vector2i = next_pos[2]
-		if not _is_item_selected(event):
-			select_item(next_pos[0], false)
-		%TimelineArea.ensure_control_visible(event)
-		event.reveal_field(field)
-		field.call_deferred("select", result.y, result.x, result.y, result.x+len(get_meta("current_search")))
-
-
-func get_next_search_position(navigate_up:= false, include_current := false) -> Array:
-	var search_text: String = get_meta("current_search", "")
-	var search_flags: int = get_meta("current_search_flags", 0)
-
-	if search_results.is_empty() or %Timeline.get_child_count() == 0:
-		return []
-
-	# We start the search on the selected item,
-	# so these checks make sure something sensible is selected
-
-	# Try to select the event that has focus
-	if get_viewport().gui_get_focus_owner() is TextEdit and get_viewport().gui_get_focus_owner() is DialogicVisualEditorField:
-		select_item(get_viewport().gui_get_focus_owner().event_resource.editor_node, false)
-		get_viewport().gui_get_focus_owner().deselect()
-
-	# Select the first event if nothing is selected
-	if _row_model.get_selected().is_empty():
-		select_item(search_results.keys()[0], false)
-
-	# Loop to the next event that where something was found
-	if not _row_model.get_selected()[0].entry in search_results:
-		var index: int = _row_model.get_selected()[0].index
-		while not %Timeline.get_child(index) in search_results:
-			index = wrapi(index+1, 0, %Timeline.get_child_count()-1)
-		select_item(%Timeline.get_child(index), false)
-
-
-	var event: Node = _row_model.get_selected()[0].entry
-	var counter := 0
-	var first := true
-	while true:
-		counter += 1
-		var field: TextEdit = search_results[event]
-		field.queue_redraw()
-
-		# First locates the next result in this field
-		var result := search_text_field(field, search_text, search_flags, navigate_up, first and include_current)
-		var current_line := field.get_selection_from_line() if field.has_selection() else -1
-		var current_column := field.get_selection_from_column() if field.has_selection() else -1
-
-		first = false
-
-		# Determines if the found result is valid or navigation should continue into the next event
-		var next_is_in_this_event := false
-		if result.y == -1:
-			next_is_in_this_event = false
-		elif navigate_up:
-			if current_line == -1:
-				current_line = field.get_line_count()-1
-				current_column = field.get_line(current_line).length()
-			next_is_in_this_event = result.x < current_column or result.y < current_line
-		elif include_current:
-			next_is_in_this_event = true
-		else:
-			next_is_in_this_event = result.x > current_column or result.y > current_line
-
-		# If the next result was found return it
-		if next_is_in_this_event:
-			return [event, field, result]
-
-		# Otherwise deselct this field and continue in the next/previous
-		field.deselect()
-		var index := search_results.keys().find(event)
-		event = search_results.keys()[wrapi(index+(-1 if navigate_up else 1), 0, search_results.size())]
-
-		if counter > 5:
-			print("[Dialogic] Search failed.")
-			break
-	return []
-
-
-func search_text_field(field:TextEdit, search_text := "", flags:= 0, navigate_up:= false, include_current := false) -> Vector2i:
-	var search_from_line: int = 0
-	var search_from_column: int = 0
-	if field.has_selection():
-		if navigate_up:
-			search_from_line = field.get_selection_from_line()
-			search_from_column = field.get_selection_from_column()-1
-			if search_from_column == -1:
-				search_from_line -= 1
-				if search_from_line == -1:
-					return Vector2i(-1, -1)
-				search_from_column = field.get_line(search_from_line).length()-1
-		elif include_current:
-			search_from_line = field.get_selection_from_line()
-			search_from_column = field.get_selection_from_column()
-		else:
-			search_from_line = field.get_selection_to_line()
-			search_from_column = field.get_selection_to_column()
-	else:
-		if navigate_up:
-			search_from_line = field.get_line_count()-1
-			search_from_column = field.get_line(search_from_line).length()-1
-
-	if navigate_up:
-		flags = flags | TextEdit.SEARCH_BACKWARDS
-
-	var search := field.search(search_text, flags, search_from_line, search_from_column)
-	return search
-
-
-func replace(replace_text:String) -> void:
-	var next_pos := get_next_search_position(false, true)
-	var event: Node = next_pos[0]
-	var field: TextEdit = next_pos[1]
-	var result: Vector2i = next_pos[2]
-
-	if field.has_selection():
-		field.set_caret_column(field.get_selection_from_column())
-		field.set_caret_line(field.get_selection_from_line())
-
-	field.begin_complex_operation()
-	field.insert_text("@@", result.y, result.x)
-	if get_meta("current_search_flags") & TextEdit.SEARCH_MATCH_CASE:
-		field.text = field.text.replace("@@"+get_meta("current_search"), replace_text)
-	else:
-		field.text = field.text.replacen("@@"+get_meta("current_search"), replace_text)
-	field.end_complex_operation()
-
-	timeline_editor.replace_in_timeline()
-
-
-func replace_all(replace_text:String) -> void:
-	var next_pos := get_next_search_position()
-	if not next_pos:
+	if _search_matches.is_empty():
 		return
-	var event: Node = next_pos[0]
-	var field: TextEdit = next_pos[1]
-	var result: Vector2i = next_pos[2]
-	field.begin_complex_operation()
-	while next_pos:
-		event = next_pos[0]
-		if field != next_pos[1]:
-			field.end_complex_operation()
-			field = next_pos[1]
-			field.begin_complex_operation()
-		result = next_pos[2]
+	_search_index = _get_next_search_index(navigate_up)
+	var found := _search_matches[_search_index]
+	if not found.row.selected:
+		select_row(found.row, false)
+	%TimelineArea.ensure_row_visible(found.row)
+	var block := ensure_entry(found.row) as DialogicEventBlock
+	var field := block.get_field_node("text") as DialogicVisualEditorFieldTextMultiline
+	block.reveal_field(field)
+	var from := field.chips.get_buffer_column(found.line, found.column)
+	var to := field.chips.get_buffer_column(found.line, found.column + _search_text.length())
+	field.select.call_deferred(found.line, from, found.line, to)
 
-		if field.has_selection():
-			field.set_caret_column(field.get_selection_from_column())
-			field.set_caret_line(field.get_selection_from_line())
 
-		field.insert_text("@@", result.y, result.x)
-		if get_meta("current_search_flags") & TextEdit.SEARCH_MATCH_CASE:
-			field.text = field.text.replace("@@"+get_meta("current_search"), replace_text)
-		else:
-			field.text = field.text.replacen("@@"+get_meta("current_search"), replace_text)
+# Steps on from the last match while its row is still selected. Otherwise starts at the selected
+# row, or the field with focus: its first match going down, its last going up, else the next one
+# around in that direction.
+func _get_next_search_index(navigate_up: bool) -> int:
+	var count := _search_matches.size()
+	if _search_index >= 0 and _search_matches[_search_index].row.selected:
+		return wrapi(_search_index + (-1 if navigate_up else 1), 0, count)
+	var focus := get_viewport().gui_get_focus_owner() as DialogicVisualEditorField
+	var anchor := 0
+	if focus and focus.event_resource and _row_model.get_row(focus.event_resource):
+		anchor = _row_model.get_row(focus.event_resource).index
+	elif _row_model.get_selected():
+		anchor = _row_model.get_selected()[0].index
+	if navigate_up:
+		for index in range(count - 1, -1, -1):
+			if _search_matches[index].row.index <= anchor:
+				return index
+		return count - 1
+	for index in count:
+		if _search_matches[index].row.index >= anchor:
+			return index
+	return 0
 
-		next_pos = get_next_search_position()
-	field.end_complex_operation()
+
+## Replaces the selected match, in one undo step, then selects the next.
+func replace(replace_text:String) -> void:
+	if _search_index < 0:
+		search_navigate(false)
+	if _search_index < 0:
+		return
+	_replace_matches([_search_matches[_search_index]], replace_text, "[D] Replace text.")
 	timeline_editor.replace_in_timeline()
+
+
+## Replaces every match, in one undo step.
+func replace_all(replace_text:String) -> void:
+	if _search_matches.is_empty():
+		return
+	_replace_matches(_search_matches, replace_text, "[D] Replace all.")
+	timeline_editor.replace_in_timeline()
+
+
+# Writes the replacements into the Text events' text through _set_row_property(), which refreshes
+# built blocks; matches are in timeline order. Text edited since the search is left alone.
+func _replace_matches(matches: Array[SearchMatch], replace_text: String, action_name: String) -> void:
+	var old_texts: Dictionary[int, String] = {}
+	var new_texts: Dictionary[int, String] = {}
+	# Last first, so each replacement leaves the offsets before it valid.
+	for index in range(matches.size() - 1, -1, -1):
+		var found := matches[index]
+		var row_index := found.row.index
+		if not old_texts.has(row_index):
+			old_texts[row_index] = found.row.event.text
+			new_texts[row_index] = old_texts[row_index]
+		var text := new_texts[row_index]
+		var matched := text.substr(found.offset, _search_text.length())
+		var same := matched == _search_text if _search_flags & TextEdit.SEARCH_MATCH_CASE else matched.nocasecmp_to(_search_text) == 0
+		if not same:
+			push_warning("[Dialogic] Text changed since the search; search again to replace it.")
+			continue
+		new_texts[row_index] = text.left(found.offset) + replace_text + text.substr(found.offset + _search_text.length())
+	TimelineUndoRedo.create_action(action_name)
+	for row_index in new_texts:
+		TimelineUndoRedo.add_do_method(_set_row_property.bind(row_index, "text", new_texts[row_index]))
+		TimelineUndoRedo.add_undo_method(_set_row_property.bind(row_index, "text", old_texts[row_index]))
+	TimelineUndoRedo.commit_action()
 
 #endregion
 

@@ -59,33 +59,40 @@ class DropHit:
 ## A collapsed branch or folded group a drag opened by hovering it. It closes again once the
 ## drag leaves it, unless the drop lands inside.
 class DragOpenedSection:
-	var block: DialogicEventBlock
-	## Unfolded block's group rather than expanded its branch.
+	## The header row: the branch opener or the group starter.
+	var row: DialogicTimelineRowModel.Row
+	## Unfolded row's group rather than expanded its branch.
 	var is_group: bool
 
-	func _init(opened_block: DialogicEventBlock, opened_group: bool) -> void:
-		block = opened_block
+	func _init(opened_row: DialogicTimelineRowModel.Row, opened_group: bool) -> void:
+		row = opened_row
 		is_group = opened_group
 
-	## Whether the entry at index is the header or anything down to the last entry.
+	## Whether the row at index is the header or anything down to the last row.
 	func spans(index: int) -> bool:
-		return index >= block.row.index and index <= _get_last_entry().row.index
+		return index >= row.index and index <= _get_last_row().index
 
-	## Whether a drop at %Timeline index lands inside, below the header.
+	## Whether a drop at row index lands inside, below the header.
 	func holds_drop(index: int) -> bool:
-		return index > block.row.index and index <= _get_last_entry().row.index
+		return index > row.index and index <= _get_last_row().index
 
-	func close() -> void:
+	## Closes it again through editor; the header may have scrolled out of view since.
+	func close(editor: DialogicVisualTimelineEditor) -> void:
+		var block := editor.ensure_entry(row) as DialogicEventBlock
 		if is_group:
 			block.set_group_folded(true)
 		else:
 			block.set_collapsed(true)
 
-	func _get_last_entry() -> DialogicTimelineEntry:
-		return block.get_group_end() if is_group else block.end_node
+	func _get_last_row() -> DialogicTimelineRowModel.Row:
+		return row.get_group_end() if is_group else row.end
 
 ## Set by the visual editor; null in previews, which have no sticky rows.
 var sticky_headers: DialogicStickyHeaders = null
+## Set through setup(); null in previews, which draw and hit nothing.
+var visual_editor: DialogicVisualTimelineEditor = null
+## The timeline's rows, which place everything this area draws and hits; set through setup().
+var rows: DialogicTimelineRowModel = null
 ## Stands in for the vertical scroll bar; null in previews.
 var minimap: DialogicTimelineMinimap = null
 ## Injected by the visual editor through set_settings(); previews keep the defaults.
@@ -107,10 +114,11 @@ var _dwell_time := 0.0
 var _drop_on_sticky_row := false
 # Sections this drag opened, outermost first. Each opened while hovering inside the one before.
 var _drag_opened: Array[DragOpenedSection] = []
-# The entry that was under the mouse when sections above it closed, and its global y then.
-# Layout catches up a frame later, when the scroll is corrected to put the entry back.
-var _scroll_anchor: DialogicTimelineEntry = null
+# The row that was under the mouse when sections above it closed, and its offset after. The rows'
+# measured heights catch up a frame later, when the scroll is corrected for what they changed.
+var _scroll_anchor: DialogicTimelineRowModel.Row = null
 var _scroll_anchor_y := 0.0
+var _extent_queued := false
 # The row under the mouse; see _update_hover().
 var _hovered_block: DialogicEventBlock = null
 
@@ -123,8 +131,7 @@ func _ready() -> void:
 	if owner.get_parent() is SubViewport:
 		return
 
-	resized.connect(add_extra_scroll_area_to_timeline)
-	%Timeline.child_entered_tree.connect(add_extra_scroll_area_to_timeline)
+	resized.connect(_queue_extent_update)
 	_add_minimap()
 	get_v_scroll_bar().value_changed.connect(_update_hover.unbind(1))
 
@@ -163,9 +170,35 @@ func update_selection() -> void:
 		minimap.queue_redraw()
 
 
-## The visual editor's rows, which the minimap draws.
-func set_row_model(rows: DialogicTimelineRowModel) -> void:
+## The visual editor and its rows, which place the lines, drop targets and minimap bars.
+func setup(editor: DialogicVisualTimelineEditor, row_model: DialogicTimelineRowModel) -> void:
+	visual_editor = editor
+	rows = row_model
+	rows.layout_changed.connect(_queue_extent_update)
 	minimap.setup(self, %Timeline, rows)
+
+
+## row's top in this area's space, from the row model: its block may not exist.
+func get_row_top(row: DialogicTimelineRowModel.Row) -> float:
+	return %Timeline.global_position.y - global_position.y + rows.get_offset(row)
+
+
+## The indexes of the rows at local_top and local_bottom in this area's space (see
+## DialogicTimelineRowModel.get_row_at_y()). Rows needs at least one row.
+func get_rows_between(local_top: float, local_bottom: float) -> Vector2i:
+	var timeline_y: float = %Timeline.global_position.y - global_position.y
+	return Vector2i(rows.get_row_at_y(local_top - timeline_y).index,
+			rows.get_row_at_y(local_bottom - timeline_y).index)
+
+
+## Scrolls the least that shows row whole, or its top when it is taller than the view.
+func ensure_row_visible(row: DialogicTimelineRowModel.Row) -> void:
+	var top := rows.get_offset(row)
+	var bottom := top + row.get_height()
+	if bottom > scroll_vertical + size.y:
+		scroll_vertical = int(bottom - size.y)
+	if top < scroll_vertical:
+		scroll_vertical = int(top)
 
 
 ## Highlights the row whose whole rect holds the mouse. Tracked here from every mouse motion,
@@ -219,7 +252,7 @@ func _process(delta:float) -> void:
 		return
 
 	if _scroll_anchor:
-		scroll_vertical += int(_scroll_anchor.global_position.y - _scroll_anchor_y)
+		scroll_vertical += int(rows.get_offset(_scroll_anchor) - _scroll_anchor_y)
 		_scroll_anchor = null
 
 	var mouse := get_global_mouse_position()
@@ -237,17 +270,12 @@ func _process(delta:float) -> void:
 		return
 
 	if get_global_rect().has_point(mouse):
-		if %Timeline.get_child_count():
-			var last_child := %Timeline.get_child(-1)
-			if get_global_mouse_position().y > last_child.global_position.y + last_child.size.y:
-				drag_to_position = %Timeline.get_child_count()
-				queue_redraw()
-				return
-		else:
+		if rows.rows.is_empty():
 			drag_to_position = 0
 			queue_redraw()
-			return
-
+		elif mouse.y - %Timeline.global_position.y > rows.get_content_height():
+			drag_to_position = rows.rows.size()
+			queue_redraw()
 
 
 func finish_dragging() -> void:
@@ -263,7 +291,7 @@ func finish_dragging() -> void:
 	# Innermost first; indexes don't change until the drop is applied.
 	for i in range(_drag_opened.size() - 1, -1, -1):
 		if not dropped or not _drag_opened[i].holds_drop(drag_to_position):
-			_drag_opened[i].close()
+			_drag_opened[i].close(visual_editor)
 	_drag_opened.clear()
 	if dropped:
 		drag_completed.emit(drag_type, drag_to_position, drag_data)
@@ -272,34 +300,36 @@ func finish_dragging() -> void:
 	queue_redraw()
 
 
-## The visible entry under global_pos, or null over empty space or outside the scroll area.
-## Sticky rows cover the timeline under them, so over them only a row can be hit.
+## The entry of the shown row under global_pos, placed by the row model; null over the gap between
+## rows, empty space or outside the scroll area. Sticky rows cover the timeline under them, so over
+## them only a sticky row can be hit.
 func get_drop_hit(global_pos: Vector2) -> DropHit:
 	if not get_global_rect().has_point(global_pos):
 		return null
 	if sticky_headers and sticky_headers.covers(global_pos):
 		return sticky_headers.get_drop_hit(global_pos)
-	for child in %Timeline.get_children():
-		# Collapsed contents keep stale rects that overlap the visible blocks below.
-		if not child is DialogicTimelineEntry or not child.visible:
-			continue
-		var rect: Rect2 = child.get_global_rect()
-		if global_pos.y > rect.position.y and global_pos.y < rect.end.y:
-			return DropHit.new(child, global_pos.y > rect.get_center().y)
-	return null
+	if rows == null or rows.rows.is_empty():
+		return null
+	var local_y := global_pos.y - global_position.y
+	var row := rows.rows[get_rows_between(local_y, local_y).x]
+	var top := get_row_top(row)
+	var bottom := top + row.get_height()
+	if row.entry == null or not row.is_shown() or local_y <= top or local_y >= bottom:
+		return null
+	return DropHit.new(row.entry, local_y > (top + bottom) / 2.0)
 
 
 ## The %Timeline index a drop on entry inserts at: above it for the upper half, below it for
 ## the lower. A collapsed branch hides what is below its header, so the whole header drops above.
 ## A folded group stands in for its run, so its lower half drops after the run.
 static func get_drop_index(entry: DialogicTimelineEntry, lower_half: bool) -> int:
-	var block := entry as DialogicEventBlock
-	if block != null and block.is_group_folded():
-		return block.get_group_end().row.index + 1 if lower_half else block.row.index
-	var is_collapsed_branch := block != null and block.end_node != null and block.collapsed
+	var row := entry.row
+	if row.is_group_folded():
+		return row.get_group_end().index + 1 if lower_half else row.index
+	var is_collapsed_branch := row.end != null and row.collapsed
 	if lower_half and not is_collapsed_branch:
-		return entry.row.index + 1
-	return entry.row.index
+		return row.index + 1
+	return row.index
 
 
 ## Hovering one target for DRAG_DWELL acts on it: a sticky row scrolls the timeline to its header,
@@ -307,7 +337,7 @@ static func get_drop_index(entry: DialogicTimelineEntry, lower_half: bool) -> in
 ## group first, then its branch after a second dwell.
 func _dwell(delta: float, hit: DropHit) -> void:
 	# What is being dragged is never a target, so a drag from a sticky row doesn't reveal its source.
-	var is_dragged: bool = drag_type == DragTypes.EXISTING_EVENTS and hit != null and hit.entry in drag_data
+	var is_dragged: bool = drag_type == DragTypes.EXISTING_EVENTS and hit != null and hit.entry.row in drag_data
 	if hit == null or is_dragged or not (hit.from_sticky_row or _opens_on_dwell(hit.entry)):
 		_dwell_hit = null
 		return
@@ -324,31 +354,33 @@ func _dwell(delta: float, hit: DropHit) -> void:
 		sticky_headers.reveal(block)
 	elif block.is_group_folded():
 		block.set_group_folded(false)
-		_drag_opened.append(DragOpenedSection.new(block, true))
+		_drag_opened.append(DragOpenedSection.new(block.row, true))
 	else:
 		block.set_collapsed(false)
-		_drag_opened.append(DragOpenedSection.new(block, false))
+		_drag_opened.append(DragOpenedSection.new(block.row, false))
 
 
 ## A collapsed branch or folded group.
 func _opens_on_dwell(entry: DialogicTimelineEntry) -> bool:
-	var block := entry as DialogicEventBlock
-	return block != null and (block.is_group_folded() or block.end_node != null and block.collapsed)
+	return entry.row.is_group_folded() or entry.row.end != null and entry.row.collapsed
 
 
 ## Closes the opened sections the mouse has left, innermost first. Over a gap nothing changes.
-## Closing a section above the mouse pulls the content under it up, so the scroll follows.
+## Closing a section above the mouse pulls the content under it up, so the scroll follows at once,
+## before the shorter content can clamp it.
 func _close_left_sections(hit: DropHit) -> void:
 	if hit == null:
 		return
-	var index := hit.entry.row.index
+	var row := hit.entry.row
+	var offset := rows.get_offset(row)
 	var closed := false
-	while not _drag_opened.is_empty() and not _drag_opened[-1].spans(index):
-		_drag_opened.pop_back().close()
+	while not _drag_opened.is_empty() and not _drag_opened[-1].spans(row.index):
+		_drag_opened.pop_back().close(visual_editor)
 		closed = true
 	if closed:
-		_scroll_anchor = hit.entry
-		_scroll_anchor_y = hit.entry.global_position.y
+		scroll_vertical += int(rows.get_offset(row) - offset)
+		_scroll_anchor = row
+		_scroll_anchor_y = rows.get_offset(row)
 
 
 ## Scrolls while the mouse is near or past the top or bottom edge, faster the deeper it is.
@@ -385,86 +417,101 @@ func _draw() -> void:
 	var line_width := LINE_WIDTH * _scale
 	var horizontal_line_length := BRANCH_STROKE_LENGTH * _scale
 
+	if rows == null or rows.rows.is_empty():
+		return
+
 	## Draw Event Lines
-	# Only lines reaching into the view draw. Each runs down from its block, so the walk stops at
-	# the first block below the view; one starting above is kept when its bottom reaches in.
-	var timeline: Control = $Timeline
-	var timeline_y := timeline.global_position.y - global_position.y
-	for idx in range(timeline.get_child_count()):
-		var block := timeline.get_child(idx) as DialogicEventBlock
-
-		if block == null or not block.visible:
+	# Only lines reaching into the view draw, placed by the row model. A row draws only once built.
+	for row in _get_line_rows():
+		var block := row.entry as DialogicEventBlock
+		if block == null or not row.is_shown():
 			continue
-		if block.position.y + timeline_y > size.y:
-			break
 
-		var top := block.position.y + timeline_y
-		if settings.group_lines and block.is_group_starter() and not block.is_group_folded():
-			var group_end := block.get_group_end()
-			if is_line_in_view(top, group_end.position.y + group_end.size.y + timeline_y, size.y):
+		var top := get_row_top(row)
+		if settings.group_lines and row.is_group_starter() and not row.is_group_folded():
+			var group_end := row.get_group_end()
+			if is_line_in_view(top, get_row_top(group_end) + group_end.get_height(), size.y):
 				_draw_group_line(block, line_width)
 
 		# A folded group shows only its bar; its lines would hang off a hidden icon.
-		if block.is_group_folded():
+		if row.is_group_folded():
 			continue
 
-		if not (block.has_any_enabled_body_content or block.resource.can_contain_events):
+		if not (block.has_any_enabled_body_content or row.event.can_contain_events):
 			continue
 
-		var lines_bottom := block.position.y + block.size.y
-		if block.end_node != null:
-			lines_bottom = maxf(lines_bottom, block.end_node.position.y + block.end_node.size.y)
-		if not is_line_in_view(top, lines_bottom + timeline_y, size.y):
+		var lines_bottom := top + row.get_height()
+		if row.end != null:
+			lines_bottom = maxf(lines_bottom, get_row_top(row.end) + row.end.get_height())
+		if not is_line_in_view(top, lines_bottom, size.y):
 			continue
 
 		var icon_panel: Control = block.get_node("%IconPanel")
 		# The line tucks a little under the icon, so its square origin never shows.
 		var origin := icon_panel.global_position - global_position \
 				+ Vector2(line_width * 1.5, icon_panel.size.y - 4)
-		var selected: bool = block.is_selected() or block.end_node and block.end_node.is_selected()
-		var color := _line_color(block.resource.event_color, selected)
+		var selected: bool = row.selected or row.end != null and row.end.selected
+		var color := _line_color(row.event.event_color, selected)
 
 		if draws_body_line(block):
-			var body_bottom := block.global_position.y + block.size.y - line_width / 2 - global_position.y
+			var body_bottom := top + row.get_height() - line_width / 2
 			# A list's line ends in a stroke under it, like a branch.
-			var stroke := horizontal_line_length if block.resource.body_shows_list else 0.0
+			var stroke := horizontal_line_length if row.event.body_shows_list else 0.0
 			DialogicHierarchyLine.draw(self, origin, body_bottom, stroke, line_width, color)
 
 		## If the indentation has not changed, nothing else happens
-		if idx >= timeline.get_child_count()-1 or block.current_indent_level >= timeline.get_child(idx+1).current_indent_level:
+		var next: DialogicTimelineRowModel.Row = rows.rows[row.index + 1] if row.index + 1 < rows.rows.size() else null
+		if next == null or row.depth >= next.depth:
 			continue
 
 		## Draw connection between opening and end branch events
-		if block.resource.can_contain_events and block.end_node != null:
-			var end_node := block.end_node
-			var bottom_y := end_node.global_position.y + end_node.size.y / 2 - line_width / 2 - global_position.y
+		if row.event.can_contain_events and row.end != null:
+			var bottom_y := get_row_top(row.end) + row.end.get_height() / 2 - line_width / 2
 			DialogicHierarchyLine.draw(self, origin, bottom_y, horizontal_line_length, line_width, color)
 			# Past the marker's buttons the line runs on to the right edge, so the end of a branch
 			# reads across the whole timeline.
+			var end_node := row.end.entry as DialogicBranchEndBlock
+			if end_node == null:
+				continue
 			var continue_x := end_node.get_content_end_x() - global_position.x + BRANCH_CONTINUATION_GAP * _scale
 			if continue_x < size.x:
 				draw_line(Vector2(continue_x, bottom_y), Vector2(size.x, bottom_y), color, line_width, true)
 
 	## Draw line that indicates the dragging position
 	if dragging and not _drop_on_sticky_row and get_global_rect().has_point(get_global_mouse_position()):
-		var height: int = 0
-		if drag_to_position == %Timeline.get_child_count():
-			if drag_to_position == 0:
-				height = 0
-			else:
-				height = %Timeline.get_child(-1).global_position.y+%Timeline.get_child(-1).size.y-global_position.y-(line_width/2.0)
-		else:
-			height = %Timeline.get_child(drag_to_position).global_position.y-global_position.y-(line_width/2.0)
-
-		# Start the line at the depth the event lands at: the indent of the entry it will precede.
+		# Above the row the event will precede, or below the last; at the depth it lands at.
+		var height := 0.0
 		var indent_level := 0
-		if drag_to_position < %Timeline.get_child_count():
-			indent_level = (%Timeline.get_child(drag_to_position) as DialogicTimelineEntry).current_indent_level
+		if drag_to_position < rows.rows.size():
+			height = get_row_top(rows.rows[drag_to_position]) - line_width / 2.0
+			indent_level = rows.rows[drag_to_position].depth
+		elif drag_to_position > 0:
+			height = %Timeline.global_position.y - global_position.y + rows.get_content_height() - line_width / 2.0
 		var line_start: float = %Timeline.global_position.x - global_position.x \
 				+ indent_level * DialogicEventBlock.indent_size * DialogicUtil.get_editor_scale()
 
 		var line_end: float = %Timeline.global_position.x + %Timeline.size.x - global_position.x
 		draw_line(Vector2(line_start, height), Vector2(line_end, height), get_theme_color("accent_color", "Editor"), DROP_LINE_WIDTH * _scale)
+
+
+# The rows whose lines can reach into the view, in timeline order: the branches and groups around
+# the view's first row, whose lines run down into it from above, then the rows in the view.
+func _get_line_rows() -> Array[DialogicTimelineRowModel.Row]:
+	var in_view := get_rows_between(0.0, size.y)
+	var first := rows.rows[in_view.x]
+	var around: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
+	var context := first
+	while context:
+		if context.group_starter and context.group_starter != first:
+			around[context.group_starter] = true
+		context = context.parent
+		if context:
+			around[context] = true
+	var line_rows: Array[DialogicTimelineRowModel.Row] = []
+	line_rows.assign(around.keys())
+	line_rows.sort_custom(func(a: DialogicTimelineRowModel.Row, b: DialogicTimelineRowModel.Row) -> bool: return a.index < b.index)
+	line_rows.append_array(rows.rows.slice(in_view.x, in_view.y + 1))
+	return line_rows
 
 
 ## Whether a line from top down to bottom, in this area's space, shows in a view view_height tall.
@@ -493,9 +540,9 @@ static func get_group_line_alpha(visual_settings: DialogicVisualEditorSettings, 
 
 ## The line from a group bar down past its last member's end marker, ending in a branch stroke.
 func _draw_group_line(starter: DialogicEventBlock, line_width: float) -> void:
-	var group_end := starter.get_group_end()
+	var group_end := starter.row.get_group_end()
 	var origin: Vector2 = starter.get_node("%GroupBar").get_line_origin() - global_position
-	var bottom_y := group_end.global_position.y + group_end.size.y - line_width - global_position.y
+	var bottom_y := get_row_top(group_end) + group_end.get_height() - line_width
 	var event_color := starter.resource.event_color
 	var alpha := get_group_line_alpha(settings, starter.is_group_selected())
 	var color := Color(event_color, event_color.a * alpha)
@@ -510,7 +557,7 @@ func _draw_group_line(starter: DialogicEventBlock, line_width: float) -> void:
 
 ## Puts the minimap where the vertical scroll bar was, beside this area. The wheel still scrolls.
 ## _apply_settings() hides it and brings the scroll bar back when the minimap setting is off;
-## set_row_model() gives it its rows.
+## setup() gives it its rows.
 func _add_minimap() -> void:
 	minimap = DialogicTimelineMinimap.new()
 	minimap.name = "Minimap"
@@ -524,11 +571,26 @@ func _add_minimap() -> void:
 #region SPACE BELOW
 ################################################################################
 
-func add_extra_scroll_area_to_timeline(_fake_arg:Variant=null) -> void:
-	if %Timeline.get_children().size() > 4:
-		%Timeline.custom_minimum_size.y = 0
-		%Timeline.size.y = 0
-		if %Timeline.size.y + 200 > %TimelineArea.size.y:
-			%Timeline.custom_minimum_size = Vector2(0, %Timeline.size.y + 200)
+## Room kept below the last row, so it can scroll up from the bottom edge, in unscaled pixels.
+const SPACE_BELOW := 200.0
+
+
+## Height the view scrolls through: the rows' content height, plus SPACE_BELOW once the content
+## outgrows the view. %Timeline is kept this tall, so the minimap maps scroll from the model alone.
+func get_scroll_extent() -> float:
+	var content := rows.get_content_height()
+	var below := SPACE_BELOW * DialogicUtil.get_editor_scale()
+	return content + below if content + below > size.y else content
+
+
+func _queue_extent_update() -> void:
+	if rows and not _extent_queued:
+		_extent_queued = true
+		_update_extent.call_deferred()
+
+
+func _update_extent() -> void:
+	_extent_queued = false
+	%Timeline.custom_minimum_size.y = get_scroll_extent()
 
 #endregion

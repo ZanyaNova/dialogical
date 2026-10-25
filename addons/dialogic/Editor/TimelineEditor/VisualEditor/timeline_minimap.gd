@@ -273,15 +273,16 @@ func _gui_input(event: InputEvent) -> void:
 
 func _scroll_to(map_y: float) -> void:
 	_timeline_area.scroll_vertical = int(get_scroll_for_map_y(map_y, _scroll_bar.page, _get_max_scroll(),
-			_scroll_bar.max_value, size.y, MAP_SCALE))
+			_timeline_area.get_scroll_extent(), size.y, MAP_SCALE))
 
 
 func _get_map_offset() -> float:
-	return get_map_offset(_scroll_bar.value, _get_max_scroll(), _scroll_bar.max_value, size.y, MAP_SCALE)
+	return get_map_offset(_scroll_bar.value, _get_max_scroll(), _timeline_area.get_scroll_extent(), size.y, MAP_SCALE)
 
 
+# The extent comes from the row model, not the scroll bar, which only knows what is built.
 func _get_max_scroll() -> float:
-	return maxf(_scroll_bar.max_value - _scroll_bar.page, 0.0)
+	return maxf(_timeline_area.get_scroll_extent() - _scroll_bar.page, 0.0)
 
 
 func _set_hovered(hovered: bool) -> void:
