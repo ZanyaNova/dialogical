@@ -203,6 +203,7 @@ func _on_Search_text_changed(new_text:String, just_update:bool = false) -> void:
 
 	var line_length := 0
 	var idx := 0
+	var last_cast: Variant = null
 
 	if new_text and mode == Modes.ANY_VALID_STRING and not new_text in suggestions.keys():
 		%Suggestions.add_item(new_text, get_theme_icon('GuiScrollArrowRight', 'EditorIcons'))
@@ -213,19 +214,19 @@ func _on_Search_text_changed(new_text:String, just_update:bool = false) -> void:
 		idx += 1
 
 	for element in suggestions:
-		# A separator line (DialogicUtil.SUGGESTION_SEPARATOR), shown only between listed rows.
-		if suggestions[element].get('separator', false):
-			if idx > 0:
-				%Suggestions.add_item(element, null, false)
-				%Suggestions.set_item_disabled(idx, true)
-				idx += 1
-			continue
 		if new_text.is_empty() or new_text.to_lower() in element.to_lower() or new_text.to_lower() in str(suggestions[element].value).to_lower() or new_text.to_lower() in suggestions[element].get('tooltip', '').to_lower():
 			var curr_line_length: int = 0
 			curr_line_length = int(get_theme_font('font', 'Label').get_string_size(
 				element, HORIZONTAL_ALIGNMENT_LEFT, -1, get_theme_font_size("font_size", 'Label')
 			).x)
 
+			# A separator where the cast tag changes between listed rows.
+			if suggestions[element].has('cast'):
+				if idx > 0 and last_cast != null and last_cast != suggestions[element].cast:
+					%Suggestions.add_item(DialogicUtil.SUGGESTION_SEPARATOR, null, false)
+					%Suggestions.set_item_disabled(idx, true)
+					idx += 1
+				last_cast = suggestions[element].cast
 			%Suggestions.add_item(element)
 			if suggestions[element].has('icon'):
 				%Suggestions.set_item_icon(idx, suggestions[element].icon)
@@ -327,6 +328,8 @@ func _on_search_gui_input(event: InputEvent) -> void:
 		if !%Suggestions.visible:
 			_on_Search_text_changed('', true)
 			current_selected = -1
+		if %Suggestions.item_count == 0:
+			return
 		var step := 1 if event.keycode == KEY_DOWN else -1
 		current_selected = wrapi(current_selected + step, 0, %Suggestions.item_count)
 		# Separators can't be picked; step past them.

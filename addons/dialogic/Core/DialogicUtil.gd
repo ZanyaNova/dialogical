@@ -769,11 +769,11 @@ static func get_character_label(identifier: String) -> String:
 	return character.display_name
 
 
-## Key of a suggestion that draws as a separator line (its 'separator' is true), never picked.
+## Key of the separator line the list draws where the 'cast' tag of its rows changes.
 const SUGGESTION_SEPARATOR := "────────"
 
 
-static func get_character_suggestions(search_text:String, current_value:DialogicCharacter = null, allow_none := true, allow_all:= false, editor_node:Node = null) -> Dictionary:
+static func get_character_suggestions(search_text:String, current_value:DialogicCharacter = null, allow_none := true, allow_all:= false, editor_node:Node = null, cast_last := false) -> Dictionary:
 	var suggestions := {}
 
 	if allow_none and current_value:
@@ -785,31 +785,36 @@ static func get_character_suggestions(search_text:String, current_value:Dialogic
 	if allow_all:
 		suggestions['ALL'] = {'value':'--All--', 'tooltip':'All currently joined characters leave', 'editor_icon':["GuiEllipsis", "EditorIcons"]}
 
-	# The characters already in the conversation come first, above a separator.
+	# Rows of characters already in the conversation are tagged 'cast'; the list draws a separator
+	# where the tag changes. The cast leads, or follows when cast_last (a join lists newcomers first).
 	var character_directory := DialogicResourceUtil.get_character_directory()
+	var cast := PackedStringArray()
 	if editor_node is DialogicEventBlock:
-		var listed := suggestions.size()
-		for identifier in DialogicChipRegistry.get_cast_at((editor_node as DialogicEventBlock).get_chip_context()):
+		cast = DialogicChipRegistry.get_cast_at((editor_node as DialogicEventBlock).get_chip_context())
+	if not cast_last:
+		for identifier in cast:
 			if character_directory.has(identifier):
-				_add_character_suggestion(suggestions, identifier, character_directory[identifier])
-		if suggestions.size() > listed:
-			suggestions[SUGGESTION_SEPARATOR] = {'value': '', 'separator': true}
-
-	for resource in character_directory.keys():
-		_add_character_suggestion(suggestions, resource, character_directory[resource])
-
+				_add_character_suggestion(suggestions, identifier, character_directory[identifier], true)
+	for identifier in character_directory.keys():
+		if not identifier in cast:
+			_add_character_suggestion(suggestions, identifier, character_directory[identifier], false)
+	if cast_last:
+		for identifier in cast:
+			if character_directory.has(identifier):
+				_add_character_suggestion(suggestions, identifier, character_directory[identifier], true)
 	return suggestions
 
 
 ## Lists the character under its name; a name two characters share also shows the identifier.
-static func _add_character_suggestion(suggestions: Dictionary, identifier: String, path: String) -> void:
+## Rows of an editor with a cast carry 'cast' (in the conversation or not); see get_character_suggestions().
+static func _add_character_suggestion(suggestions: Dictionary, identifier: String, path: String, in_cast: bool) -> void:
 	for existing: Dictionary in suggestions.values():
 		if existing.get('value') == identifier:
 			return
 	var label := get_character_label(identifier)
 	if label in suggestions:
 		label = "%s (%s)" % [label, identifier]
-	suggestions[label] = {'value': identifier, 'tooltip': path}
+	suggestions[label] = {'value': identifier, 'tooltip': path, 'cast': in_cast}
 
 
 static func get_portrait_suggestions(search_text:String, character:DialogicCharacter, allow_empty := false, empty_text := "Don't Change", allow_anything:=false) -> Dictionary:

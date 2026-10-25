@@ -105,9 +105,14 @@ static func get_cast_at(context: DialogicChipContext) -> PackedStringArray:
 		return cast
 	var end := context.event_index if context.event_index >= 0 else context.events.size()
 	for i in range(mini(end, context.events.size()) - 1, -1, -1):
-		var text := context.events[i] as DialogicTextEvent
-		if text and not text.character_identifier.is_empty() and not text.character_identifier in cast:
-			cast.append(text.character_identifier)
+		var identifier := ""
+		if context.events[i] is DialogicTextEvent:
+			identifier = (context.events[i] as DialogicTextEvent).character_identifier
+		elif context.events[i] is DialogicCharacterEvent:
+			var character := (context.events[i] as DialogicCharacterEvent).character
+			identifier = character.get_identifier() if character else ""
+		if not identifier.is_empty() and not identifier in cast:
+			cast.append(identifier)
 	return cast
 
 

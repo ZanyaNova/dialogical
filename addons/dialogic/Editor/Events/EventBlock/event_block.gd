@@ -40,6 +40,7 @@ var body_was_build := false
 var has_any_enabled_body_content := false
 # Whether a content body field shows, and whether a property one does (see properties_open).
 var _has_enabled_content := false
+var _was_group_starter := false
 var _has_enabled_properties := false
 ## Whether the properties panel is open: the body fields that aren't content (a choice's condition,
 ## requirement, Else). Closed on every load and never saved, so bubbles stay easy to browse.
@@ -303,8 +304,10 @@ func update_group_bar() -> void:
 	%GroupBar.visible = is_group_starter()
 	%PanelIndent.visible = not is_group_folded()
 	update_contain_ui()
-	if _has_group_starter_only_fields():
-		recalculate_field_visibility()
+	if is_group_starter() != _was_group_starter:
+		_was_group_starter = is_group_starter()
+		if _has_group_starter_only_fields():
+			recalculate_field_visibility()
 	if not is_group_starter():
 		return
 	var summaries := PackedStringArray()
@@ -569,6 +572,9 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			if field_list[-1].read_only:
 				if editor_node is TextEdit:
 					(editor_node as Node as TextEdit).editable = false
+				elif editor_node is LineEdit:
+					(editor_node as LineEdit).editable = false
+				editor_node.focus_mode = Control.FOCUS_NONE
 				editor_node.mouse_filter = MOUSE_FILTER_IGNORE
 		# What sits in location: the field, or the holder of the line's body editor.
 		var placed: Control = editor_node
@@ -636,12 +642,14 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 
 		### --------------------------------------------------------------------
 		### 5. REGISTER CONDITION
+		var field: Dictionary = field_list[-1]
 		if p.has('condition'):
-			field_list[-1]['condition'] = p.condition
+			field['condition'] = p.condition
+			var starter_only: bool = field.get('group_starter_only', false)
 			if left_label:
-				field_list.append({'node': left_label, 'condition':p.condition, 'location':p.location})
+				field_list.append({'node': left_label, 'condition':p.condition, 'location':p.location, 'group_starter_only':starter_only})
 			if right_label:
-				field_list.append({'node': right_label, 'condition':p.condition, 'location':p.location})
+				field_list.append({'node': right_label, 'condition':p.condition, 'location':p.location, 'group_starter_only':starter_only})
 
 
 	update_contain_ui()
@@ -1081,6 +1089,7 @@ func _create_inline_text(p: Dictionary) -> void:
 	text_inline = _may_inline(_get_inline_value())
 	# The header, not the slot: the slot follows the line, so only the header sees the row change.
 	%Header.resized.connect(_update_inline_text)
+	%Header.sort_children.connect(_layout_inline)
 	content_changed.connect(_update_inline_text)
 	resource.ui_update_needed.connect(_update_inline_text)
 	if resource.created_by_button and p.display_info.get('autofocus', false):
@@ -1155,7 +1164,8 @@ func _layout_inline() -> void:
 		_inline_slot.custom_minimum_size.x = slot_width
 
 	var height := _inline_slot.size.y
-	var start := _inline_slot.size.x - width if hug else 0.0
+	# A hugging slot is sized to its width once sorted, so the line starts at its left edge.
+	var start := 0.0
 	_inline_edit.size = Vector2(width, height)
 	_inline_edit.position = Vector2(start, 0.0)
 	_inline_preview.size = Vector2(width if hug else _get_line_room(_inline_slot), height)
@@ -1187,7 +1197,7 @@ func _layout_body_text() -> void:
 	var right := _body_text_holder.size.x
 	if hug and _inline_slot:
 		right = clampf(_inline_slot.get_global_rect().end.x - _body_text_holder.global_position.x, width, right)
-	field.position = Vector2(right - width if hug else 0.0, 0.0)
+	field.position = Vector2(right - field.size.x if hug else 0.0, 0.0)
 	# Its height fits the wrapped text only once its width is set.
 	field.size.y = field.get_combined_minimum_size().y
 	_body_text_holder.custom_minimum_size.y = field.size.y
@@ -1197,7 +1207,9 @@ func _layout_body_text() -> void:
 	# back and forth inside one message queue flush.
 	var header_min: float = %Header.get_combined_minimum_size().y
 	var header_height: float = header_min + %VBox.get_theme_constant("separation")
-	var rises: bool = hug and _inline_slot != null and not text_inline and field.is_visible_in_tree() \
+	# Under a few characters of room the line would only sit in a sliver beside the name.
+	var min_room := padding + font.get_string_size("MMMM", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+	var rises: bool = hug and _inline_slot != null and not text_inline and field.is_visible_in_tree() and room >= min_room \
 			and field.size.y >= header_min
 	%Body.add_theme_constant_override("margin_top", -int(header_height) if rises else 0)
 	if _inline_slot:

@@ -473,7 +473,7 @@ func has_no_portraits() -> bool:
 
 
 func get_character_suggestions(search_text:String) -> Dictionary:
-	return DialogicUtil.get_character_suggestions(search_text, character, false, action == Actions.LEAVE, editor_node)
+	return DialogicUtil.get_character_suggestions(search_text, character, false, action == Actions.LEAVE, editor_node, action == Actions.JOIN)
 
 
 func get_portrait_suggestions(search_text:String) -> Dictionary:
