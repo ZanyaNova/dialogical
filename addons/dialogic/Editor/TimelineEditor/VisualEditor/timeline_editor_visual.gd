@@ -1193,7 +1193,7 @@ func _save_fold_state(event_list: Array) -> void:
 
 ## Re-applies the saved state once the whole timeline is built; indent_events() lays it out.
 func _restore_fold_state() -> void:
-	if DialogicUtil.get_editor_setting(OLD_FOLD_STATE_SETTING, null) != null:
+	if DialogicUtil.get_editor_setting(OLD_FOLD_STATE_SETTING, false) is Dictionary:
 		DialogicUtil.set_editor_setting(OLD_FOLD_STATE_SETTING, null)
 	var states: Dictionary = DialogicUtil.get_editor_setting(FOLD_STATE_SETTING, {})
 	var saved: Variant = states.get(get_fold_state_key(), {})
