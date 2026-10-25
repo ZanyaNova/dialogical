@@ -22,6 +22,10 @@ extends DialogicEvent
 ## How a bubble layout draws this line. Saved as [bubble=thought] before the colon, only when
 ## not Speech.
 @export var bubble_style := BubbleStyle.SPEECH
+## The line's recorded voice, as an opaque reference the game resolves (nlr1: a VoiceLineData
+## uid). Saved as [voice=...] before the colon. A voiced line advances on its own once its
+## voice ends; clear it to make the line wait for input again.
+@export var voice := ""
 
 ### Helpers
 
@@ -40,7 +44,7 @@ var character_identifier: String:
 			portrait = ""
 			ui_update_needed.emit()
 
-var regex := RegEx.create_from_string(r'\s*((")?(?<name>(?(2)[^"\n]*|[^(:\[ \n]*))(?(2)"|)(\W*(?<portrait>\(.*\)))?(\s*\[bubble=(?<bubble>\w+)\])?\s*(?<!\\):)?(?<text>(.|\n)*)')
+var regex := RegEx.create_from_string(r'\s*((")?(?<name>(?(2)[^"\n]*|[^(:\[ \n]*))(?(2)"|)(\W*(?<portrait>\(.*\)))?(\s*\[bubble=(?<bubble>\w+)\])?(\s*\[voice=(?<voice>[^\]\s]+)\])?\s*(?<!\\):)?(?<text>(.|\n)*)')
 var split_regex := RegEx.create_from_string(r"((\[n\]|\[n\+\])?((?!(\[n\]|\[n\+\]))(.|\n))+)")
 
 ## Typed in spoken text, a pause: the line waits for input, then continues in the same box, as
@@ -56,6 +60,9 @@ const PAUSE_MARK_OPACITY := 0.35
 enum BubbleStyle {SPEECH = 0, THOUGHT = 1, YELL = 2}
 ## bubble_style's names in timeline text, indexed by value.
 const BUBBLE_STYLE_NAMES: PackedStringArray = ["speech", "thought", "yell"]
+## Seconds a voiced line holds after its reveal before it advances, when its voice has already
+## ended; a voice still playing holds it longer.
+const VOICED_LINE_ADVANCE_DELAY := 0.4
 
 enum States {REVEALING, IDLE, DONE}
 var state := States.IDLE
@@ -180,6 +187,10 @@ func _execute() -> void:
 			state = States.REVEALING
 			_try_play_current_line_voice()
 			final_text = dialogic.Text.update_dialog_text(final_text, false, is_append)
+			# After update_dialog_text(), which resets this line's auto-advance.
+			if not voice.is_empty():
+				dialogic.Inputs.auto_advance.enabled_until_next_event = true
+				dialogic.Inputs.auto_advance.override_delay_for_current_event = VOICED_LINE_ADVANCE_DELAY
 
 			dialogic.Text.text_started.emit({"text":final_text, "character":character, "portrait":portrait, "append": is_append, "bubble_style": bubble_style})
 
@@ -234,7 +245,7 @@ func _execute() -> void:
 ## line's own [aa] or [ns] only fires during its reveal, so its text is read instead.
 func waits_for_input() -> bool:
 	var auto_advance: DialogicAutoAdvance = dialogic.Inputs.auto_advance
-	if auto_advance.enabled_until_user_input or auto_advance.enabled_forced:
+	if auto_advance.enabled_until_user_input or auto_advance.enabled_forced or not voice.is_empty():
 		return false
 	for found in _auto_advance_effect_regex.search_all(get_property_translated('text')):
 		if not found.get_string("argument").ends_with("?"):
@@ -394,6 +405,8 @@ func to_text() -> String:
 	var bubble := ""
 	if bubble_style != BubbleStyle.SPEECH:
 		bubble = " [bubble=" + BUBBLE_STYLE_NAMES[bubble_style] + "]"
+	if not voice.is_empty():
+		bubble += " [voice=" + voice + "]"
 	if character or character_identifier:
 		var name := character_identifier
 		if character:
@@ -432,6 +445,7 @@ func from_text(string:String) -> void:
 			push_error("[Dialogic] Unknown bubble style '%s' in text event; use one of %s." % [bubble_name, ", ".join(BUBBLE_STYLE_NAMES)])
 		else:
 			bubble_style = style_index as BubbleStyle
+	voice = result.get_string('voice')
 
 	if result and not result.get_string('name').is_empty():
 		var name := result.get_string('name').strip_edges()
@@ -534,6 +548,8 @@ func build_event_editor() -> void:
 				{'label': 'Yells', 'value': BubbleStyle.YELL},
 			]})
 	add_body_edit('text', ValueType.MULTILINE_TEXT, {'autofocus':true, 'inline_when_fits':true, 'dialogue':true})
+	add_body_edit('voice', ValueType.SINGLELINE_TEXT, {'left_text':'Voice:', 'indicator':'🔊',
+			'placeholder':'(Unvoiced)'})
 
 
 func should_show_portrait_selector() -> bool:
