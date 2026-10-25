@@ -408,7 +408,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 	if build_body:
 		if body_was_build:
 			return
-		current_body_container = HFlowContainer.new()
+		current_body_container = _new_body_row()
 		%BodyContent.add_child(current_body_container)
 		body_was_build = true
 
@@ -435,7 +435,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			field_list.remove_at(field_list.size()-1)
 			if !current_body_container.get_child_count():
 				current_body_container.queue_free()
-			current_body_container = HFlowContainer.new()
+			current_body_container = _new_body_row()
 			%BodyContent.add_child(current_body_container)
 			continue
 
@@ -494,6 +494,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		var placed: Control = editor_node
 		if field_list[-1].inline_when_fits and editor_node is TextEdit:
 			_body_text_holder = Control.new()
+			_body_text_holder.mouse_filter = MOUSE_FILTER_IGNORE
 			_body_text_holder.size_flags_horizontal = SIZE_EXPAND_FILL
 			_body_text_holder.add_child(editor_node)
 			placed = _body_text_holder
@@ -570,6 +571,15 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 	_apply_header_justify()
 
 	recalculate_field_visibility()
+
+
+## A row of body fields. It and the layout around it ignore the mouse: a line's box rises into
+## the header row (_layout_body_text()), so anything there that took clicks would cover the header
+## fields and the row itself; empty space falls through to the block, which selects it.
+func _new_body_row() -> HFlowContainer:
+	var row := HFlowContainer.new()
+	row.mouse_filter = MOUSE_FILTER_IGNORE
+	return row
 
 
 func recalculate_field_visibility() -> void:
@@ -740,6 +750,7 @@ func _create_inline_text(p: Dictionary) -> void:
 	_inline_property = p.name
 	# A plain Control, laid out by _layout_inline(), so the edit's width never sets the slot's.
 	_inline_slot = Control.new()
+	_inline_slot.mouse_filter = MOUSE_FILTER_IGNORE
 	_inline_slot.size_flags_horizontal = SIZE_EXPAND_FILL
 	_inline_slot.clip_contents = true
 	# After the body toggle, taking the rest of the header: inline the toggle hides, so the line
