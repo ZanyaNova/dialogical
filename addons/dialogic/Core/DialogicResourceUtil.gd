@@ -242,13 +242,21 @@ static func update_event_cache() -> Array:
 	var removed_events: Array[String] = []
 	for indexer in DialogicUtil.get_indexers():
 		removed_events.append_array(indexer._get_removed_events())
+	var listed_events: Array[String] = []
 	for indexer in DialogicUtil.get_indexers():
 		# build event cache
 		for event in indexer._get_events():
+			listed_events.append(event)
 			if not ResourceLoader.exists(event) or event in removed_events:
 				continue
 			if not 'event_end_branch.gd' in event and not 'event_text.gd' in event:
 				event_cache.append(load(event).new())
+
+	for removed in removed_events:
+		if 'event_end_branch.gd' in removed or 'event_text.gd' in removed:
+			push_error("[Dialogic] An indexer's _get_removed_events() lists '%s'; the EndBranch and Text events can't be removed." % removed)
+		elif not removed in listed_events:
+			push_error("[Dialogic] An indexer's _get_removed_events() lists '%s', which no indexer's _get_events() returns." % removed)
 
 	# Events are checked in order while testing them. EndBranch needs to be first, Text needs to be last
 	event_cache.push_front(DialogicEndBranchEvent.new())

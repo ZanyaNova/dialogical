@@ -129,6 +129,7 @@ func load_timeline(resource:DialogicTimeline) -> void:
 	if generation != _load_generation:
 		return
 	_fold_state = {}
+	_indented_events.clear()
 
 	clear_timeline_nodes()
 
@@ -334,7 +335,7 @@ func load_event_buttons() -> void:
 		# Only an insertion command: dragged, it drops a plain choice, like the Choice button.
 		if event_resource is DialogicChoiceEvent:
 			var group_button := _make_event_button(button_scene, event_resource, "Choice group",
-					"Adds a choice as the first row inside the selected choice's branch, starting a nested list.")
+					"Adds a choice as the first row inside the selected choice's branch, starting a nested list. With no choice selected, adds a Choice.")
 			group_button.button_up.connect(_add_event_button_pressed.bind(event_resource, false, true))
 			button.add_sibling(group_button)
 
@@ -945,8 +946,28 @@ func _add_event_button_pressed(event_resource:DialogicEvent, force_resource := f
 	resource.created_by_button = false
 
 	something_changed()
-	scroll_to_piece(at_index)
 	indent_events()
+	_reveal_block(%Timeline.get_child(at_index) as DialogicEventBlock)
+	scroll_to_piece(at_index)
+
+
+# A row added by a button lands where the writer can see it: every collapsed branch around it
+# expands and every folded group holding it or its branches unfolds.
+func _reveal_block(block: DialogicEventBlock) -> void:
+	var revealed := false
+	var current := block
+	while current:
+		if current.group_starter and current.group_starter.group_folded:
+			current.group_starter.group_folded = false
+			_mark_map_dirty(current.group_starter)
+			revealed = true
+		current = current.parent_block
+		if current and current.collapsed:
+			current.restore_collapsed(false)
+			_mark_map_dirty(current)
+			revealed = true
+	if revealed:
+		indent_events()
 #endregion
 
 
@@ -1284,12 +1305,14 @@ func _get_saved_blocks(entries: Variant, indexes_by_fingerprint: Dictionary) -> 
 ## parent_block that collapses the same kind of content: branches with branches, lines with lines.
 func collapse_content(block: DialogicEventBlock, value: bool, with_siblings := false) -> void:
 	block.restore_collapsed(value)
+	_mark_map_dirty(block)
 	if with_siblings:
 		for entry in %Timeline.get_children():
 			var other := entry as DialogicEventBlock
 			if other and other.parent_block == block.parent_block and other.can_collapse() \
 					and other.collapses_branch() == block.collapses_branch():
 				other.restore_collapsed(value)
+				_mark_map_dirty(other)
 	indent_events()
 
 
@@ -1297,11 +1320,13 @@ func collapse_content(block: DialogicEventBlock, value: bool, with_siblings := f
 ## starter shares its parent_block.
 func fold_group(block: DialogicEventBlock, folded: bool, with_siblings := false) -> void:
 	block.group_folded = folded
+	_mark_map_dirty(block)
 	if with_siblings:
 		for entry in %Timeline.get_children():
 			var other := entry as DialogicEventBlock
 			if other and other.is_group_starter() and other.parent_block == block.parent_block:
 				other.group_folded = folded
+				_mark_map_dirty(other)
 	indent_events()
 
 
@@ -1311,11 +1336,23 @@ func collapse_all(value: bool) -> void:
 		var block := entry as DialogicEventBlock
 		if block == null:
 			continue
-		if block.can_collapse():
+		# Expanding skips can_collapse(): it reads text_inline, measured by layout, so a block
+		# measured mid-change would otherwise stay collapsed.
+		if block.collapsed != value and (block.can_collapse() or not value):
 			block.restore_collapsed(value)
-		if block.is_group_starter():
+			_mark_map_dirty(block)
+		if block.is_group_starter() and block.group_folded != value:
 			block.group_folded = value
+			_mark_map_dirty(block)
 	indent_events()
+
+
+# A collapse or fold changes its header's marker on the minimap. Its hidden rows report their own
+# visibility change, but when a filter already hides them all none does, so the header is marked
+# here.
+func _mark_map_dirty(block: DialogicEventBlock) -> void:
+	if %TimelineArea.minimap:
+		%TimelineArea.minimap.mark_dirty(block)
 
 
 ## Links each run of grouping events (Choices) to its first event. A run continues while the
@@ -1784,8 +1821,11 @@ func _matches_filter(event: DialogicEvent) -> bool:
 var _fresh_block: DialogicEventBlock = null
 var _fresh_property := ""
 var _fresh_prefill := ""
-# First row _refit_chips() refits; -1 when none is queued.
+# Rows _refit_chips() refits, from _chip_refit_from (-1 when none is queued) up to but excluding
+# _chip_refit_to (_REFIT_TO_END runs to the last row).
 var _chip_refit_from := -1
+var _chip_refit_to := 0
+const _REFIT_TO_END := 1 << 62
 # The events indent_events() last laid out, in row order; see _refit_after_structural_change().
 var _indented_events: Array[DialogicEvent] = []
 
@@ -1865,36 +1905,55 @@ func _focus_text_end(field: DialogicVisualEditorFieldTextMultiline) -> void:
 # Refits the chips of block and every later row once this frame's edits are done: providers
 # describe a chip from its row and the rows before it (e.g. a beat names the last speaker).
 func _queue_chip_refit(block: DialogicEventBlock) -> void:
-	_queue_chip_refit_from(block.get_index())
+	_queue_chip_refit_rows(block.get_index(), _REFIT_TO_END)
 
 
-func _queue_chip_refit_from(index: int) -> void:
+func _queue_chip_refit_rows(from: int, to: int) -> void:
 	if _chip_refit_from < 0:
 		_refit_chips.call_deferred()
-		_chip_refit_from = index
+		_chip_refit_from = from
+		_chip_refit_to = to
 	else:
-		_chip_refit_from = mini(_chip_refit_from, index)
+		_chip_refit_from = mini(_chip_refit_from, from)
+		_chip_refit_to = maxi(_chip_refit_to, to)
 
 
-# An add, move, delete, paste or undo changes the rows above later chips (e.g. a Join that casts
-# who a camera frames), so their chips are refit from the first row that differs from the last
-# layout. Folds and filters keep the rows and refit nothing; loading builds chips fresh.
+# An add, move, delete, paste or undo changes the span between the rows shared with the last
+# layout (common prefix and suffix). That span is always refit. Later rows are refit too only when
+# an event entering or leaving the span affects chip context (e.g. a Join that casts who a camera
+# frames), so a plain line costs its own rows. Folds and filters keep the rows and refit nothing;
+# loading builds chips fresh.
 func _refit_after_structural_change(event_list: Array) -> void:
 	var events: Array[DialogicEvent] = []
 	for entry in event_list:
 		events.append(entry.resource)
 	if not _building_timeline:
-		var first := 0
 		var shared := mini(events.size(), _indented_events.size())
+		var first := 0
 		while first < shared and events[first] == _indented_events[first]:
 			first += 1
-		if first < events.size():
-			_queue_chip_refit_from(first)
+		var suffix := 0
+		while suffix < shared - first \
+				and events[-1 - suffix] == _indented_events[-1 - suffix]:
+			suffix += 1
+		var new_end := events.size() - suffix
+		var old_end := _indented_events.size() - suffix
+		var downstream := false
+		for index in range(first, new_end):
+			downstream = downstream or DialogicChipRegistry.affects_chip_context(events[index])
+		for index in range(first, old_end):
+			downstream = downstream or DialogicChipRegistry.affects_chip_context(_indented_events[index])
+		if downstream:
+			_queue_chip_refit_rows(first, _REFIT_TO_END)
+		elif first < new_end:
+			_queue_chip_refit_rows(first, new_end)
 	_indented_events = events
 
 
 func _refit_chips() -> void:
-	for index in range(maxi(_chip_refit_from, 0), %Timeline.get_child_count()):
+	if _chip_refit_from < 0:
+		return
+	for index in range(_chip_refit_from, mini(_chip_refit_to, %Timeline.get_child_count())):
 		var block := %Timeline.get_child(index) as DialogicEventBlock
 		if block:
 			block.refit_chips()

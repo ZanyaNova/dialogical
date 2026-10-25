@@ -20,7 +20,9 @@ func _get_events() -> Array:
 
 ## Overwrite to drop other indexers' events from the event cache, so this project's own
 ## events can claim their text syntax and palette slot (a game replacing Dialogic's Character
-## event with its own join/leave). Return the event script paths to remove.
+## event with its own join/leave). Return the event script paths to remove. Removal is a union
+## across indexers: a path any indexer returns is gone for all. A path no indexer lists, or the
+## EndBranch or Text event (which parsing needs), is an error.
 func _get_removed_events() -> Array[String]:
 	return []
 

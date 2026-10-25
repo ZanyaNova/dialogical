@@ -61,6 +61,13 @@ func get_field_problem(_event: DialogicEvent, _property: String) -> DialogicChip
 	return null
 
 
+## Whether event can change how chips on later rows describe themselves (e.g. a Join that casts
+## who a camera frames). An edit that adds, moves or removes only events where this is false
+## refits just the changed rows. Asked on every structural edit, so it should be cheap.
+func affects_chip_context(_event: DialogicEvent) -> bool:
+	return true
+
+
 ## The characters in the conversation at context's event, as identifiers, nearest first (e.g. the
 ## joined cast and earlier speakers). The speaker dropdown lists them above a separator.
 func get_cast_at(_context: DialogicChipContext) -> PackedStringArray:

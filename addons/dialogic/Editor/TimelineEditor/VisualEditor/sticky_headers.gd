@@ -63,6 +63,8 @@ var _rows: Array[Row] = []
 var _branch_rows: Dictionary[int, Row] = {}
 var _group_rows: Dictionary[int, Row] = {}
 var _change_count := 0
+# The stack height the background was last queued at; see refresh().
+var _drawn_stack_height := 0.0
 var _drop_line: ColorRect
 # A left press on a row part that is still a click: no drag yet, not released.
 var _press_armed := false
@@ -108,8 +110,11 @@ func refresh() -> void:
 		if is_equal_approx(stack_bottom, _timeline_area.global_position.y + get_stack_height()):
 			break
 	_update_previews(top_entry)
-	# The background depends only on the rows; a resize redraws it by itself.
-	if changed:
+	# The background spans the stack, which a new row set or a re-wrapped header (a resize, an
+	# edit) changes; a resize alone doesn't redraw this node.
+	var stack_height := get_stack_height()
+	if changed or stack_height != _drawn_stack_height:
+		_drawn_stack_height = stack_height
 		queue_redraw()
 
 
@@ -310,7 +315,8 @@ func _evict_cached_rows() -> void:
 			var row: Row = rows_by_id[id]
 			if row.container.visible:
 				continue
-			var deleted := row.header_copy != null and not is_instance_valid(row.branch) 					or row.bar_copy != null and not is_instance_valid(row.starter)
+			var deleted := row.header_copy != null and not is_instance_valid(row.branch) \
+					or row.bar_copy != null and not is_instance_valid(row.starter)
 			if deleted or _change_count - row.last_used > CACHE_CHANGES:
 				row.container.queue_free()
 				rows_by_id.erase(id)

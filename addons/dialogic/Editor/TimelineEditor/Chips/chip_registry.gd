@@ -102,6 +102,15 @@ static func get_field_problem(event: DialogicEvent, property: String) -> Dialogi
 	return null
 
 
+## Whether any provider says event affects later chips; false without providers. See
+## DialogicChipProvider.affects_chip_context().
+static func affects_chip_context(event: DialogicEvent) -> bool:
+	for provider in get_providers():
+		if provider.affects_chip_context(event):
+			return true
+	return false
+
+
 ## The characters in the conversation at context's event, as identifiers: every provider's cast
 ## there, or without providers the speakers of earlier text lines; see DialogicChipProvider.get_cast_at().
 static func get_cast_at(context: DialogicChipContext) -> PackedStringArray:

@@ -51,7 +51,8 @@ class Bar:
 ## What the map draws for one event, measured from its block once and kept until that block
 ## reports a change. Keyed by the event, not the block, so it outlives the block.
 class Descriptor:
-	## Last measured block height, in timeline pixels; 0 while hidden.
+	## Last measured block height, in timeline pixels. A hidden block keeps its last size;
+	## get_offsets() gives it no room.
 	var height := 0.0
 	var visible := true
 	var indent := 0
@@ -184,7 +185,8 @@ static func stitch_bars(rows: Array[Descriptor], offsets: PackedFloat32Array, fi
 	return bars
 
 
-## Every bar of timeline, measured afresh; the map itself only re-measures what changed.
+## Every bar of timeline, measured afresh; the map itself only re-measures what changed. The probe
+## compares the map's bars against it, as the oracle that the cached descriptors are fresh.
 static func build_bars(timeline: Container, map_width: float, map_scale: float) -> Array[Bar]:
 	var rows: Array[Descriptor] = []
 	for child in timeline.get_children():
@@ -221,7 +223,7 @@ func _watch_entry(node: Node) -> void:
 	var entry := node as DialogicTimelineEntry
 	if entry == null:
 		return
-	var mark := _mark_dirty.bind(entry)
+	var mark := mark_dirty.bind(entry)
 	if entry.sort_children.is_connected(mark):
 		return
 	entry.sort_children.connect(mark)
@@ -231,7 +233,10 @@ func _watch_entry(node: Node) -> void:
 		block.content_changed.connect(mark)
 
 
-func _mark_dirty(entry: DialogicTimelineEntry) -> void:
+## Re-measures entry and the headers whose markers it changes on the next draw. The visual editor
+## also calls it on a collapse or fold: when a filter already hides every row it hides, no row
+## reports a change, yet the header's marker does.
+func mark_dirty(entry: DialogicTimelineEntry) -> void:
 	_dirty_entries[entry.get_instance_id()] = entry
 	# A collapse or fold changes its header's marker as well as the visibility of what it hides.
 	var headers: Array[DialogicEventBlock] = [entry.parent_block]
@@ -253,8 +258,8 @@ func _check_separation() -> void:
 		_invalidate_order()
 
 
-## Brings the descriptors up to date: re-measures only what reported a change. A new order
-## re-sums the offsets; a single row's new height shifts the offsets below it.
+## Brings the descriptors up to date: re-measures only what reported a change, then re-sums the
+## offsets once if anything was measured, O(rows) however many rows changed.
 func _flush() -> void:
 	if _order_dirty:
 		_order_dirty = false
@@ -262,8 +267,10 @@ func _flush() -> void:
 		var descriptors: Dictionary[DialogicEvent, Descriptor] = {}
 		_order.clear()
 		for child in _timeline.get_children():
+			# _order's index is the child's index; the timeline only ever holds entries.
 			var entry := child as DialogicTimelineEntry
 			if entry == null or entry.resource == null:
+				push_error("[Dialogic] Timeline child '%s' isn't an event entry with a resource; the minimap's rows no longer match the timeline's." % child.name)
 				continue
 			var descriptor: Descriptor = _descriptors.get(entry.resource)
 			if descriptor == null or _dirty_entries.has(entry.get_instance_id()):
@@ -274,23 +281,17 @@ func _flush() -> void:
 		_offsets = get_offsets(_order, _separation)
 		_dirty_entries.clear()
 		return
+	var measured := false
 	for entry: DialogicTimelineEntry in _dirty_entries.values():
 		if not is_instance_valid(entry) or entry.resource == null or entry.get_parent() != _timeline:
 			continue
-		var index := entry.get_index()
-		var old: Descriptor = _descriptors.get(entry.resource)
 		var fresh := measure(entry, _timeline)
 		_descriptors[entry.resource] = fresh
-		_order[index] = fresh
-		var shift := _get_room(fresh) - _get_room(old)
-		if shift != 0.0:
-			for i in range(index + 1, _offsets.size()):
-				_offsets[i] += shift
+		_order[entry.get_index()] = fresh
+		measured = true
+	if measured:
+		_offsets = get_offsets(_order, _separation)
 	_dirty_entries.clear()
-
-
-func _get_room(row: Descriptor) -> float:
-	return row.height + _separation if row != null and row.visible else 0.0
 
 
 ## Only the rows within the map's visible range, found by bisecting the offsets.
