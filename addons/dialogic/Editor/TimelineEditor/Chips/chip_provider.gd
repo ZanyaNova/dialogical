@@ -45,3 +45,9 @@ func get_new_event_prefill(_event: DialogicEvent, _context: DialogicChipContext)
 ## same undo step as the chip.
 func get_events_before(_shortcode: String, _context: DialogicChipContext) -> Array[DialogicEvent]:
 	return []
+
+
+## Toolbar buttons the timeline editor shows beside Play, in both editor modes (e.g. refreshing
+## previews). Asked once, when the editor registers.
+func get_timeline_actions() -> Array[DialogicTimelineAction]:
+	return []

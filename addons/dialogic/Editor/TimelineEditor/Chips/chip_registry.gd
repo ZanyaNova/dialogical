@@ -83,6 +83,14 @@ static func get_chip_property(event: DialogicEvent) -> String:
 	return ""
 
 
+## Every provider's timeline actions, in provider order; see DialogicChipProvider.get_timeline_actions().
+static func get_timeline_actions() -> Array[DialogicTimelineAction]:
+	var actions: Array[DialogicTimelineAction] = []
+	for provider in get_providers():
+		actions.append_array(provider.get_timeline_actions())
+	return actions
+
+
 # The command of shortcode when it is exactly one claimed shortcode; empty otherwise.
 static func _get_command(shortcode: String) -> String:
 	var found := shortcode_regex.search(shortcode)

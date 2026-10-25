@@ -14,6 +14,8 @@ var play_timeline_button: Button = null
 var mode_bar: DialogicTimelineModeBar = null
 ## Switches between the visual and text editors, in the toolbar right of play_timeline_button.
 var mode_switch: DialogicTimelineModeSwitch = null
+## One toolbar button per DialogicChipRegistry.get_timeline_actions(), beside play_timeline_button.
+var timeline_action_buttons: Array[Button] = []
 
 
 ## Overwrite. Register to the editor manager in here.
@@ -52,6 +54,7 @@ func _register() -> void:
 	# Like the title, the switch shows only beside this editor.
 	visibility_changed.connect(func() -> void: mode_switch.visible = visible)
 	mode_switch.visible = visible
+	_add_timeline_action_buttons()
 
 	#play_timeline_button.tooltip_text = "Play the current timeline (CTRL+F5)"
 	#if OS.get_name() == "macOS":
@@ -64,7 +67,6 @@ func _register() -> void:
 	_show_editor_mode()
 
 	$NoTimelineScreen.show()
-	play_timeline_button.disabled = true
 	_update_title()
 
 
@@ -86,7 +88,6 @@ func _open_resource(resource:Resource) -> void:
 		EditorMode.TEXT:
 			%TextEditor.load_timeline(current_resource)
 	$NoTimelineScreen.hide()
-	play_timeline_button.disabled = false
 	_update_title()
 
 
@@ -176,12 +177,32 @@ func _show_editor_mode() -> void:
 
 
 ## The title shows only beside this editor, like the toolbar buttons, and marks unsaved changes.
+## Play and the timeline actions need an open timeline.
 func _update_title() -> void:
+	play_timeline_button.disabled = current_resource == null
+	for button in timeline_action_buttons:
+		button.visible = visible
+		button.disabled = current_resource == null
 	timeline_title.visible = visible and current_resource != null
 	if current_resource == null:
 		return
 	var unsaved := current_resource_state == ResourceStates.UNSAVED
 	timeline_title.text = current_resource.get_identifier() + ("(*)" if unsaved else "")
+
+
+func _add_timeline_action_buttons() -> void:
+	for action in DialogicChipRegistry.get_timeline_actions():
+		var button: Button = editors_manager.add_button(action.icon, action.label, action.tooltip, self)
+		button.pressed.connect(_run_timeline_action.bind(action))
+		timeline_action_buttons.append(button)
+
+
+## Saves first, so the action reads what the writer sees.
+func _run_timeline_action(action: DialogicTimelineAction) -> void:
+	if current_resource == null:
+		return
+	_save()
+	await action.run.call(current_resource)
 
 
 func _on_resource_unsaved() -> void:
@@ -287,7 +308,6 @@ func _clear() -> void:
 		EditorMode.TEXT:
 			%TextEditor.clear_timeline()
 	$NoTimelineScreen.show()
-	play_timeline_button.disabled = true
 	_update_title()
 
 
