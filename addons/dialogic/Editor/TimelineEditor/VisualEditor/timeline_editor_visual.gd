@@ -167,6 +167,7 @@ func load_timeline(resource:DialogicTimeline) -> void:
 	# A newer load_timeline() or cancel_loading() call during an await below takes over; this one stops.
 	_load_generation += 1
 	var generation := _load_generation
+	_building_timeline = false
 	timeline_editor.set_progress(1)
 	_fold_state = {}
 	_indented_events.clear()

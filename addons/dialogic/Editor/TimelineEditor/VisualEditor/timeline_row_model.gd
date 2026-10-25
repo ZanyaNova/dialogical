@@ -109,8 +109,8 @@ class Row:
 		return collapses_branch() or not is_end() and DialogicTimelineRowModel.get_event_fields(event) \
 				.shows_content(event, text_inline, is_group_starter())
 
-	## Height the row takes in the timeline: its block's when built, else predicted, else
-	## DialogicRowMetrics.ESTIMATED_ROW_HEIGHT; 0 hidden.
+	## Height the row takes in the timeline: its block's when built, else kept_height, else
+	## predicted, else DialogicRowMetrics.ESTIMATED_ROW_HEIGHT; 0 hidden.
 	func get_height() -> float:
 		if not is_shown():
 			return 0.0
