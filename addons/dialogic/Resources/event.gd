@@ -592,7 +592,8 @@ func add_body_edit(variable:String, editor_type := ValueType.LABEL, extra_info:=
 
 ## A field in the group bar of a run of this event (see [enum Location]); only for events with
 ## [member wants_to_group]. Stored on the event, so the run's first event holds the group's value.
-func add_group_edit(variable:String, editor_type := ValueType.SINGLELINE_TEXT, extra_info:= {}) -> void:
+## extra_info "read_only" shows the value without editing it (edit it in a body field).
+func add_group_edit(variable:String, editor_type := ValueType.SINGLELINE_TEXT, extra_info:= {}, condition:= "") -> void:
 	editor_list.append({
 		"name" 			: variable,
 		"type" 			: typeof(get(variable)),
@@ -602,7 +603,7 @@ func add_group_edit(variable:String, editor_type := ValueType.SINGLELINE_TEXT, e
 		"display_info" 	: extra_info,
 		"left_text" 	: extra_info.get('left_text', ''),
 		"right_text" 	: extra_info.get('right_text', ''),
-		"condition" 	: "",
+		"condition" 	: condition,
 		})
 
 

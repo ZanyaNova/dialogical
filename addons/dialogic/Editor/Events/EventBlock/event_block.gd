@@ -303,6 +303,8 @@ func update_group_bar() -> void:
 	%GroupBar.visible = is_group_starter()
 	%PanelIndent.visible = not is_group_folded()
 	update_contain_ui()
+	if _has_group_starter_only_fields():
+		recalculate_field_visibility()
 	if not is_group_starter():
 		return
 	var summaries := PackedStringArray()
@@ -313,6 +315,10 @@ func update_group_bar() -> void:
 	if %GroupBar.get_fields().get_child_count() > 0:
 		count_text = "· %d" % group_members.size()
 	%GroupBar.refresh(resource.event_color, count_text, group_folded, summaries)
+
+
+func _has_group_starter_only_fields() -> bool:
+	return field_list.any(func(field: Dictionary) -> bool: return field.get("group_starter_only", false))
 
 
 ## Global x where the row's visible content starts (its icon) and ends (its rightmost visible
@@ -477,7 +483,8 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		var in_body: bool = p.location == DialogicEvent.Location.BODY
 		var shows_inline: bool = in_body and display_info.get('inline_when_fits', false)
 		var is_content: bool = in_body and (shows_inline or display_info.get('content', false))
-		field_list.append({'node':null, 'location':p.location, 'inline_when_fits':shows_inline, 'content':is_content})
+		field_list.append({'node':null, 'location':p.location, 'inline_when_fits':shows_inline, 'content':is_content,
+				'read_only':display_info.get('read_only', false), 'group_starter_only':display_info.get('group_starter_only', false)})
 		if p.has('condition'):
 			field_list[-1]['condition'] = p.condition
 		if is_content:
@@ -558,6 +565,11 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			# Plain text in the pill, editable in place.
 			if editor_node is LineEdit:
 				(editor_node as LineEdit).flat = true
+			# Shown only: a body field edits it, and set_property() refreshes this copy.
+			if field_list[-1].read_only:
+				if editor_node is TextEdit:
+					(editor_node as Node as TextEdit).editable = false
+				editor_node.mouse_filter = MOUSE_FILTER_IGNORE
 		# What sits in location: the field, or the holder of the line's body editor.
 		var placed: Control = editor_node
 		if field_list[-1].inline_when_fits and editor_node is TextEdit:
@@ -593,9 +605,11 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 
 			editor_node.tooltip_text = p.display_info.get('tooltip', '')
 
-			# Apply autofocus; an inline-when-fits field focuses through _focus_text() instead.
+			# Apply autofocus; an inline-when-fits field focuses through _focus_text() instead. A
+			# field its condition hides holds no value, and focusing it would clear the property.
 			if resource.created_by_button and p.display_info.get('autofocus', false) \
-					and not field_list[-1].inline_when_fits:
+					and not field_list[-1].inline_when_fits \
+					and (p.get('condition', '').is_empty() or _evaluate_visibility_condition(p)):
 				editor_node.call_deferred('take_autofocus')
 
 		### --------------------------------------------------------------------
@@ -664,6 +678,8 @@ func recalculate_field_visibility() -> void:
 		# Shown in the header instead, so it neither shows here nor counts as body content.
 		if p.get("inline_when_fits", false) and text_inline:
 			enabled = false
+		elif p.get("group_starter_only", false) and not is_group_starter():
+			enabled = false
 		elif p.has("condition") and not p.condition.is_empty():
 			enabled = _evaluate_visibility_condition(p)
 			if enabled and p.node != null and p.node.visible == false and p.has("property"):
@@ -686,6 +702,9 @@ func recalculate_field_visibility() -> void:
 
 func set_property(property_name:String, value:Variant) -> void:
 	resource.set(property_name, value)
+	for field in field_list:
+		if field.get("read_only", false) and field.get("property", "") == property_name and field.node:
+			field.node._set_value(value)
 	content_changed.emit()
 	if not get_field_node(property_name) is DialogicVisualEditorFieldTextMultiline:
 		chip_context_changed.emit()
@@ -708,7 +727,7 @@ func _evaluate_visibility_condition(p: Dictionary) -> bool:
 
 func get_field_node(property_name:String) -> Node:
 	for i in field_list:
-		if i.get("property", "") == property_name:
+		if i.get("property", "") == property_name and not i.get("read_only", false):
 			return i.node
 	return null
 
@@ -818,6 +837,8 @@ func _apply_header_justify() -> void:
 const DEFAULT_INDICATOR := "•"
 ## Opacity of the glyphs, so they never compete with the bubble.
 const INDICATOR_OPACITY := 0.45
+## A glyph whose field has a problem: the chips' maroon, lightened, since it multiplies the glyph.
+const PROBLEM_GLYPH_COLOR := Color(0.67, 0.3, 0.3)
 ## Longest value a glyph's tooltip shows before it truncates.
 const INDICATOR_VALUE_MAX_LENGTH := 60
 ## Opacity of the event-colored tint behind the open panel, and of its edge.
@@ -831,6 +852,7 @@ class _Indicator:
 	var default_value: Variant
 	var condition: String
 	var options: Array
+	var group_starter_only: bool
 	var glyph: Label
 
 
@@ -876,20 +898,17 @@ func is_body_shown() -> bool:
 	return %Body.visible or %PropertiesPanel.visible
 
 
-## The button goes on the side away from the bubble: after the left-justified fields when a header
-## bubble (a choice's text) hugs the right, else at the row's far end past the chevron, as a line
-## spans the row. The glyphs sit on the button's inner side.
+## The button ends the row's left-justified header fields, before a header bubble that hugs the
+## right (a choice's text) and before a line's text, so it stays clear of the bubble on every
+## event. The glyphs follow it.
 func _place_properties_controls() -> void:
 	var controls: Control = %PropertiesControls
-	var beside_left := _header_dialogue_field != null and _hugs_right()
-	var target: Control = %HeaderContent if beside_left else %Header
-	if controls.get_parent() == target:
-		target.move_child(controls, -1)
-	else:
-		controls.reparent(target, false)
-	if beside_left:
-		target.move_child(controls, _header_dialogue_field.get_index())
-	controls.move_child(%PropertiesButton, 0 if beside_left else -1)
+	if controls.get_parent() != %HeaderContent:
+		controls.reparent(%HeaderContent, false)
+	%HeaderContent.move_child(controls, -1)
+	if _header_dialogue_field != null and _hugs_right():
+		%HeaderContent.move_child(controls, _header_dialogue_field.get_index())
+	controls.move_child(%PropertiesButton, 0)
 
 
 ## Attached to the row: tinted in the event's color with an edge down its left, under the icon.
@@ -937,13 +956,19 @@ func _add_indicator(p: Dictionary, shortcode_defaults: Dictionary) -> void:
 		indicator.label_text = p.name.capitalize()
 	indicator.condition = p.get("condition", "")
 	indicator.options = display_info.get("options", [])
+	indicator.group_starter_only = display_info.get("group_starter_only", false)
 	indicator.glyph = Label.new()
 	indicator.glyph.text = display_info.get("indicator", DEFAULT_INDICATOR)
 	indicator.glyph.modulate.a = INDICATOR_OPACITY
 	indicator.glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	# Labels ignore the mouse by default, which would drop their tooltips.
 	indicator.glyph.mouse_filter = MOUSE_FILTER_PASS
-	%Indicators.add_child(indicator.glyph)
+	# A leading marker (display_info "indicator_leads", a line's voice) starts the header instead.
+	if display_info.get("indicator_leads", false):
+		%HeaderContent.add_child(indicator.glyph)
+		%HeaderContent.move_child(indicator.glyph, 0)
+	else:
+		%Indicators.add_child(indicator.glyph)
 	_indicators.append(indicator)
 
 
@@ -953,10 +978,19 @@ func _update_indicators() -> void:
 		# A default the script can't report counts as an empty value ("", 0, false, {}).
 		var differs: bool = (true if value else false) if indicator.default_value == null 				else not _same_value(value, indicator.default_value)
 		var shown := differs and (indicator.condition.is_empty()
-				or _evaluate_visibility_condition({"condition": indicator.condition, "property": indicator.property}))
+				or _evaluate_visibility_condition({"condition": indicator.condition, "property": indicator.property})) \
+				and (not indicator.group_starter_only or is_group_starter())
 		indicator.glyph.visible = shown
-		if shown:
-			indicator.glyph.tooltip_text = "%s: %s" % [indicator.label_text, _describe_value(indicator, value)]
+		if not shown:
+			continue
+		indicator.glyph.tooltip_text = "%s: %s" % [indicator.label_text, _describe_value(indicator, value)]
+		# A provider's problem with the field (a stale voice) tints its glyph, in full, and explains.
+		var problem := DialogicChipRegistry.get_field_problem(resource, indicator.property)
+		# modulate, not font_color: an emoji glyph ignores its font color.
+		indicator.glyph.modulate = Color(1, 1, 1, INDICATOR_OPACITY)
+		if problem and not problem.problem.is_empty():
+			indicator.glyph.modulate = PROBLEM_GLYPH_COLOR
+			indicator.glyph.tooltip_text += "\n" + problem.problem
 
 
 ## Numbers compare by value, so a shortcode default of 0 matches a float 0.0; anything else must
@@ -1148,7 +1182,12 @@ func _layout_body_text() -> void:
 			+ field.get_theme_constant("caret_width") + TEXT_EDIT_WRAP_OFFSET + BODY_TEXT_SLACK * DialogicUtil.get_editor_scale()
 	var width := minf(longest + padding, minf(room, _get_line_max_width()))
 	field.size.x = width
-	field.position = Vector2(_body_text_holder.size.x - width if hug else 0.0, 0.0)
+	# Hugging, it ends where the header slot does, before the chevron, as a line in the header
+	# does; so it meets the speaker with no gap and never covers the chevron.
+	var right := _body_text_holder.size.x
+	if hug and _inline_slot:
+		right = clampf(_inline_slot.get_global_rect().end.x - _body_text_holder.global_position.x, width, right)
+	field.position = Vector2(right - width if hug else 0.0, 0.0)
 	# Its height fits the wrapped text only once its width is set.
 	field.size.y = field.get_combined_minimum_size().y
 	_body_text_holder.custom_minimum_size.y = field.size.y

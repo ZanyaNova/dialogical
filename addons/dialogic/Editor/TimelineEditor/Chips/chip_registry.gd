@@ -84,6 +84,33 @@ static func get_chip_property(event: DialogicEvent) -> String:
 	return ""
 
 
+## The first problem a provider reports with event's property; see DialogicChipProvider.get_field_problem().
+static func get_field_problem(event: DialogicEvent, property: String) -> DialogicChipInfo:
+	for provider in get_providers():
+		var info := provider.get_field_problem(event, property)
+		if info and not info.problem.is_empty():
+			return info
+	return null
+
+
+## The characters in the conversation at context's event, as identifiers: every provider's cast
+## there, or without providers the speakers of earlier text lines; see DialogicChipProvider.get_cast_at().
+static func get_cast_at(context: DialogicChipContext) -> PackedStringArray:
+	var cast := PackedStringArray()
+	if has_providers():
+		for provider in get_providers():
+			for identifier in provider.get_cast_at(context):
+				if not identifier in cast:
+					cast.append(identifier)
+		return cast
+	var end := context.event_index if context.event_index >= 0 else context.events.size()
+	for i in range(mini(end, context.events.size()) - 1, -1, -1):
+		var text := context.events[i] as DialogicTextEvent
+		if text and not text.character_identifier.is_empty() and not text.character_identifier in cast:
+			cast.append(text.character_identifier)
+	return cast
+
+
 ## Every provider's timeline actions, in provider order; see DialogicChipProvider.get_timeline_actions().
 static func get_timeline_actions() -> Array[DialogicTimelineAction]:
 	var actions: Array[DialogicTimelineAction] = []

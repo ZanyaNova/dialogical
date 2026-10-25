@@ -581,6 +581,7 @@ func build_event_editor() -> void:
 			'suggestions_func' 	: get_character_suggestions,
 			'display_func'		: DialogicUtil.get_character_label,
 			'character'			: true,
+			'autofocus'			: true,
 			'placeholder' 		: '(No one)'}, 'do_any_characters_exist()')
 	add_header_edit('portrait', ValueType.DYNAMIC_OPTIONS,
 			{'suggestions_func' : get_portrait_suggestions,
@@ -594,8 +595,9 @@ func build_event_editor() -> void:
 				{'label': 'Thinks', 'value': BubbleStyle.THOUGHT},
 				{'label': 'Yells', 'value': BubbleStyle.YELL},
 			]})
-	add_body_edit('text', ValueType.MULTILINE_TEXT, {'autofocus':true, 'inline_when_fits':true, 'dialogue':true})
-	add_body_edit('voice', ValueType.SINGLELINE_TEXT, {'left_text':'Voice:', 'indicator':'🔊',
+	# A new line focuses its speaker, so typing filters the characters; with none, its text.
+	add_body_edit('text', ValueType.MULTILINE_TEXT, {'autofocus':not do_any_characters_exist(), 'inline_when_fits':true, 'dialogue':true})
+	add_body_edit('voice', ValueType.SINGLELINE_TEXT, {'left_text':'Voice:', 'indicator':'🔊', 'indicator_leads':true,
 			'placeholder':'(Unvoiced)'}, '!voice.is_empty()')
 
 

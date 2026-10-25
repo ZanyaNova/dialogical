@@ -52,3 +52,16 @@ func get_events_before(_shortcode: String, _context: DialogicChipContext) -> Arr
 ## previews, playing from the selected event). Asked once, when the editor registers.
 func get_timeline_actions() -> Array[DialogicTimelineAction]:
 	return []
+
+
+## A problem with event's property, shown on that field's glyph in the visual editor (a stale voice
+## draws its 🔊 maroon); null or an empty problem when there is none. Asked on every change of the
+## event, so it should be cheap.
+func get_field_problem(_event: DialogicEvent, _property: String) -> DialogicChipInfo:
+	return null
+
+
+## The characters in the conversation at context's event, as identifiers, nearest first (e.g. the
+## joined cast and earlier speakers). The speaker dropdown lists them above a separator.
+func get_cast_at(_context: DialogicChipContext) -> PackedStringArray:
+	return PackedStringArray()

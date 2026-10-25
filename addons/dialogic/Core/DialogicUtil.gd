@@ -769,6 +769,10 @@ static func get_character_label(identifier: String) -> String:
 	return character.display_name
 
 
+## Key of a suggestion that draws as a separator line (its 'separator' is true), never picked.
+const SUGGESTION_SEPARATOR := "────────"
+
+
 static func get_character_suggestions(search_text:String, current_value:DialogicCharacter = null, allow_none := true, allow_all:= false, editor_node:Node = null) -> Dictionary:
 	var suggestions := {}
 
@@ -781,22 +785,16 @@ static func get_character_suggestions(search_text:String, current_value:Dialogic
 	if allow_all:
 		suggestions['ALL'] = {'value':'--All--', 'tooltip':'All currently joined characters leave', 'editor_icon':["GuiEllipsis", "EditorIcons"]}
 
-	# Get characters in the current timeline and place them at the top of suggestions.
-	if editor_node:
-		var recent_characters := []
-		var timeline_node := editor_node.get_parent().find_parent("Timeline") as DialogicEditor
-		for event_node in timeline_node.find_child("Timeline").get_children():
-			if event_node == editor_node:
-				break
-			if event_node.resource is DialogicCharacterEvent or event_node.resource is DialogicTextEvent:
-				recent_characters.append(event_node.resource.character)
-
-		recent_characters.reverse()
-		for character in recent_characters:
-			if character:
-				_add_character_suggestion(suggestions, character.get_character_name(), character.resource_path)
-
+	# The characters already in the conversation come first, above a separator.
 	var character_directory := DialogicResourceUtil.get_character_directory()
+	if editor_node is DialogicEventBlock:
+		var listed := suggestions.size()
+		for identifier in DialogicChipRegistry.get_cast_at((editor_node as DialogicEventBlock).get_chip_context()):
+			if character_directory.has(identifier):
+				_add_character_suggestion(suggestions, identifier, character_directory[identifier])
+		if suggestions.size() > listed:
+			suggestions[SUGGESTION_SEPARATOR] = {'value': '', 'separator': true}
+
 	for resource in character_directory.keys():
 		_add_character_suggestion(suggestions, resource, character_directory[resource])
 

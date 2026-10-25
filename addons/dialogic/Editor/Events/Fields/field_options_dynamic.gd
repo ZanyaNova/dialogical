@@ -213,6 +213,13 @@ func _on_Search_text_changed(new_text:String, just_update:bool = false) -> void:
 		idx += 1
 
 	for element in suggestions:
+		# A separator line (DialogicUtil.SUGGESTION_SEPARATOR), shown only between listed rows.
+		if suggestions[element].get('separator', false):
+			if idx > 0:
+				%Suggestions.add_item(element, null, false)
+				%Suggestions.set_item_disabled(idx, true)
+				idx += 1
+			continue
 		if new_text.is_empty() or new_text.to_lower() in element.to_lower() or new_text.to_lower() in str(suggestions[element].value).to_lower() or new_text.to_lower() in suggestions[element].get('tooltip', '').to_lower():
 			var curr_line_length: int = 0
 			curr_line_length = int(get_theme_font('font', 'Label').get_string_size(
@@ -233,6 +240,10 @@ func _on_Search_text_changed(new_text:String, just_update:bool = false) -> void:
 			%Suggestions.set_item_disabled(idx, suggestions[element].get("disabled", false))
 			%Suggestions.set_item_metadata(idx, suggestions[element].value)
 			idx += 1
+
+	if idx > 0 and not %Suggestions.is_item_selectable(idx - 1):
+		%Suggestions.remove_item(idx - 1)
+		idx -= 1
 
 	if not %Suggestions.visible:
 		%Suggestions.show()
@@ -316,10 +327,11 @@ func _on_search_gui_input(event: InputEvent) -> void:
 		if !%Suggestions.visible:
 			_on_Search_text_changed('', true)
 			current_selected = -1
-		if event.keycode == KEY_DOWN:
-			current_selected = wrapi(current_selected+1, 0, %Suggestions.item_count)
-		if event.keycode == KEY_UP:
-			current_selected = wrapi(current_selected-1, 0, %Suggestions.item_count)
+		var step := 1 if event.keycode == KEY_DOWN else -1
+		current_selected = wrapi(current_selected + step, 0, %Suggestions.item_count)
+		# Separators can't be picked; step past them.
+		if not %Suggestions.is_item_selectable(current_selected):
+			current_selected = wrapi(current_selected + step, 0, %Suggestions.item_count)
 		%Suggestions.select(current_selected)
 		%Suggestions.ensure_current_is_visible()
 
