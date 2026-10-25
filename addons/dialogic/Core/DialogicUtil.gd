@@ -55,6 +55,12 @@ static func get_event_icon_tint(event: DialogicEvent, tint: Color) -> Color:
 	return Color.WHITE if normalized and normalized.colored else tint
 
 
+## The visual editor's one collapse chevron, pointing down while open, right while collapsed.
+## themed is any Control in the editor tree, for the editor theme's icons.
+static func get_chevron_icon(themed: Control, collapsed: bool) -> Texture2D:
+	return themed.get_theme_icon("CodeFoldedRightArrow" if collapsed else "CodeFoldDownArrow", "EditorIcons")
+
+
 ## Makes button a quiet "+ icon" button that adds event's kind: its icon at the timeline's icon
 ## size, with a hover background in the event's color.
 static func style_add_event_button(button: DialogicFlatButton, event: DialogicEvent) -> void:

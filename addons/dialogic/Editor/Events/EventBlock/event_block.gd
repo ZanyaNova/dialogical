@@ -26,16 +26,21 @@ var end_node: DialogicBranchEndBlock = null:
 		return end_node
 	set(node):
 		end_node = node
-		%ToggleChildrenVisibilityButton.visible = true if end_node else false
+		_update_collapse_button()
 
 
 ## FLAGS
-# Whether the body is visible
+# Whether the body is visible. For a block whose body is its content, the inverse of collapsed.
 var expanded := true
 var body_was_build := false
 var has_any_enabled_body_content := false
-# Whether contained events (e.g. in choices) are visible
+## Whether this block's content is collapsed: its contained events (a choice's or condition's
+## branch), or a content body, which a line slims to a one-line preview. The chevron toggles it.
 var collapsed := false
+## Whether the body is this block's content rather than its properties: it holds a line
+## (inline_when_fits) or a field whose display_info has "content". The chevron then shows and hides
+## the body, and the body toggle stays hidden.
+var body_is_content := false
 ## Whether the body edit marked inline_when_fits (a text event's line) shows in the header,
 ## because it fits there. Otherwise it is in the body, previewed in the header while collapsed.
 var text_inline := false
@@ -60,6 +65,8 @@ var chip_context_source: Callable
 var _body_text_holder: Control = null
 # The header's dialogue field (a choice's text), which right-justifies like a line.
 var _header_dialogue_field: Control = null
+# Takes the header's free room before the chevron; see add_header_filler().
+var _header_filler: Control = null
 
 ## GROUPING (events with wants_to_group, e.g. Choices). Written by indent_events().
 ## The first event of this event's run, or null if it doesn't group.
@@ -113,11 +120,11 @@ func initialize_ui() -> void:
 	%Warning.size = Vector2(16 * _scale, 16 * _scale)
 	%Warning.position = Vector2(-5 * _scale, -10 * _scale)
 
-	# Expand Button
-	%ToggleBodyVisibilityButton.icon = get_theme_icon("CodeFoldedRightArrow", "EditorIcons")
+	# Properties Button: not a chevron, so it never reads as the collapse control.
+	%ToggleBodyVisibilityButton.icon = get_theme_icon("Tools", "EditorIcons")
 	# Both toggles belong to this event, so their hover background takes its color.
 	(%ToggleBodyVisibilityButton as DialogicFlatButton).tint = resource.event_color
-	(%ToggleChildrenVisibilityButton as DialogicFlatButton).tint = resource.event_color
+	(%CollapseButton as DialogicFlatButton).tint = resource.event_color
 
 	# Icon Panel
 	%IconPanel.tooltip_text = resource.event_name
@@ -138,9 +145,9 @@ func initialize_ui() -> void:
 	%Header.add_theme_constant_override("custom_constants/separation", 5 * _scale)
 
 	# Collapse Button
-	%ToggleChildrenVisibilityButton.toggled.connect(_on_collapse_toggled)
-	%ToggleChildrenVisibilityButton.icon = get_theme_icon("ExpandTree", "EditorIcons")
-	%ToggleChildrenVisibilityButton.hide()
+	%CollapseButton.toggled.connect(_on_collapse_toggled)
+	%CollapseButton.icon = DialogicUtil.get_chevron_icon(self, false)
+	%CollapseButton.hide()
 
 	%GroupBar.settings = settings
 	%GroupBar.fold_toggled.connect(_on_group_fold_toggled)
@@ -273,8 +280,11 @@ func is_group_selected() -> bool:
 	return group_members.all(func(member: DialogicEventBlock) -> bool: return member.selected)
 
 
+## Over the pill, or anywhere on a folded bar, which stands in for the group. An open bar's free
+## room past the pill belongs to the row.
 func is_group_bar_hovered() -> bool:
-	return %GroupBar.visible and %GroupBar.get_global_rect().has_point(get_global_mouse_position())
+	var rect: Rect2 = %GroupBar.get_global_rect() if group_folded else %GroupBar.get_pill().get_global_rect()
+	return %GroupBar.visible and rect.has_point(get_global_mouse_position())
 
 
 ## Shows the group bar on a starter and hides this event's own panel while the run is folded.
@@ -336,10 +346,28 @@ func set_indent(indent: int) -> void:
 
 
 func post_indent_update() -> void:
-	# A sticky copy has no end node of its own; it shows the button while its block has one.
-	var has_contents: bool = end_node and contained_events or mirror_of and mirror_of.end_node
-	%ToggleChildrenVisibilityButton.visible = has_contents
+	_update_collapse_button()
 	update_contain_ui()
+
+
+## Whether the chevron has anything to collapse: contained events, or a content body that shows
+## (a line in the header has nothing to slim).
+func can_collapse() -> bool:
+	return end_node != null and not contained_events.is_empty() \
+			or body_is_content and has_any_enabled_body_content
+
+
+func _update_collapse_button() -> void:
+	# A sticky copy has no end node of its own; it shows the button while its block has one.
+	%CollapseButton.visible = can_collapse() or mirror_of != null and mirror_of.end_node != null
+
+
+## Ends the row with the chevron: it takes the free room unless a field already does, since
+## expanding beside that field would split the room with it.
+func _place_collapse_button() -> void:
+	var field_expands := _inline_slot != null or _header_filler != null \
+			or _header_dialogue_field != null and _hugs_right()
+	%CollapseButton.size_flags_horizontal = SIZE_SHRINK_END if field_expands else SIZE_EXPAND | SIZE_SHRINK_END
 
 
 func update_contain_ui():
@@ -424,6 +452,8 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			field_list[-1]['condition'] = p.condition
 		var shows_inline: bool = p.location == 1 and p.get('display_info', {}).get('inline_when_fits', false)
 		field_list[-1]['inline_when_fits'] = shows_inline
+		if p.location == DialogicEvent.Location.BODY and (shows_inline or p.get('display_info', {}).get('content', false)):
+			body_is_content = true
 		if shows_inline and build_header and mirror_of == null:
 			_create_inline_text(p)
 
@@ -580,6 +610,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 
 	update_contain_ui()
 	_apply_header_justify()
+	_place_collapse_button()
 
 	recalculate_field_visibility()
 
@@ -616,7 +647,8 @@ func recalculate_field_visibility() -> void:
 			else:
 				if p.node != null:
 					p.node.hide()
-	%ToggleBodyVisibilityButton.visible = has_any_enabled_body_content
+	%ToggleBodyVisibilityButton.visible = has_any_enabled_body_content and not body_is_content
+	_update_collapse_button()
 	if _body_text_holder:
 		_body_text_holder.visible = _get_body_text_field().visible
 
@@ -737,8 +769,7 @@ func _apply_header_justify() -> void:
 	var hug := _hugs_right()
 	%HeaderContent.size_flags_horizontal = SIZE_EXPAND_FILL if hug else SIZE_FILL
 	_header_dialogue_field.size_flags_horizontal = SIZE_EXPAND | SIZE_SHRINK_END if hug else SIZE_FILL
-	# Expanding too, the collapse button would split the free room with the header.
-	%ToggleChildrenVisibilityButton.size_flags_horizontal = SIZE_SHRINK_END if hug else SIZE_EXPAND | SIZE_SHRINK_END
+	_place_collapse_button()
 
 #endregion
 
@@ -1083,43 +1114,59 @@ func _on_inline_text_submitted() -> void:
 #region SIGNALS
 ################################################################################
 
+## Ctrl-click applies to the clicked block and its siblings.
 func _on_collapse_toggled(toggled:bool) -> void:
 	# A sticky copy's button is handled by DialogicStickyHeaders, which collapses the real branch.
 	if mirror_of:
 		return
-	restore_collapsed(toggled)
-	var timeline_editor: Node = find_parent("VisualEditor")
-	if (timeline_editor != null):
-		# @todo select item and clear selection is marked as "private" in TimelineEditor.gd
-		# consider to make it "public" or add a public helper function
-		timeline_editor.indent_events()
+	_collapse_in_editor(toggled, Input.is_key_pressed(KEY_CTRL))
 
 
-## Sets collapsed and the button to match without laying out; the caller runs indent_events().
+## Sets collapsed and the chevron to match without laying out; the caller runs indent_events().
+## A content body opens or closes with it.
 func restore_collapsed(value: bool) -> void:
+	if body_is_content and expanded == value:
+		_on_ToggleBodyVisibility_toggled(not value)
 	collapsed = value
-	%ToggleChildrenVisibilityButton.set_pressed_no_signal(value)
-	%ToggleChildrenVisibilityButton.icon = get_theme_icon("ExpandTree" if value else "CollapseTree", "EditorIcons")
+	_sync_chevron()
+
+
+func _sync_chevron() -> void:
+	%CollapseButton.set_pressed_no_signal(collapsed)
+	%CollapseButton.icon = DialogicUtil.get_chevron_icon(self, collapsed)
 
 
 func _on_group_fold_toggled(folded: bool) -> void:
 	# A sticky copy's bar is handled by DialogicStickyHeaders, which folds the real group.
 	if mirror_of:
 		return
-	set_group_folded(folded)
+	_fold_in_editor(folded, Input.is_key_pressed(KEY_CTRL))
 
 
 func set_group_folded(folded: bool) -> void:
-	group_folded = folded
+	_fold_in_editor(folded, false)
+
+
+## Collapses or expands this block's content, as the chevron does.
+func set_collapsed(value: bool) -> void:
+	_collapse_in_editor(value, false)
+
+
+func _collapse_in_editor(value: bool, with_siblings: bool) -> void:
 	var timeline_editor: Node = find_parent("VisualEditor")
 	if timeline_editor != null:
-		timeline_editor.indent_events()
+		timeline_editor.collapse_content(self, value, with_siblings)
+	else:
+		restore_collapsed(value)
+
+
+func _fold_in_editor(folded: bool, with_siblings: bool) -> void:
+	var timeline_editor: Node = find_parent("VisualEditor")
+	if timeline_editor != null:
+		timeline_editor.fold_group(self, folded, with_siblings)
+	else:
+		group_folded = folded
 	queue_redraw()
-
-
-## Collapses or expands contained events, as the collapse button does.
-func set_collapsed(value: bool) -> void:
-	%ToggleChildrenVisibilityButton.button_pressed = value
 
 
 func get_group_bar() -> DialogicGroupBar:
@@ -1127,7 +1174,7 @@ func get_group_bar() -> DialogicGroupBar:
 
 
 func get_collapse_button() -> Button:
-	return %ToggleChildrenVisibilityButton
+	return %CollapseButton
 
 
 ## Turns this block into a sticky-row copy of mirror_of: its header, or only its group bar.
@@ -1139,8 +1186,18 @@ func show_as_mirror(group_bar_only: bool) -> void:
 		update_group_bar()
 		%PanelIndent.hide()
 	# Rows only show open branches, so the button offers collapsing.
-	%ToggleChildrenVisibilityButton.icon = get_theme_icon("CollapseTree", "EditorIcons")
+	%CollapseButton.icon = DialogicUtil.get_chevron_icon(self, false)
 	set_indent(mirror_of.current_indent_level)
+
+
+## Puts control in the header just before the chevron, taking the free room, so the chevron still
+## ends the row. A sticky copy's line preview goes here.
+func add_header_filler(control: Control) -> void:
+	_header_filler = control
+	control.size_flags_horizontal = SIZE_EXPAND_FILL
+	%Header.add_child(control)
+	%Header.move_child(control, %CollapseButton.get_index())
+	_place_collapse_button()
 
 
 ## Re-reads every field from resource after a sticky copy edited it, and reports the change.
@@ -1157,12 +1214,10 @@ func _on_ToggleBodyVisibility_toggled(button_pressed:bool) -> void:
 		build_editor(false, true)
 	%ToggleBodyVisibilityButton.set_pressed_no_signal(button_pressed)
 
-	if button_pressed:
-		%ToggleBodyVisibilityButton.icon = get_theme_icon("CodeFoldDownArrow", "EditorIcons")
-	else:
-		%ToggleBodyVisibilityButton.icon = get_theme_icon("CodeFoldedRightArrow", "EditorIcons")
-
 	expanded = button_pressed
+	if body_is_content:
+		collapsed = not button_pressed
+		_sync_chevron()
 	%Body.visible = button_pressed
 	if _inline_slot:
 		_update_inline_text()
@@ -1187,7 +1242,9 @@ func _on_EventNode_gui_input(event:InputEvent) -> void:
 	if event is InputEventMouseButton and event.is_pressed() and event.button_index == 1:
 		grab_focus() # Grab focus to avoid copy pasting text or events
 		if event.double_click:
-			if has_any_enabled_body_content:
+			if body_is_content and can_collapse():
+				set_collapsed(not collapsed)
+			elif has_any_enabled_body_content:
 				_on_ToggleBodyVisibility_toggled(!expanded)
 	# For opening the context menu
 	if event is InputEventMouseButton:

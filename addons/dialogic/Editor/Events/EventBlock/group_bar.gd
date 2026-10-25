@@ -2,8 +2,9 @@
 class_name DialogicGroupBar
 extends HBoxContainer
 
-## Header above a run of grouped events (Choices): their count and a fold toggle in a pill.
-## Folded, it stands in for the whole run and lists each member's summary beside the pill.
+## Header above a run of grouped events (Choices): their count in a pill, and the collapse chevron
+## at the row's right end. Folded, it stands in for the whole run and lists each member's summary
+## beside the pill.
 
 signal fold_toggled(folded: bool)
 
@@ -30,11 +31,9 @@ func refresh(color: Color, count_text: String, folded: bool, summaries: PackedSt
 	_update_pill_color()
 	%CountLabel.text = count_text
 	%FoldButton.set_pressed_no_signal(folded)
-	%FoldButton.icon = get_theme_icon("CodeFoldedRightArrow" if folded else "CodeFoldDownArrow", "EditorIcons")
-	%SummaryLabel.visible = folded
-	%SummaryLabel.text = SUMMARY_SEPARATOR.join(summaries)
-	# Folded, the row fills the width so the summary has room before it truncates.
-	size_flags_horizontal = SIZE_FILL if folded else SIZE_SHRINK_BEGIN
+	%FoldButton.icon = DialogicUtil.get_chevron_icon(self, folded)
+	# Empty while open, the summary still takes the free room, so the chevron ends the row.
+	%SummaryLabel.text = SUMMARY_SEPARATOR.join(summaries) if folded else ""
 
 
 ## The pill's holder for the starter event's group fields (DialogicEvent.Location.GROUP), before
@@ -43,10 +42,18 @@ func get_fields() -> HBoxContainer:
 	return %GroupFields
 
 
-## Where the group's hierarchy line leaves the pill: under the fold arrow, at the pill's bottom.
+## Where the group's hierarchy line leaves the pill: half a pill height in, at its bottom.
 func get_line_origin() -> Vector2:
 	var pill_rect: Rect2 = %Pill.get_global_rect()
-	return Vector2(%FoldButton.get_global_rect().get_center().x, pill_rect.end.y)
+	return Vector2(pill_rect.position.x + pill_rect.size.y / 2.0, pill_rect.end.y)
+
+
+func get_pill() -> Control:
+	return %Pill
+
+
+func get_fold_button() -> Button:
+	return %FoldButton
 
 
 func _update_pill_color() -> void:

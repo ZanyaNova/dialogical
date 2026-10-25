@@ -14,7 +14,7 @@ corner_radius_bottom_right = 5
 corner_radius_bottom_left = 5
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_groupbar"]
-content_margin_left = 4.0
+content_margin_left = 8.0
 content_margin_top = 1.0
 content_margin_right = 8.0
 content_margin_bottom = 1.0
@@ -44,7 +44,6 @@ theme_override_constants/separation = 2
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
-size_flags_horizontal = 0
 mouse_filter = 2
 script = ExtResource("7_groupbar")
 
@@ -58,13 +57,6 @@ theme_override_styles/panel = SubResource("StyleBoxFlat_groupbar")
 layout_mode = 2
 mouse_filter = 2
 
-[node name="FoldButton" type="Button" parent="Layout/GroupBar/Pill/PillContent"]
-unique_name_in_owner = true
-layout_mode = 2
-tooltip_text = "Fold/Unfold Group"
-toggle_mode = true
-script = ExtResource("8_flatbutton")
-
 [node name="GroupFields" type="HBoxContainer" parent="Layout/GroupBar/Pill/PillContent"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -76,11 +68,18 @@ layout_mode = 2
 
 [node name="SummaryLabel" type="Label" parent="Layout/GroupBar"]
 unique_name_in_owner = true
-visible = false
 layout_mode = 2
 size_flags_horizontal = 3
 clip_text = true
 text_overrun_behavior = 3
+
+[node name="FoldButton" type="Button" parent="Layout/GroupBar"]
+unique_name_in_owner = true
+layout_mode = 2
+tooltip_text = "Collapse/Expand the group
+Ctrl: its sibling groups too"
+toggle_mode = true
+script = ExtResource("8_flatbutton")
 
 [node name="PanelIndent" type="MarginContainer" parent="Layout"]
 unique_name_in_owner = true
@@ -155,16 +154,17 @@ unique_name_in_owner = true
 custom_minimum_size = Vector2(20, 0)
 layout_mode = 2
 size_flags_horizontal = 0
-tooltip_text = "Fold/Unfold Settings"
+tooltip_text = "Show/Hide properties"
 toggle_mode = true
 script = ExtResource("8_flatbutton")
 
-[node name="ToggleChildrenVisibilityButton" type="Button" parent="Layout/PanelIndent/PanelContainer/VBox/Header" unique_id=2142489134]
+[node name="CollapseButton" type="Button" parent="Layout/PanelIndent/PanelContainer/VBox/Header" unique_id=2142489134]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 size_flags_horizontal = 10
-tooltip_text = "Collapse Contained Events"
+tooltip_text = "Collapse/Expand content
+Ctrl: its siblings too"
 toggle_mode = true
 script = ExtResource("8_flatbutton")
 

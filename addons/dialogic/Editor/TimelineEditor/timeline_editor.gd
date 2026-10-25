@@ -16,6 +16,8 @@ var mode_bar: DialogicTimelineModeBar = null
 var mode_switch: DialogicTimelineModeSwitch = null
 ## One toolbar button per DialogicChipRegistry.get_timeline_actions(), beside play_timeline_button.
 var timeline_action_buttons: Array[Button] = []
+## Collapse all, Expand all and the separator after them, leftmost in the toolbar; visual mode only.
+var collapse_controls: Array[Control] = []
 
 
 ## Overwrite. Register to the editor manager in here.
@@ -56,6 +58,7 @@ func _register() -> void:
 	visibility_changed.connect(func() -> void: mode_switch.visible = visible)
 	mode_switch.visible = visible
 	_add_timeline_action_buttons()
+	_add_collapse_buttons()
 
 	#play_timeline_button.tooltip_text = "Play the current timeline (CTRL+F5)"
 	#if OS.get_name() == "macOS":
@@ -175,6 +178,7 @@ func _show_editor_mode() -> void:
 	slot.add_child(mode_bar)
 	mode_bar.show_mode(is_visual)
 	mode_switch.show_mode(is_visual)
+	_update_collapse_controls()
 
 
 ## The title shows only beside this editor, like the toolbar buttons, and marks unsaved changes.
@@ -211,6 +215,25 @@ func _add_timeline_action_buttons() -> void:
 			after_play_count += 1
 		button.pressed.connect(_run_timeline_action.bind(action))
 		timeline_action_buttons.append(button)
+
+
+## Fork-owned, so they lead the toolbar ahead of every timeline action, START ones included.
+func _add_collapse_buttons() -> void:
+	var collapse: Button = editors_manager.add_button(get_theme_icon("CollapseTree", "EditorIcons"), "", "Collapse all", self)
+	collapse.pressed.connect(func() -> void: %VisualEditor.collapse_all(true))
+	var expand: Button = editors_manager.add_button(get_theme_icon("ExpandTree", "EditorIcons"), "", "Expand all", self)
+	expand.pressed.connect(func() -> void: %VisualEditor.collapse_all(false))
+	var separator := VSeparator.new()
+	editors_manager.toolbar.add_control(separator)
+	collapse_controls.assign([collapse, expand, separator])
+	for i in collapse_controls.size():
+		collapse_controls[i].get_parent().move_child(collapse_controls[i], i)
+	visibility_changed.connect(_update_collapse_controls)
+
+
+func _update_collapse_controls() -> void:
+	for control in collapse_controls:
+		control.visible = visible and current_editor_mode == EditorMode.VISUAL
 
 
 ## Saves first, so the action reads what the writer sees.

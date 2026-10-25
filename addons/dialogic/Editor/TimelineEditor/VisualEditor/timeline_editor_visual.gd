@@ -12,8 +12,8 @@ var event_node
 ## Whether the event palette shows only icons. Saved per user under PALETTE_COLLAPSED_SETTING.
 var palette_collapsed := true
 const PALETTE_COLLAPSED_SETTING := "dialogic/editor/event_palette_collapsed"
-## Per-user collapsed branches and folded groups, by timeline path. See _save_fold_state().
-const FOLD_STATE_SETTING := "dialogic/editor/timeline_fold_state"
+## Per-user collapsed content and folded groups, by timeline path. See _save_fold_state().
+const FOLD_STATE_SETTING := "dialogic/editor/timeline_collapse_state"
 ## The palette's split offset, dragged and saved per user separately for each mode, so icons can
 ## sit two wide while names keep their own width.
 const PALETTE_COLLAPSED_OFFSET_SETTING := "dialogic/editor/event_palette_offset_collapsed"
@@ -1136,45 +1136,97 @@ func indent_events() -> void:
 	%StickyHeaders.refresh()
 
 
-## Remembers which branches are collapsed and which groups folded, per user and per timeline,
-## by event index. Skipped while loading, when the timeline is still partial. An index that no
-## longer fits after an outside edit only restores a wrong fold, so restoring checks the type.
+## Remembers collapsed content (branches, slim lines) and folded groups, per user and per
+## timeline, never in the timeline itself. Keyed by event index, each with its event's name:
+## indent_events() saves after every insert, delete and move, so in-editor edits re-key it; an
+## outside edit that moves events fails the name or kind check on restore, and the next save drops
+## it. Skipped while loading, when the timeline is still partial.
 func _save_fold_state(event_list: Array) -> void:
 	if _building_timeline or not timeline_editor.current_resource:
 		return
-	var collapsed_indexes: Array[int] = []
-	var folded_indexes: Array[int] = []
+	var collapsed := {}
+	var folded := {}
 	for entry in event_list:
 		var block := entry as DialogicEventBlock
-		if block and block.end_node and block.collapsed:
-			collapsed_indexes.append(block.get_index())
-		if block and block.is_group_folded():
-			folded_indexes.append(block.get_index())
-	var state := {"collapsed": collapsed_indexes, "folded": folded_indexes}
+		if block == null:
+			continue
+		if block.collapsed and (block.end_node or block.body_is_content):
+			collapsed[block.get_index()] = block.resource.event_name
+		if block.is_group_folded():
+			folded[block.get_index()] = block.resource.event_name
+	var state := {"collapsed": collapsed, "folded": folded}
 	var states: Dictionary = DialogicUtil.get_editor_setting(FOLD_STATE_SETTING, {})
 	var path: String = timeline_editor.current_resource.resource_path
-	if states.get(path, {"collapsed": [], "folded": []}) == state:
+	if states.get(path, {}) == state:
 		return
-	if collapsed_indexes.is_empty() and folded_indexes.is_empty():
+	if collapsed.is_empty() and folded.is_empty():
+		if not states.has(path):
+			return
 		states.erase(path)
 	else:
 		states[path] = state
 	DialogicUtil.set_editor_setting(FOLD_STATE_SETTING, states)
 
 
-## Re-applies the saved folds once the whole timeline is built; indent_events() lays them out.
+## Re-applies the saved state once the whole timeline is built; indent_events() lays it out.
 func _restore_fold_state() -> void:
 	var states: Dictionary = DialogicUtil.get_editor_setting(FOLD_STATE_SETTING, {})
 	var state: Dictionary = states.get(timeline_editor.current_resource.resource_path, {})
-	var count := %Timeline.get_child_count()
-	for index: int in state.get("collapsed", []):
-		var block := %Timeline.get_child(index) as DialogicEventBlock if index < count else null
-		if block and block.end_node:
+	var collapsed: Dictionary = state.get("collapsed", {})
+	for index: int in collapsed:
+		var block := _get_saved_block(index, collapsed[index])
+		if block and (block.end_node or block.body_is_content):
 			block.restore_collapsed(true)
-	for index: int in state.get("folded", []):
-		var block := %Timeline.get_child(index) as DialogicEventBlock if index < count else null
+	var folded: Dictionary = state.get("folded", {})
+	for index: int in folded:
+		var block := _get_saved_block(index, folded[index])
 		if block and block.is_group_starter():
 			block.group_folded = true
+
+
+## The block at index if it is still the event_name event the state was saved for, else null.
+func _get_saved_block(index: int, event_name: String) -> DialogicEventBlock:
+	if index >= %Timeline.get_child_count():
+		return null
+	var block := %Timeline.get_child(index) as DialogicEventBlock
+	return block if block and block.resource.event_name == event_name else null
+
+
+## Collapses or expands block's content (the chevron); with_siblings, also every collapsible
+## block sharing its parent_block.
+func collapse_content(block: DialogicEventBlock, value: bool, with_siblings := false) -> void:
+	block.restore_collapsed(value)
+	if with_siblings:
+		for entry in %Timeline.get_children():
+			var other := entry as DialogicEventBlock
+			if other and other.parent_block == block.parent_block and other.can_collapse():
+				other.restore_collapsed(value)
+	indent_events()
+
+
+## Folds or unfolds block's group (the pill's chevron); with_siblings, also every group whose
+## starter shares its parent_block.
+func fold_group(block: DialogicEventBlock, folded: bool, with_siblings := false) -> void:
+	block.group_folded = folded
+	if with_siblings:
+		for entry in %Timeline.get_children():
+			var other := entry as DialogicEventBlock
+			if other and other.is_group_starter() and other.parent_block == block.parent_block:
+				other.group_folded = folded
+	indent_events()
+
+
+## Collapse all and Expand all in the toolbar: every block's content and every group.
+func collapse_all(value: bool) -> void:
+	for entry in %Timeline.get_children():
+		var block := entry as DialogicEventBlock
+		if block == null:
+			continue
+		if block.can_collapse():
+			block.restore_collapsed(value)
+		if block.is_group_starter():
+			block.group_folded = value
+	indent_events()
 
 
 ## Links each run of grouping events (Choices) to its first event. A run continues while the
@@ -1776,7 +1828,10 @@ func search_navigate(navigate_up := false) -> void:
 		if not event in selected_items:
 			select_item(next_pos[0], false)
 		%TimelineArea.ensure_control_visible(event)
-		event._on_ToggleBodyVisibility_toggled(true)
+		if event.body_is_content:
+			event.restore_collapsed(false)
+		else:
+			event._on_ToggleBodyVisibility_toggled(true)
 		field.call_deferred("select", result.y, result.x, result.y, result.x+len(get_meta("current_search")))
 
 
