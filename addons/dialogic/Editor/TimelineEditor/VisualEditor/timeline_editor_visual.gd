@@ -531,14 +531,14 @@ func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
 
 
 ## Activated by TimelineArea drag_completed
-func _on_timeline_area_drag_completed(type:int, index:int, data:Variant) -> void:
+func _on_timeline_area_drag_completed(type:int, index:int, data:Variant, hit: DialogicTimelineArea.DropHit) -> void:
 	if type == %TimelineArea.DragTypes.NEW_EVENT:
 		var resource: DialogicEvent = data.duplicate()
 		resource._load_custom_defaults()
 		add_event_undoable(resource, index)
 
 	elif type == %TimelineArea.DragTypes.GENERATED_EVENT:
-		if not _bind_dropped_voice(data, _get_block_under_mouse()):
+		if not _bind_dropped_voice(data, hit.entry as DialogicEventBlock if hit else null):
 			add_event_undoable(data, index)
 		get_viewport().gui_cancel_drag()
 
@@ -562,10 +562,6 @@ func _bind_dropped_voice(event: DialogicEvent, target: DialogicEventBlock) -> bo
 	bind_voice(target, (event as DialogicAudioEvent).file_path)
 	return true
 
-
-func _get_block_under_mouse() -> DialogicEventBlock:
-	var drop_hit: DialogicTimelineArea.DropHit = %TimelineArea.get_drop_hit(get_global_mouse_position())
-	return drop_hit.entry as DialogicEventBlock if drop_hit else null
 #endregion
 
 
@@ -640,6 +636,7 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 		event_resource.editor_node = block
 		event_resource._enter_visual_editor(timeline_editor)
 		block.content_changed.connect(something_changed)
+		block.content_changed.connect(_refresh_search_row.bind(row))
 		if event_resource.event_name == "Label" or event_resource.event_name == "Audio":
 			block.content_changed.connect(update_content_list)
 		entry = block
@@ -1285,6 +1282,7 @@ func indent_events() -> void:
 	_save_fold_state()
 	_refit_after_structural_change()
 	_apply_filter()
+	_refresh_search()
 
 	for row in _row_model.take_changed_rows():
 		var entry := row.entry
@@ -1302,7 +1300,7 @@ func indent_events() -> void:
 	# A starter's bar summarizes its members, whose text may have changed without their rows. While
 	# loading, a run not built through its end waits for a later pass.
 	for row in _row_model.rows:
-		if row.is_group_starter() and row.get_group_end().entry:
+		if row.is_group_starter() and row.entry and row.get_group_end().entry:
 			(row.entry as DialogicEventBlock).update_group_bar()
 	# Loading lists them once, when it ends.
 	if not _building_timeline:
@@ -1515,6 +1513,7 @@ func _set_row_property(index: int, property_name: String, value: Variant) -> voi
 		_row_model.mark_for_prediction(row)
 		_queue_settle()
 		something_changed()
+		_refresh_search_row(row)
 	row.event.update_text_version()
 	row.event.ui_update_needed.emit()
 
@@ -2074,21 +2073,106 @@ var _search_flags := 0
 
 
 ## Finds search_text in every Text event's text, read from the events, so rows never built are
-## searched too. Returns whether anything matched, and selects the first match.
+## searched too. Returns whether anything matched. Selects the first match from the focused field
+## or the selection; the same search run again (after a replace) keeps a current match whose row
+## still has focus or selection.
 func _search_timeline(search_text:String, match_case := false, whole_words := false) -> bool:
+	var flags := (TextEdit.SEARCH_MATCH_CASE if match_case else 0) | (TextEdit.SEARCH_WHOLE_WORDS if whole_words else 0)
+	var rerun := search_text == _search_text and flags == _search_flags
 	_search_text = search_text
-	_search_flags = (TextEdit.SEARCH_MATCH_CASE if match_case else 0) | (TextEdit.SEARCH_WHOLE_WORDS if whole_words else 0)
-	_search_matches.clear()
-	_search_index = -1
+	_search_flags = flags
+	if rerun:
+		_refresh_search()
+	else:
+		_search_index = -1
+		_collect_search_matches()
 	for row in _row_model.rows:
-		if row.event is DialogicTextEvent:
-			for found in find_search_matches(row.event.text, _search_text, _search_flags):
-				_search_matches.append(SearchMatch.new(row, found.y, found.x, found.z))
-			if row.entry:
-				_highlight_search(row.entry as DialogicEventBlock)
+		if row.entry and row.event is DialogicTextEvent:
+			_highlight_search(row.entry as DialogicEventBlock)
 
-	search_navigate(false)
+	var current := _get_current_match()
+	if current == null or not _is_search_anchor(current.row):
+		_search_index = -1
+		search_navigate(false)
 	return not _search_matches.is_empty()
+
+
+func _collect_search_matches() -> void:
+	_search_matches.clear()
+	for row in _row_model.rows:
+		_search_matches.append_array(_find_row_matches(row))
+
+
+func _find_row_matches(row: DialogicTimelineRowModel.Row) -> Array[SearchMatch]:
+	var found_matches: Array[SearchMatch] = []
+	if _search_text.is_empty() or not row.event is DialogicTextEvent:
+		return found_matches
+	for found in find_search_matches(row.event.text, _search_text, _search_flags):
+		found_matches.append(SearchMatch.new(row, found.y, found.x, found.z))
+	return found_matches
+
+
+# Re-finds the search after rows were added, removed or moved, so no match holds a row that left
+# the model or a stale index. The current match stays current while its row and offset still match.
+func _refresh_search() -> void:
+	if _search_text.is_empty():
+		return
+	var current := _get_current_match()
+	_collect_search_matches()
+	_restore_current_match(current)
+
+
+# Re-finds row's matches in place among the others, after its text changed.
+func _refresh_search_row(row: DialogicTimelineRowModel.Row) -> void:
+	if _search_text.is_empty() or _row_model.get_row(row.event) != row:
+		return
+	var current := _get_current_match()
+	var others: Array[SearchMatch] = []
+	var at := 0
+	for found in _search_matches:
+		if found.row == row:
+			continue
+		if found.row.index < row.index:
+			at += 1
+		others.append(found)
+	var fresh := _find_row_matches(row)
+	for index in fresh.size():
+		others.insert(at + index, fresh[index])
+	_search_matches = others
+	_restore_current_match(current)
+
+
+func _get_current_match() -> SearchMatch:
+	return _search_matches[_search_index] if _search_index >= 0 and _search_index < _search_matches.size() else null
+
+
+func _restore_current_match(current: SearchMatch) -> void:
+	_search_index = -1
+	if current == null:
+		return
+	for index in _search_matches.size():
+		var found := _search_matches[index]
+		if found.row == current.row and found.offset == current.offset:
+			_search_index = index
+			return
+
+
+# Whether found's row left the model after the search ran.
+func _is_stale_match(found: SearchMatch) -> bool:
+	return _row_model.get_row(found.row.event) != found.row
+
+
+# Whether row is where the user is: the focused field's row, else a selected row.
+func _is_search_anchor(row: DialogicTimelineRowModel.Row) -> bool:
+	var focus_row := _get_focused_field_row()
+	return focus_row == row if focus_row else row.selected
+
+
+func _get_focused_field_row() -> DialogicTimelineRowModel.Row:
+	var focus := get_viewport().gui_get_focus_owner() as DialogicVisualEditorField
+	if focus and focus.event_resource:
+		return _row_model.get_row(focus.event_resource)
+	return null
 
 
 ## Each match of search_text in raw as Vector3i(column, line, offset in raw), in order, with
@@ -2170,17 +2254,34 @@ func _search_navigate_up() -> void:
 	search_navigate(true)
 
 
-## Selects the next match, or with navigate_up the previous, wrapping around: scrolls its row into
-## view and selects the match in its field.
+## Selects the next match, or with navigate_up the previous, wrapping around, and shows it (see
+## _select_search_match()). Matches the filter hides are skipped while it runs.
 func search_navigate(navigate_up := false) -> void:
+	if _search_matches.any(_is_stale_match):
+		_refresh_search()
 	if _search_matches.is_empty():
 		return
-	_search_index = _get_next_search_index(navigate_up)
-	var found := _search_matches[_search_index]
+	var count := _search_matches.size()
+	var index := _get_next_search_index(navigate_up)
+	for attempt in count:
+		if _search_matches[index].row.filter != DialogicTimelineRowModel.Filter.OUT:
+			_search_index = index
+			_select_search_match(_search_matches[index])
+			return
+		index = wrapi(index + (-1 if navigate_up else 1), 0, count)
+
+
+# Reveals found's row out of collapsed branches and folded groups, selects it and scrolls it into
+# view, then opens its text field and selects the match there.
+func _select_search_match(found: SearchMatch) -> void:
+	_reveal_row(found.row)
 	if not found.row.selected:
 		select_row(found.row, false)
 	%TimelineArea.ensure_row_visible(found.row)
 	var block := ensure_entry(found.row) as DialogicEventBlock
+	# A block built collapsed may not have built its body yet.
+	if block.get_field_node("text") == null:
+		block.build_editor(false, true)
 	var field := block.get_field_node("text") as DialogicVisualEditorFieldTextMultiline
 	block.reveal_field(field)
 	var from := field.chips.get_buffer_column(found.line, found.column)
@@ -2188,17 +2289,18 @@ func search_navigate(navigate_up := false) -> void:
 	field.select.call_deferred(found.line, from, found.line, to)
 
 
-# Steps on from the last match while its row is still selected. Otherwise starts at the selected
-# row, or the field with focus: its first match going down, its last going up, else the next one
-# around in that direction.
+# Steps on from the current match while its row has focus or selection (_is_search_anchor()).
+# Otherwise starts at the focused field's row, or the selected row: its first match going down,
+# its last going up, else the next one around in that direction.
 func _get_next_search_index(navigate_up: bool) -> int:
 	var count := _search_matches.size()
-	if _search_index >= 0 and _search_matches[_search_index].row.selected:
+	var current := _get_current_match()
+	if current and _is_search_anchor(current.row):
 		return wrapi(_search_index + (-1 if navigate_up else 1), 0, count)
-	var focus := get_viewport().gui_get_focus_owner() as DialogicVisualEditorField
 	var anchor := 0
-	if focus and focus.event_resource and _row_model.get_row(focus.event_resource):
-		anchor = _row_model.get_row(focus.event_resource).index
+	var focus_row := _get_focused_field_row()
+	if focus_row:
+		anchor = focus_row.index
 	elif _row_model.get_selected():
 		anchor = _row_model.get_selected()[0].index
 	if navigate_up:
@@ -2212,13 +2314,32 @@ func _get_next_search_index(navigate_up: bool) -> int:
 	return 0
 
 
-## Replaces the selected match, in one undo step, then selects the next.
+## Replaces the current match, in one undo step, then selects the next match past the replacement,
+## so a replacement holding the search text isn't matched again. Without a current match where the
+## user is (_is_search_anchor()), replaces the next one from there.
 func replace(replace_text:String) -> void:
-	if _search_index < 0:
+	var current := _get_current_match()
+	if current == null or _is_stale_match(current) or not _is_search_anchor(current.row):
+		_search_index = -1
 		search_navigate(false)
-	if _search_index < 0:
+		current = _get_current_match()
+	if current == null:
 		return
-	_replace_matches([_search_matches[_search_index]], replace_text, "[D] Replace text.")
+	var row := current.row
+	var resume := current.offset + replace_text.length()
+	_replace_matches([current], replace_text, "[D] Replace text.")
+	# _replace_matches() refreshed row's matches; the next is later in row, else in a later row.
+	_search_index = -1
+	for index in _search_matches.size():
+		var found := _search_matches[index]
+		if found.row.index > row.index or found.row == row and found.offset >= resume:
+			_search_index = index
+			break
+	if _search_index < 0 and not _search_matches.is_empty():
+		_search_index = 0
+	var next := _get_current_match()
+	if next:
+		_select_search_match(next)
 	timeline_editor.replace_in_timeline()
 
 
@@ -2226,18 +2347,21 @@ func replace(replace_text:String) -> void:
 func replace_all(replace_text:String) -> void:
 	if _search_matches.is_empty():
 		return
-	_replace_matches(_search_matches, replace_text, "[D] Replace all.")
+	_replace_matches(_search_matches.duplicate(), replace_text, "[D] Replace all.")
 	timeline_editor.replace_in_timeline()
 
 
 # Writes the replacements into the Text events' text through _set_row_property(), which refreshes
-# built blocks; matches are in timeline order. Text edited since the search is left alone.
+# built blocks; matches are in timeline order. Text edited since the search, and rows that left the
+# timeline since, are left alone.
 func _replace_matches(matches: Array[SearchMatch], replace_text: String, action_name: String) -> void:
 	var old_texts: Dictionary[int, String] = {}
 	var new_texts: Dictionary[int, String] = {}
 	# Last first, so each replacement leaves the offsets before it valid.
 	for index in range(matches.size() - 1, -1, -1):
 		var found := matches[index]
+		if _is_stale_match(found):
+			continue
 		var row_index := found.row.index
 		if not old_texts.has(row_index):
 			old_texts[row_index] = found.row.event.text

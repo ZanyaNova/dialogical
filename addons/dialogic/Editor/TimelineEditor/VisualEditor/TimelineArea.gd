@@ -123,7 +123,9 @@ var _extent_queued := false
 var _hovered_block: DialogicEventBlock = null
 
 
-signal drag_completed(type, index, data)
+## A drop at index; hit is what was under the mouse at release, taken before the drag's opened
+## sections close and move the rows, or null.
+signal drag_completed(type: int, index: int, data: Variant, hit: DropHit)
 signal drag_canceled()
 
 
@@ -244,7 +246,7 @@ func _input(event:InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if !event.is_pressed():
-			finish_dragging()
+			finish_dragging(get_global_mouse_position())
 
 
 func _process(delta:float) -> void:
@@ -278,15 +280,17 @@ func _process(delta:float) -> void:
 			queue_redraw()
 
 
-func finish_dragging() -> void:
+## Ends the drag released at the global position release_at: a drop there when inside this area.
+func finish_dragging(release_at: Vector2) -> void:
 	dragging = false
 	_drop_on_sticky_row = false
 	_dwell_hit = null
 	_scroll_anchor = null
 	if sticky_headers:
 		sticky_headers.show_drop_line(NAN)
-	var dropped := drag_to_position_updated and get_global_rect().has_point(get_global_mouse_position())
-	if reorder_locked and get_global_rect().has_point(get_global_mouse_position()):
+	var dropped := drag_to_position_updated and get_global_rect().has_point(release_at)
+	var hit := get_drop_hit(release_at) if dropped else null
+	if reorder_locked and get_global_rect().has_point(release_at):
 		push_warning("Dialogic: events can't be dragged while the timeline is filtered. Close the filter bar first.")
 	# Innermost first; indexes don't change until the drop is applied.
 	for i in range(_drag_opened.size() - 1, -1, -1):
@@ -294,7 +298,7 @@ func finish_dragging() -> void:
 			_drag_opened[i].close(visual_editor)
 	_drag_opened.clear()
 	if dropped:
-		drag_completed.emit(drag_type, drag_to_position, drag_data)
+		drag_completed.emit(drag_type, drag_to_position, drag_data, hit)
 	else:
 		drag_canceled.emit()
 	queue_redraw()
@@ -421,23 +425,26 @@ func _draw() -> void:
 		return
 
 	## Draw Event Lines
-	# Only lines reaching into the view draw, placed by the row model. A row draws only once built.
-	for row in _get_line_rows():
-		var block := row.entry as DialogicEventBlock
-		if block == null or not row.is_shown():
+	# Only lines reaching into the view draw, placed by the row model. A row without a block (an
+	# ancestor above the view) draws its branch and group lines only: its body is out of view.
+	var line_rows := _get_line_rows()
+	_learn_line_insets(line_rows)
+	for row in line_rows:
+		if row.is_end() or not row.is_shown():
 			continue
+		var block := row.entry as DialogicEventBlock
 
 		var top := get_row_top(row)
 		if settings.group_lines and row.is_group_starter() and not row.is_group_folded():
 			var group_end := row.get_group_end()
 			if is_line_in_view(top, get_row_top(group_end) + group_end.get_height(), size.y):
-				_draw_group_line(block, line_width)
+				_draw_group_line(row, line_width)
 
 		# A folded group shows only its bar; its lines would hang off a hidden icon.
 		if row.is_group_folded():
 			continue
 
-		if not (block.has_any_enabled_body_content or row.event.can_contain_events):
+		if not (row.event.can_contain_events or block and block.has_any_enabled_body_content):
 			continue
 
 		var lines_bottom := top + row.get_height()
@@ -446,14 +453,11 @@ func _draw() -> void:
 		if not is_line_in_view(top, lines_bottom, size.y):
 			continue
 
-		var icon_panel: Control = block.get_node("%IconPanel")
-		# The line tucks a little under the icon, so its square origin never shows.
-		var origin := icon_panel.global_position - global_position \
-				+ Vector2(line_width * 1.5, icon_panel.size.y - 4)
+		var origin := get_line_origin(row, line_width)
 		var selected: bool = row.selected or row.end != null and row.end.selected
 		var color := _line_color(row.event.event_color, selected)
 
-		if draws_body_line(block):
+		if block and draws_body_line(block):
 			var body_bottom := top + row.get_height() - line_width / 2
 			# A list's line ends in a stroke under it, like a branch.
 			var stroke := horizontal_line_length if row.event.body_shows_list else 0.0
@@ -492,6 +496,56 @@ func _draw() -> void:
 
 		var line_end: float = %Timeline.global_position.x + %Timeline.size.x - global_position.x
 		draw_line(Vector2(line_start, height), Vector2(line_end, height), get_theme_color("accent_color", "Editor"), DROP_LINE_WIDTH * _scale)
+
+
+# Where a row's icon sits past its indent, and a group line past its bar's left edge, learned from
+# built blocks: neither changes with depth, so a row without a block places its lines by depth.
+var _icon_inset := 0.0
+var _group_line_inset := 0.0
+
+
+func _learn_line_insets(line_rows: Array[DialogicTimelineRowModel.Row]) -> void:
+	var icon_learned := false
+	for row in line_rows:
+		var block := row.entry as DialogicEventBlock
+		if block == null or not block.is_visible_in_tree():
+			continue
+		if not icon_learned:
+			_icon_inset = block.get_node("%IconPanel").global_position.x - block.get_node("%PanelContainer").global_position.x
+			icon_learned = true
+		var bar := block.get_group_bar()
+		if bar.visible:
+			_group_line_inset = bar.get_line_origin().x - bar.global_position.x
+			return
+
+
+## Where row's line leaves its icon, in this area's space; it tucks a little under the icon, so its
+## square origin never shows. x follows the row's depth, so an ancestor whose block isn't built
+## still draws. y is the icon's when built, else the row's top: such a row lies above the view,
+## where any start draws the same.
+func get_line_origin(row: DialogicTimelineRowModel.Row, line_width: float) -> Vector2:
+	var x := _get_timeline_x() + DialogicRowMetrics.get_indent_width(row.depth, row.is_group_starter()) \
+			+ _icon_inset + line_width * 1.5
+	var block := row.entry as DialogicEventBlock
+	if block == null:
+		return Vector2(x, get_row_top(row))
+	var icon_panel: Control = block.get_node("%IconPanel")
+	return Vector2(x, icon_panel.global_position.y - global_position.y + icon_panel.size.y - 4)
+
+
+## Where a group starter's line leaves its bar's pill, in this area's space, placed as
+## get_line_origin() places a row's: the bar sits one indent level left of its run.
+func get_group_line_origin(starter: DialogicTimelineRowModel.Row) -> Vector2:
+	var x := _get_timeline_x() + DialogicRowMetrics.get_indent_width(maxi(starter.depth - 1, 0), false) \
+			+ _group_line_inset
+	var block := starter.entry as DialogicEventBlock
+	if block == null:
+		return Vector2(x, get_row_top(starter))
+	return Vector2(x, block.get_group_bar().get_line_origin().y - global_position.y)
+
+
+func _get_timeline_x() -> float:
+	return %Timeline.global_position.x - global_position.x
 
 
 # The rows whose lines can reach into the view, in timeline order: the branches and groups around
@@ -539,12 +593,14 @@ static func get_group_line_alpha(visual_settings: DialogicVisualEditorSettings, 
 
 
 ## The line from a group bar down past its last member's end marker, ending in a branch stroke.
-func _draw_group_line(starter: DialogicEventBlock, line_width: float) -> void:
-	var group_end := starter.row.get_group_end()
-	var origin: Vector2 = starter.get_node("%GroupBar").get_line_origin() - global_position
+func _draw_group_line(starter: DialogicTimelineRowModel.Row, line_width: float) -> void:
+	var group_end := starter.get_group_end()
+	var origin := get_group_line_origin(starter)
 	var bottom_y := get_row_top(group_end) + group_end.get_height() - line_width
-	var event_color := starter.resource.event_color
-	var alpha := get_group_line_alpha(settings, starter.is_group_selected())
+	var event_color := starter.event.event_color
+	var group_selected := starter.group_members.all(
+			func(member: DialogicTimelineRowModel.Row) -> bool: return member.selected)
+	var alpha := get_group_line_alpha(settings, group_selected)
 	var color := Color(event_color, event_color.a * alpha)
 	DialogicHierarchyLine.draw(self, origin, bottom_y, BRANCH_STROKE_LENGTH * DialogicUtil.get_editor_scale(), line_width, color)
 
