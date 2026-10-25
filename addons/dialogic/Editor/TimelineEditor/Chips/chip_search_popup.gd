@@ -172,6 +172,7 @@ func _refresh() -> void:
 # starts with it, or one holding a row of the command scope.
 func _list(query: String, scope := "") -> Array[Entry]:
 	var listed: Array[Entry] = []
+	_context.scope = scope
 	for provider in DialogicChipRegistry.get_providers():
 		var rows := provider.search(query, _context)
 		var groups: Array[String] = []

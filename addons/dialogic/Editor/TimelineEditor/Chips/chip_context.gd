@@ -14,6 +14,10 @@ var events: Array[DialogicEvent] = []
 var event_index := -1
 ## Raw shortcode of the chip the popup was opened on; empty when inserting a new one.
 var editing_shortcode := ""
+## The query's leading word the popup scoped its search to, lower case (a command such as
+## "em", or a group name's start); empty for an unscoped search. Lets a provider keep
+## deliberate rows, such as create rows, to scoped queries.
+var scope := ""
 
 
 func _init(chip_timeline: DialogicTimeline = null, chip_events: Array[DialogicEvent] = [], index := -1) -> void:
