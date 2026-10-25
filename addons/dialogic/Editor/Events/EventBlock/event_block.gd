@@ -8,6 +8,9 @@ signal content_changed()
 ## A chip from the popup went into the field of property_name; emitted inside that field's edit,
 ## while the resource still holds the text before it.
 signal chip_applied(shortcode: String, property_name: String)
+## A property outside the chip fields changed; chips here and on later rows may describe
+## themselves differently now.
+signal chip_context_changed()
 
 ## REFERENCES
 var editor_reference
@@ -621,6 +624,8 @@ func recalculate_field_visibility() -> void:
 func set_property(property_name:String, value:Variant) -> void:
 	resource.set(property_name, value)
 	content_changed.emit()
+	if not get_field_node(property_name) is DialogicVisualEditorFieldTextMultiline:
+		chip_context_changed.emit()
 	if end_node:
 		end_node.parent_node_changed()
 
@@ -991,6 +996,18 @@ func _scan_chips(text: String) -> void:
 	_chip_scan_raw = text
 	_chip_scan_has_chips = DialogicChipRegistry.has_chips(text)
 	_chip_scan_preview = get_display_text(text.replace("\n", " "))
+
+
+## Describes and sizes this block's chips again, and rebuilds its collapsed preview; see
+## chip_context_changed.
+func refit_chips() -> void:
+	_chip_scan_preview = ""
+	for p in field_list:
+		var field := p.node as DialogicVisualEditorFieldTextMultiline
+		if field and field.chips:
+			field.chips.refit()
+	if _inline_slot:
+		_update_inline_text()
 
 
 ## raw with its chips shown as their labels, for previews of this block's text.

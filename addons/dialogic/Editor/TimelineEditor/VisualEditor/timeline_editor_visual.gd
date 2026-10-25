@@ -503,6 +503,7 @@ func add_event_node(event_resource:DialogicEvent, at_index:int = -1, auto_select
 	block.chip_context_source = get_chip_context.bind(block)
 	block.chip_applied.connect(_on_chip_applied.bind(block))
 	block.content_changed.connect(_refresh_fresh_prefill.bind(block))
+	block.chip_context_changed.connect(_queue_chip_refit.bind(block))
 	event_resource.editor_node = block
 	event_resource._enter_visual_editor(timeline_editor)
 	block.content_changed.connect(something_changed)
@@ -1607,6 +1608,8 @@ func _matches_filter(event: DialogicEvent) -> bool:
 var _fresh_block: DialogicEventBlock = null
 var _fresh_property := ""
 var _fresh_prefill := ""
+# First row _refit_chips() refits; -1 when none is queued.
+var _chip_refit_from := -1
 
 
 ## Places a chip in block's fields: the timeline's events as edited, and block's index among them.
@@ -1660,6 +1663,24 @@ func _refresh_fresh_prefill(block: DialogicEventBlock) -> void:
 	var field := block.get_field_node(_fresh_property) as DialogicVisualEditorField
 	if field:
 		field.set_value(prefill)
+
+
+# Refits the chips of block and every later row once this frame's edits are done: providers
+# describe a chip from its row and the rows before it (e.g. a beat names the last speaker).
+func _queue_chip_refit(block: DialogicEventBlock) -> void:
+	if _chip_refit_from < 0:
+		_refit_chips.call_deferred()
+		_chip_refit_from = block.get_index()
+	else:
+		_chip_refit_from = mini(_chip_refit_from, block.get_index())
+
+
+func _refit_chips() -> void:
+	for index in range(maxi(_chip_refit_from, 0), %Timeline.get_child_count()):
+		var block := %Timeline.get_child(index) as DialogicEventBlock
+		if block:
+			block.refit_chips()
+	_chip_refit_from = -1
 
 
 # Adds the events the chip's provider wants before block, in one undo step that also restores

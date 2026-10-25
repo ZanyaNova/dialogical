@@ -37,6 +37,8 @@ func _ready() -> void:
 	add_comment_delimiter("#", "", true)
 
 func _on_text_editor_text_changed() -> void:
+	if not chips.consume_text_change():
+		return
 	timeline_editor.current_resource_state = DialogicEditor.ResourceStates.UNSAVED
 	request_code_completion(true)
 	$UpdateTimer.start()
@@ -259,9 +261,9 @@ func _drop_data(at_position:Vector2, data:Variant) -> void:
 
 func _on_update_timer_timeout() -> void:
 	update_content_list()
-	# Typing settled: chips are placed and described against the current text again.
+	# Typing settled: chips are placed, described and sized against the current text again.
 	_chip_timeline = null
-	chips.refresh()
+	chips.refit()
 
 
 func _get_chip_context(line: int) -> DialogicChipContext:

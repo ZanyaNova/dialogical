@@ -54,6 +54,8 @@ func _autofocus() -> void:
 ################################################################################
 
 func _on_text_changed(_value := "") -> void:
+	if not chips.consume_text_change():
+		return
 	if chips.has_unknown_chips():
 		push_error("[Dialogic] '%s' not updated: its text holds chips whose shortcodes were lost. Reopen the timeline." % property_name)
 		return

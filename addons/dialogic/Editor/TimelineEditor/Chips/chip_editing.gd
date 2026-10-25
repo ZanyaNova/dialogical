@@ -77,6 +77,11 @@ var _snapping := false
 # Whole lines copied without a selection; pasting exactly them inserts above the caret's line.
 var _line_copy := ""
 var _popup: DialogicChipSearchPopup = null
+# Versions of the buffer refit() resized runs on, so undo() and redo() step over the refit with
+# the edit it followed.
+var _refit_bases: Dictionary[int, bool] = {}
+# The buffer without pads as consume_text_change() last saw it.
+var _seen_content := ""
 
 
 func _init(code_edit: CodeEdit) -> void:
@@ -99,6 +104,8 @@ func _init(code_edit: CodeEdit) -> void:
 	menu.add_separator()
 	menu.add_item(INSERT_MENU_LABEL, INSERT_MENU_ID)
 	menu.id_pressed.connect(_on_menu_id_pressed)
+	# Ours runs after TextEdit's own handler, so a menu Undo or Redo has already stepped.
+	menu.id_pressed.connect(_on_menu_undo_redo)
 
 
 #region RAW TEXT
@@ -140,6 +147,82 @@ func refresh() -> void:
 	_info_cache.clear()
 	if _overlay:
 		_overlay.queue_redraw()
+
+
+## Describes every chip again, like refresh(), and resizes the runs whose chip now needs a
+## different width (e.g. its label names a speaker that changed). Not an edit: carets and
+## selections stay on their text, undo() and redo() pass over it, and consume_text_change()
+## ignores it. Costs a describe per chip and changes no text when every run still fits.
+func refit() -> void:
+	refresh()
+	if not _is_active():
+		return
+	var base := edit.get_version()
+	var resized := false
+	# Pad counts by chip id and label: shaping dominates the cost, and chips repeat.
+	var pad_counts: Dictionary[String, int] = {}
+	for line in edit.get_line_count():
+		var runs := _get_runs(line)
+		# Right to left, so resizing a run leaves the columns of the ones before it valid.
+		for index in range(runs.size() - 1, -1, -1):
+			var run := runs[index]
+			var id := _get_run_id(line, run.x)
+			if id < 0:
+				continue
+			var info := _get_info(id, line)
+			var key := "%d %s %d" % [id, info.label, info.icon.get_instance_id() if info.icon else 0]
+			if not pad_counts.has(key):
+				pad_counts[key] = _get_pad_count(id, info)
+			var delta := pad_counts[key] - (run.y - run.x - 1)
+			if delta == 0:
+				continue
+			if not resized:
+				edit.begin_complex_operation()
+				resized = true
+			if delta > 0:
+				edit.insert_text(String.chr(_PAD).repeat(delta), line, run.y, true, true)
+			else:
+				edit.remove_text(line, run.y + delta, line, run.y)
+	if resized:
+		edit.end_complex_operation()
+		_refit_bases[base] = true
+
+
+## Whether the buffer's text changed since the last call, ignoring runs refit() resized. Hosts ask
+## it on text_changed, which TextEdit emits for refits too, and skip the change when it is false.
+func consume_text_change() -> bool:
+	var content := edit.text.replace(String.chr(_PAD), "")
+	var changed := content != _seen_content
+	_seen_content = content
+	return changed
+
+
+## Undoes the last edit together with the refits that followed it. Ctrl+Z comes here; code that
+## undoes calls this, not the edit's own undo().
+func undo() -> void:
+	edit.undo()
+	_step_over_refits(true)
+
+
+## Redoes the next edit together with the refits that followed it.
+func redo() -> void:
+	edit.redo()
+	_step_over_refits(false)
+
+
+# A version refit() started from has its refit next on the history; keep going until one that
+# doesn't.
+func _step_over_refits(undoing: bool) -> void:
+	while _refit_bases.has(edit.get_version()) and (edit.has_undo() if undoing else edit.has_redo()):
+		if undoing:
+			edit.undo()
+		else:
+			edit.redo()
+
+
+func _on_menu_undo_redo(id: int) -> void:
+	if id == TextEdit.MENU_UNDO or id == TextEdit.MENU_REDO:
+		_step_over_refits(id == TextEdit.MENU_UNDO)
 
 
 ## raw with each claimed shortcode replaced by its placeholder run. first_line is the buffer line
@@ -224,10 +307,14 @@ func _intern(shortcode: String) -> int:
 # _get_run_rect() reads those, so a run draws as floor(advances) wide at worst; it gets pads until
 # that still holds the chip.
 func _make_run(id: int, info: DialogicChipInfo) -> String:
-	var id_char := String.chr(_ID_FIRST + id)
-	var needed := ceilf(_get_chip_width(info)) - _get_advance(id_char)
+	return String.chr(_ID_FIRST + id) + String.chr(_PAD).repeat(_get_pad_count(id, info))
+
+
+# Pads after id's character that make its run hold the chip.
+func _get_pad_count(id: int, info: DialogicChipInfo) -> int:
 	var pad_width := maxf(_get_advance(String.chr(_PAD)), 1.0)
-	return id_char + String.chr(_PAD).repeat(maxi(ceili(needed / pad_width), 0))
+	var needed := ceilf(_get_chip_width(info)) - _get_advance(String.chr(_ID_FIRST + id))
+	return maxi(ceili(needed / pad_width), 0)
 
 
 # text's width in the edit's font, summed from its glyphs: every whole-text width the text server
@@ -400,6 +487,12 @@ func _on_gui_input(input: InputEvent) -> void:
 			edit.accept_event()
 		elif _is_active() and delete_around_chips(_get_delete_kind(key)):
 			edit.accept_event()
+		elif _is_active() and edit.editable and key.is_action("ui_undo", true):
+			edit.accept_event()
+			undo()
+		elif _is_active() and edit.editable and key.is_action("ui_redo", true):
+			edit.accept_event()
+			redo()
 		elif _is_active() and key.unicode > 0:
 			# TextEdit inserts the character after this handler.
 			_open_popup_on_typed_command.call_deferred()
