@@ -1307,10 +1307,10 @@ func indent_events() -> void:
 		else:
 			(entry as DialogicBranchEndBlock).parent_node_changed()
 		entry.set_indent.call_deferred(row.depth)
-	# A starter's bar summarizes its members, whose text may have changed without their rows. While
-	# loading, a run not built through its end waits for a later pass.
+	# A starter's bar summarizes its members from their rows, whose text may have changed without
+	# their layout changing.
 	for row in _row_model.rows:
-		if row.is_group_starter() and row.entry and row.get_group_end().entry:
+		if row.is_group_starter() and row.entry:
 			(row.entry as DialogicEventBlock).update_group_bar()
 	# Loading lists them once, when it ends.
 	if not _building_timeline:

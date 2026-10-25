@@ -505,19 +505,25 @@ func _place_collapse_button() -> void:
 	%CollapseButton.size_flags_horizontal = SIZE_SHRINK_END if field_expands else SIZE_EXPAND | SIZE_SHRINK_END
 
 
+# The empty-branch margin follows the row's end, built or not, as DialogicRowMetrics predicts it.
 func update_contain_ui():
 	if is_group_folded():
 		add_theme_constant_override("margin_bottom", 0)
-	elif end_node and ((contained_events and collapsed) or (not contained_events and not collapsed)):
+	elif _has_end() and ((contained_events and collapsed) or (not contained_events and not collapsed)):
 		add_theme_constant_override("margin_bottom", 30)
 	else:
 		add_theme_constant_override("margin_bottom", 0)
 
 
+# Whether this block opens a branch: its row has an end, whether or not the end is built.
+func _has_end() -> bool:
+	return row != null and row.end != null
+
+
 func _draw() -> void:
 	if is_group_folded():
 		return
-	if selected and end_node and not contained_events and not collapsed:
+	if selected and _has_end() and not contained_events and not collapsed:
 		draw_string(
 			get_theme_default_font(),
 			Vector2(
@@ -528,7 +534,7 @@ func _draw() -> void:
 			-1,
 			get_theme_default_font_size(), get_theme_color("font_placeholder_color", "Editor"))
 
-	if end_node and contained_events and collapsed:
+	if _has_end() and contained_events and collapsed:
 		var start_pos := Vector2(
 				%HeaderContent.global_position.x-global_position.x,
 				%VBox.global_position.y-global_position.y+%VBox.size.y+10)
