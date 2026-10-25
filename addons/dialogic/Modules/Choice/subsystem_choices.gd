@@ -5,7 +5,8 @@ extends DialogicSubsystem
 ## Emitted when a choice button was pressed. Info includes the keys 'button_index', 'text', 'event_index'.
 signal choice_selected(info:Dictionary)
 ## Emitted when a set of choices is reached and shown.
-## Info includes the keys 'choices' (an array of dictionaries with infos on all the choices).
+## Info includes the keys 'choices' (an array of dictionaries with infos on all the choices)
+## and 'group_cue', the opaque cue of the question's first choice (empty when it has none).
 signal question_shown(info:Dictionary)
 ## Emitted when a question was reached that has no usable choice (all hidden or disabled).
 signal invalid_question_reached
@@ -97,9 +98,10 @@ func hide_all_choices() -> void:
 ##		{'event_index':15, 'button_index':2, 'disabled':false, 'text':"My Choice2", 'visible':true},
 ##	]
 ## 'invalid':false # is true if all choices are either invisible or disabled
+## 'group_cue':"" # the first choice's group_cue, opaque to Dialogic
 ## }
 func get_current_question_info() -> Dictionary:
-	var question_info := {'choices':[]}
+	var question_info := {'choices':[], 'group_cue':""}
 
 	var button_idx := 1
 	var any_valid := false
@@ -110,6 +112,8 @@ func get_current_question_info() -> Dictionary:
 			continue
 
 		var choice_event: DialogicChoiceEvent = event
+		if question_info['choices'].is_empty():
+			question_info['group_cue'] = choice_event.group_cue
 		var choice_info := {}
 		choice_info['event_index'] = choice_index
 		choice_info['button_index'] = button_idx

@@ -284,7 +284,10 @@ func update_group_bar() -> void:
 	var summaries := PackedStringArray()
 	for member in group_members:
 		summaries.append(member.get_display_text(member.resource._get_group_summary()))
+	# Group fields (a name) stand where the event name would.
 	var count_text := "%ss · %d" % [resource.event_name, group_members.size()]
+	if %GroupBar.get_fields().get_child_count() > 0:
+		count_text = "· %d" % group_members.size()
 	%GroupBar.refresh(resource.event_color, count_text, group_folded, summaries)
 
 
@@ -421,9 +424,9 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		if shows_inline and build_header and mirror_of == null:
 			_create_inline_text(p)
 
-		if !build_body and p.location == 1:
+		if !build_body and p.location == DialogicEvent.Location.BODY:
 			continue
-		elif !build_header and p.location == 0:
+		elif !build_header and p.location != DialogicEvent.Location.BODY:
 			continue
 
 		### --------------------------------------------------------------------
@@ -488,8 +491,13 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			editor_node._load_display_info(p.display_info)
 
 		var location: Control = %HeaderContent
-		if p.location == 1:
+		if p.location == DialogicEvent.Location.BODY:
 			location = current_body_container
+		elif p.location == DialogicEvent.Location.GROUP:
+			location = %GroupBar.get_fields()
+			# Plain text in the pill, editable in place.
+			if editor_node is LineEdit:
+				(editor_node as LineEdit).flat = true
 		# What sits in location: the field, or the holder of the line's body editor.
 		var placed: Control = editor_node
 		if field_list[-1].inline_when_fits and editor_node is TextEdit:

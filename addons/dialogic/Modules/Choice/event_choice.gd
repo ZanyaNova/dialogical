@@ -28,8 +28,15 @@ enum ElseActions {HIDE=0, DISABLE=1, DEFAULT=2}
 		requirement_display_name = _get_requirement_label()
 		ui_update_needed.emit()
 ## An opaque cue the game runs while this choice is hovered or focused, handed over by
-## the Choices subsystem's choice_hovered signal. Dialogic never reads it.
+## the Choices subsystem's choice_hovered signal. Dialogic never reads it; a chip field edits it.
 @export var hover_cue := ""
+## A note naming this run of choices in the editor's group bar; empty shows "Choices". Only the
+## run's first choice's is shown, and nothing reads it at runtime.
+@export var group_name := ""
+## An opaque cue the game runs when this run of choices appears (question_shown's 'group_cue'),
+## and again when a hovered choice is left. Only the run's first choice's is used; Dialogic never
+## reads it.
+@export var group_cue := ""
 
 
 ## UI helper
@@ -44,7 +51,8 @@ var requirement_display_name := ""
 
 #endregion
 
-var regex := RegEx.create_from_string(r'- (?<text>(?>\\\||(?(?=.*\|)[^|]|(?!\[if)[^|]))*)\|?\s*(\[if(?<condition>([^\]\[]|\[[^\]]*\])+)\])?\s*(\[(?<shortcode>[^]]*)\])?')
+# The shortcode may hold bracketed values: chip fields store shortcodes, unescaped.
+var regex := RegEx.create_from_string(r'- (?<text>(?>\\\||(?(?=.*\|)[^|]|(?!\[if)[^|]))*)\|?\s*(\[if(?<condition>([^\]\[]|\[[^\]]*\])+)\])?\s*(\[(?<shortcode>([^\]\[]|\[[^\]]*\])*)\])?')
 
 #region EXECUTION
 ################################################################################
@@ -102,6 +110,23 @@ func _get_end_branch_control() -> Control:
 
 func _get_group_summary() -> String:
 	return text.strip_edges()
+
+
+## Whether the choice at index in events starts its run, the question's first choice: the event
+## before it is not the end of another choice. events include end branches, as a timeline's do.
+## The run's first choice holds group_name and group_cue.
+static func starts_group(events: Array[DialogicEvent], index: int) -> bool:
+	if index <= 0 or not events[index - 1] is DialogicEndBranchEvent:
+		return true
+	var depth := 0
+	for i in range(index - 1, -1, -1):
+		if events[i] is DialogicEndBranchEvent:
+			depth += 1
+		elif events[i].can_contain_events:
+			depth -= 1
+			if depth == 0:
+				return not events[i] is DialogicChoiceEvent
+	return true
 #endregion
 
 
@@ -146,6 +171,8 @@ func from_text(string:String) -> void:
 		shortcode.erase("alt_text")
 		shortcode.erase("requirement")
 		shortcode.erase("hover")
+		shortcode.erase("group_name")
+		shortcode.erase("group_cue")
 		# Unescaped as load_from_shortcode_parameters() does, so re-saving keeps the value.
 		for key: String in shortcode:
 			shortcode[key] = String(shortcode[key]).replace('\\"', '"')
@@ -155,6 +182,8 @@ func from_text(string:String) -> void:
 
 func get_shortcode_parameters() -> Dictionary:
 	return {
+		"group_name"	: {"property": "group_name", 		"default": ""},
+		"group_cue"		: {"property": "group_cue", 		"default": ""},
 		"else"			: {"property": "else_action", 		"default": ElseActions.DEFAULT,
 									"suggestions": func(): return {
 										"Default"	:{'value':ElseActions.DEFAULT, 'text_alt':['default']},
@@ -195,6 +224,13 @@ func _get_property_original_translation(property:String) -> String:
 ################################################################################
 
 func build_event_editor() -> void:
+	add_group_edit("group_name", ValueType.SINGLELINE_TEXT, {
+			"placeholder": "Choices",
+			"tooltip": "A name for this group of choices, as a note; nothing reads it in game."})
+	add_group_edit("group_cue", ValueType.MULTILINE_TEXT, {
+			"single_line": true,
+			"placeholder": "(No cue)",
+			"tooltip": "A cue the game runs when these choices appear (e.g. a camera); leaving a hovered choice returns to it."})
 	add_header_edit("text", ValueType.SINGLELINE_TEXT, {'autofocus':true, 'dialogue':true})
 	add_body_edit("", ValueType.LABEL, {"text":"Condition:"})
 	add_body_edit("_has_condition", ValueType.BOOL_BUTTON, {"editor_icon":["Add", "EditorIcons"], "tooltip":"Add Condition"}, "not _has_condition")
@@ -230,10 +266,11 @@ func build_event_editor() -> void:
 			'left_text':'Disabled text:',
 			'placeholder':'(Empty for same)'}, 'allow_alt_text()')
 	add_body_line_break()
-	add_body_edit("hover_cue", ValueType.SINGLELINE_TEXT, {
+	add_body_edit("hover_cue", ValueType.MULTILINE_TEXT, {
+			"single_line": true,
 			"left_text": "Hover:",
 			"placeholder": "(None)",
-			"tooltip_text": "A cue the game runs while this choice is hovered or focused."})
+			"tooltip": "A cue the game runs while this choice is hovered or focused (e.g. a camera)."})
 	add_body_line_break()
 	add_body_edit("extra_data", ValueType.DICTIONARY, {"left_text":"Extra Data:"})
 

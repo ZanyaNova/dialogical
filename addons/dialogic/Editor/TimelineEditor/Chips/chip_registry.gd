@@ -60,6 +60,7 @@ static func describe(shortcode: String, context: DialogicChipContext) -> Dialogi
 static func get_new_event_prefill(event: DialogicEvent, context: DialogicChipContext) -> String:
 	if not has_providers() or get_chip_property(event).is_empty():
 		return ""
+	context.property = get_chip_property(event)
 	var prefill := ""
 	for provider in get_providers():
 		prefill += provider.get_new_event_prefill(event, context)

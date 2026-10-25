@@ -291,6 +291,7 @@ func _create_row(branch: DialogicEventBlock, starter: DialogicEventBlock) -> Row
 		row.bar_copy = _create_copy(row, starter, true)
 		row.bar_copy.size_flags_horizontal = SIZE_SHRINK_BEGIN
 		row.bar_copy.get_group_bar().fold_toggled.connect(_on_pill_fold_toggled.bind(row))
+		row.bar_copy.content_changed.connect(starter.refresh_from_resource)
 		row.bar_copy.gui_input.connect(_on_part_gui_input.bind(row, true))
 	if branch:
 		row.header_copy = _create_copy(row, branch, false)

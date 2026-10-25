@@ -83,8 +83,9 @@ var event_category := "Other"
 
 ### Editor UI creation ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-## To differentiate fields that should go to the header and to the body
-enum Location {HEADER, BODY}
+## To differentiate fields that should go to the header and to the body. GROUP fields sit in the
+## group bar over a run of grouping events (wants_to_group), shown on the run's first event only.
+enum Location {HEADER, BODY, GROUP}
 
 ## To differentiate the different types of fields for event properties in the visual editor
 enum ValueType {
@@ -445,10 +446,12 @@ func is_string_full_event(string: String) -> bool:
 	return true
 
 
-## Used to get all the shortcode parameters in a string as a dictionary.
+## Used to get all the shortcode parameters in a string as a dictionary. A value that starts and
+## ends with "[" "]" is stored unescaped (value_to_string()), so it may be several shortcodes with
+## text between them, e.g. chips: hover="[cam subject="kilna"] [em …]".
 func parse_shortcode_parameters(shortcode: String) -> Dictionary:
 	var regex := RegEx.new()
-	regex.compile(r'(?<parameter>[^\s=]*)\s*=\s*"(?<value>(\{[^}]*\}|\[[^]]*\]|([^"]|\\")*|))(?<!\\)\"')
+	regex.compile(r'(?<parameter>[^\s=]*)\s*=\s*"(?<value>(\{[^}]*\}|\[[^]]*\]([^"\[]*\[[^]]*\])*|([^"]|\\")*|))(?<!\\)\"')
 	var dict := {}
 	for result in regex.search_all(shortcode):
 		dict[result.get_string('parameter')] = result.get_string('value')
@@ -588,6 +591,22 @@ func add_body_edit(variable:String, editor_type := ValueType.LABEL, extra_info:=
 		"left_text" 	: extra_info.get('left_text', ''),
 		"right_text" 	: extra_info.get('right_text', ''),
 		"condition" 	: condition,
+		})
+
+
+## A field in the group bar of a run of this event (see [enum Location]); only for events with
+## [member wants_to_group]. Stored on the event, so the run's first event holds the group's value.
+func add_group_edit(variable:String, editor_type := ValueType.SINGLELINE_TEXT, extra_info:= {}) -> void:
+	editor_list.append({
+		"name" 			: variable,
+		"type" 			: typeof(get(variable)),
+		"location" 		: Location.GROUP,
+		"usage" 		: PROPERTY_USAGE_DEFAULT,
+		"field_type" 	: editor_type,
+		"display_info" 	: extra_info,
+		"left_text" 	: extra_info.get('left_text', ''),
+		"right_text" 	: extra_info.get('right_text', ''),
+		"condition" 	: "",
 		})
 
 

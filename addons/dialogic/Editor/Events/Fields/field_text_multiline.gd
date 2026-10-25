@@ -34,6 +34,7 @@ func _ready() -> void:
 
 func _load_display_info(info:Dictionary) -> void:
 	_single_line = info.get('single_line', false)
+	self.placeholder_text = info.get('placeholder', '')
 	if _single_line:
 		self.wrap_mode = TextEdit.LINE_WRAPPING_NONE
 		self.scroll_fit_content_width = true
@@ -60,10 +61,14 @@ func _on_text_changed(_value := "") -> void:
 
 
 func _get_chip_context(_line: int) -> DialogicChipContext:
+	var context: DialogicChipContext
 	if chip_context_source.is_valid():
-		return chip_context_source.call()
-	var events: Array[DialogicEvent] = [event_resource]
-	return DialogicChipContext.new(null, events, 0)
+		context = chip_context_source.call()
+	else:
+		var events: Array[DialogicEvent] = [event_resource]
+		context = DialogicChipContext.new(null, events, 0)
+	context.property = property_name
+	return context
 
 #endregion
 

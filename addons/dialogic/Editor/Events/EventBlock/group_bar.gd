@@ -37,6 +37,12 @@ func refresh(color: Color, count_text: String, folded: bool, summaries: PackedSt
 	size_flags_horizontal = SIZE_FILL if folded else SIZE_SHRINK_BEGIN
 
 
+## The pill's holder for the starter event's group fields (DialogicEvent.Location.GROUP), before
+## the count.
+func get_fields() -> HBoxContainer:
+	return %GroupFields
+
+
 ## Where the group's hierarchy line leaves the pill: under the fold arrow, at the pill's bottom.
 func get_line_origin() -> Vector2:
 	var pill_rect: Rect2 = %Pill.get_global_rect()
