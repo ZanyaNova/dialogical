@@ -113,6 +113,7 @@ func enable_until_event(timeline: DialogicTimeline, event_index: int) -> void:
 func end_targeted_skip() -> void:
 	_pending_event_timeline = null
 	_pending_event_index = -1
+	_warn_unreached()
 	if enabled and (until_input_wait or until_event_index >= 0):
 		enabled = false
 
@@ -163,10 +164,16 @@ func _on_timeline_started() -> void:
 	enabled = true
 
 
+# An earlier timeline whose end lands after the target's timeline started leaves it skipping.
 func _on_timeline_ended() -> void:
-	if until_event_index >= 0:
-		push_warning("[Dialogic] Auto-skip's timeline ended before its target %s." % describe_target())
+	if until_event_index >= 0 and DialogicUtil.autoload().current_timeline != until_event_timeline:
+		_warn_unreached()
 		enabled = false
+
+
+func _warn_unreached() -> void:
+	if until_event_index >= 0:
+		push_warning("[Dialogic] Auto-skip ended before reaching its target %s." % describe_target())
 
 
 static func _describe_event(timeline: DialogicTimeline, event_index: int) -> String:
