@@ -220,17 +220,29 @@ func _intern(shortcode: String) -> int:
 	return _raw_by_id.size() - 1
 
 
+# The run is measured by its exact glyph advances. TextEdit places characters at whole pixels and
+# _get_run_rect() reads those, so a run draws as floor(advances) wide at worst; it gets pads until
+# that still holds the chip.
 func _make_run(id: int, info: DialogicChipInfo) -> String:
-	var font := edit.get_theme_font("font")
-	var font_size := edit.get_theme_font_size("font_size")
 	var id_char := String.chr(_ID_FIRST + id)
-	var needed := _get_chip_width(info) - font.get_string_size(id_char, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-	var pad_width := maxf(font.get_string_size(String.chr(_PAD), HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x, 1.0)
+	var needed := ceilf(_get_chip_width(info)) - _get_advance(id_char)
+	var pad_width := maxf(_get_advance(String.chr(_PAD)), 1.0)
 	return id_char + String.chr(_PAD).repeat(maxi(ceili(needed / pad_width), 0))
 
 
+# text's width in the edit's font, summed from its glyphs: every whole-text width the text server
+# reports is rounded up.
+func _get_advance(text: String) -> float:
+	var line := TextLine.new()
+	line.add_string(text, edit.get_theme_font("font"), edit.get_theme_font_size("font_size"))
+	var advance := 0.0
+	for glyph in TextServerManager.get_primary_interface().shaped_text_get_glyphs(line.get_rid()):
+		advance += glyph["advance"] * glyph["repeat"]
+	return advance
+
+
 # The chip's content, which _get_chip_width() measures and _draw_chip() draws: the label shaped
-# in the edit's font, and the icon's side (0 without one).
+# in the edit's font, and the icon's side (0 without one). Both read the label's rounded-up size.
 func _shape_label(info: DialogicChipInfo) -> TextLine:
 	var label := TextLine.new()
 	label.add_string(info.label, edit.get_theme_font("font"), edit.get_theme_font_size("font_size"))
