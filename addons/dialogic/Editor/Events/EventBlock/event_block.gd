@@ -770,6 +770,11 @@ func set_property(property_name:String, value:Variant) -> void:
 		chip_context_changed.emit()
 	if end_node:
 		end_node.parent_node_changed()
+	# The end marker above shows this event too (a condition's end offers Else unless an Elif or
+	# Else follows it).
+	var above: DialogicBranchEndBlock = visual_editor.get_block_above(self) as DialogicBranchEndBlock if visual_editor else null
+	if above:
+		above.parent_node_changed()
 
 
 func _evaluate_visibility_condition(p: Dictionary) -> bool:

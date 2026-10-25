@@ -76,11 +76,12 @@ class Row:
 				return false
 		return true
 
-	# Everything that changes how the row's entry is laid out. An end row also shows the row
-	# after it (a condition's end offers Else only when no Elif or Else follows).
+	# Everything that changes how the row's entry is laid out; a collapsed branch draws an icon per
+	# contained event. An end row also shows the row after it (a condition's end offers Else only
+	# when no Elif or Else follows).
 	func _signature(next: Row) -> Array:
 		return [depth, hidden, filter, parent, group_starter, group_members, group_folded,
-				collapsed, contained_events.is_empty(), next.event if next and is_end() else null]
+				collapsed, contained_events.duplicate(), next.event if next and is_end() else null]
 
 	# Rows link to each other in cycles; a row leaving the model drops its links so it can free.
 	func _clear_links() -> void:

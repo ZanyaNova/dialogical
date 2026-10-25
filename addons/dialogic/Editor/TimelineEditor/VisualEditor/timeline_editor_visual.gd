@@ -87,6 +87,7 @@ func save_timeline() -> void:
 	if !is_inside_tree():
 		return
 	# A field edit changes its event's fingerprint; resave it even when nothing else is unsaved.
+	_sync_row_model()
 	_save_fold_state()
 
 	# return if resource is unchanged
