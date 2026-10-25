@@ -48,6 +48,15 @@ class Row:
 	var selected := false
 	## On a branch opener: the events directly inside it, nested end events included.
 	var contained_events: Array[DialogicEvent] = []
+	## Whether a line (a text event's) shows in the header rather than the body. Starts true, so a
+	## row's first decision only asks whether the line fits; DialogicRowMetrics.decide_inline().
+	var text_inline := true
+	## What the row's block last showed of its own layout, for predicting it once freed.
+	var shape: DialogicRowMetrics.RowShape = null
+	## Height predict_heights() gave the row, shown or not.
+	var predicted_height := 0.0
+	## The built block's height, or -1 without one.
+	var measured_height := -1.0
 	# What this row looked like when take_changed_rows() last returned; see _signature().
 	var _taken_signature := []
 
@@ -68,6 +77,12 @@ class Row:
 
 	func is_end() -> bool:
 		return event is DialogicEndBranchEvent
+
+	## Height the row takes in the timeline: its block's when built, else predicted; 0 hidden.
+	func get_height() -> float:
+		if not is_shown():
+			return 0.0
+		return measured_height if entry and measured_height >= 0.0 else predicted_height
 
 	## Whether the row shows: the filter decides while it runs, collapses and folds otherwise.
 	func is_shown() -> bool:
@@ -311,6 +326,13 @@ func apply_filter(matches: Callable) -> void:
 	for row in rows:
 		if row.is_end() and row.opener and row.opener.filter != Filter.OUT:
 			row.filter = Filter.CONTEXT
+
+
+## Predicts every row's height in a timeline width wide; see DialogicRowMetrics.predict().
+func predict_heights(metrics: DialogicRowMetrics, width: float, settings: DialogicVisualEditorSettings) -> void:
+	for index in rows.size():
+		var next: Row = rows[index + 1] if index + 1 < rows.size() else null
+		rows[index].predicted_height = metrics.predict(rows[index], next, width, settings)
 
 
 ## The selected rows, in timeline order.

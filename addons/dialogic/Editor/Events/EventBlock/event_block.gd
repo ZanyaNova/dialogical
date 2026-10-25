@@ -59,7 +59,16 @@ var _own_collapsed := false
 var body_is_content := false
 ## Whether the body edit marked inline_when_fits (a text event's line) shows in the header,
 ## because it fits there. Otherwise it is in the body, previewed in the header while collapsed.
-var text_inline := false
+## Held by the block's row, like collapsed.
+var text_inline: bool:
+	get:
+		return row.text_inline if row else _own_text_inline
+	set(value):
+		if row:
+			row.text_inline = value
+		else:
+			_own_text_inline = value
+var _own_text_inline := true
 
 # The header slot for the inline_when_fits edit: a one-line editor, or a preview of the text.
 var _inline_slot: Control = null
@@ -870,7 +879,7 @@ func _apply_field_style() -> void:
 
 ## Whether this block's dialogue hugs the right edge of its row, per the setting for its kind.
 func _hugs_right() -> bool:
-	return settings.choices_right_justified if resource is DialogicChoiceEvent else settings.dialogue_right_justified
+	return DialogicRowMetrics.hugs_right(resource, settings)
 
 
 ## A header dialogue field (a choice's text) takes the header's free room and sits at its right
@@ -1102,14 +1111,8 @@ func _readable_uid(text: String) -> String:
 # fits on one line beside the other header fields, so short lines take one row. It moves back
 # as the block narrows or the line grows, live while typing, carrying focus and caret.
 
-## Leeway before a body line moves back into the header, so a line at the edge doesn't flicker.
-const INLINE_HYSTERESIS := 12.0
 ## Opacity of the header preview of a collapsed line.
 const INLINE_PREVIEW_OPACITY := 0.5
-## Room added past the body line's longest line so it doesn't wrap early, in unscaled pixels.
-const BODY_TEXT_SLACK := 8.0
-## TextEdit wraps this far, in pixels, before its right edge (its internal wrap_right_offset).
-const TEXT_EDIT_WRAP_OFFSET := 10.0
 
 
 func _create_inline_text(p: Dictionary) -> void:
@@ -1150,7 +1153,8 @@ func _create_inline_text(p: Dictionary) -> void:
 	_inline_slot.add_child(_inline_preview)
 	_inline_slot.custom_minimum_size.y = _inline_edit.get_combined_minimum_size().y
 
-	text_inline = _may_inline(_get_inline_value())
+	# A row keeps its line in the body if it was there: the hysteresis needs the last decision.
+	text_inline = text_inline and _may_inline(_get_inline_value())
 	# The header, not the slot: the slot follows the line, so only the header sees the row change.
 	%Header.resized.connect(_update_inline_text)
 	%Header.sort_children.connect(_layout_inline)
@@ -1166,9 +1170,8 @@ func _update_inline_text() -> void:
 	if not _inline_slot.is_inside_tree() or _get_header_room() <= 0.0:
 		return
 	var text := _get_inline_value()
-	var room := minf(_get_header_room(), _get_line_max_width()) \
-			- (0.0 if text_inline else INLINE_HYSTERESIS * DialogicUtil.get_editor_scale())
-	var fits := _may_inline(text) and _get_inline_width(text) <= room
+	var fits := DialogicRowMetrics.decide_inline(_may_inline(text), text_inline, _get_inline_width(text),
+			_get_header_room(), _get_line_max_width())
 	if fits != text_inline:
 		var caret := _get_text_caret()
 		text_inline = fits
@@ -1246,15 +1249,8 @@ func _layout_body_text() -> void:
 	var room := _get_line_room(_body_text_holder)
 	if hug and _inline_slot:
 		room = minf(room, _get_header_room())
-	var font := field.get_theme_font("font")
-	var font_size := field.get_theme_font_size("font_size")
-	var longest := 0.0
-	for line in field.text.split("\n"):
-		longest = maxf(longest, font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
-	# Everything TextEdit takes from its width before it wraps; short of it, the line wraps a word early.
-	var padding: float = field.get_theme_stylebox("normal").get_minimum_size().x + field.get_total_gutter_width() \
-			+ field.get_theme_constant("caret_width") + TEXT_EDIT_WRAP_OFFSET + BODY_TEXT_SLACK * DialogicUtil.get_editor_scale()
-	var width := minf(longest + padding, minf(room, _get_line_max_width()))
+	var style := DialogicRowMetrics.TextStyle.of_text_edit(field)
+	var width := style.get_body_width(field.text, minf(room, _get_line_max_width()))
 	field.size.x = width
 	# Hugging, it ends where the header slot does, before the chevron, as a line in the header
 	# does; so it meets the speaker with no gap and never covers the chevron.
@@ -1271,10 +1267,8 @@ func _layout_body_text() -> void:
 	# back and forth inside one message queue flush.
 	var header_min: float = %Header.get_combined_minimum_size().y
 	var header_height: float = header_min + %VBox.get_theme_constant("separation")
-	# Under a few characters of room the line would only sit in a sliver beside the name.
-	var min_room := padding + font.get_string_size("MMMM", HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
-	var rises: bool = hug and _inline_slot != null and not text_inline and field.is_visible_in_tree() and room >= min_room \
-			and field.size.y >= header_min
+	var rises: bool = _inline_slot != null and not text_inline and field.is_visible_in_tree() \
+			and DialogicRowMetrics.decide_rise(hug, room, style.get_min_rise_room(), field.size.y, header_min)
 	%Body.add_theme_constant_override("margin_top", -int(header_height) if rises else 0)
 	if _inline_slot:
 		_layout_inline()
@@ -1291,7 +1285,32 @@ func _get_line_room(holder: Control) -> float:
 
 ## Widest a line grows before it wraps, from DialogicVisualEditorSettings.dialogue_max_width.
 func _get_line_max_width() -> float:
-	return settings.dialogue_max_width * DialogicUtil.get_editor_scale()
+	return DialogicRowMetrics.get_line_max_width(settings)
+
+
+## What this block shows of its row's layout, for DialogicRowMetrics.learn(). Read once laid out.
+func sample_metrics() -> DialogicRowMetrics.Sample:
+	var sample := DialogicRowMetrics.Sample.new()
+	sample.height = size.y
+	if _inline_slot == null:
+		return sample
+	var indent := DialogicRowMetrics.get_indent_width(current_indent_level)
+	var header_min: float = %Header.get_combined_minimum_size().y
+	sample.header_offset = size.x - indent - _get_header_room()
+	sample.header_height = header_min
+	sample.rise = int(header_min + %VBox.get_theme_constant("separation"))
+	sample.inline_style = DialogicRowMetrics.TextStyle.of_line_edit(_inline_edit)
+	sample.property = _inline_property
+	var field := _get_body_text_field()
+	if field == null or _body_text_holder == null:
+		return sample
+	sample.body_style = DialogicRowMetrics.TextStyle.of_text_edit(field)
+	sample.layout_text = field.text
+	# A hidden body keeps its last size, which no longer fits the row.
+	if not text_inline and field.is_visible_in_tree():
+		sample.body_offset = size.x - indent - _get_line_room(_body_text_holder)
+		sample.text_height = field.size.y + %Body.get_theme_constant("margin_top")
+	return sample
 
 
 func _get_inline_value() -> String:
@@ -1300,11 +1319,7 @@ func _get_inline_value() -> String:
 
 ## Width the one-line editor needs to show text whole, its caret included.
 func _get_inline_width(text: String) -> float:
-	var font := _inline_edit.get_theme_font("font")
-	var font_size := _inline_edit.get_theme_font_size("font_size")
-	var padding := _inline_edit.get_theme_stylebox("normal").get_minimum_size().x
-	return font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x + padding \
-			+ _inline_edit.get_theme_constant("caret_width") + 2.0
+	return DialogicRowMetrics.TextStyle.of_line_edit(_inline_edit).get_inline_width(text)
 
 
 ## The body's editor for the line; null until the body is built.

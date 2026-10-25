@@ -70,6 +70,8 @@ var _load_generation := 0
 ## The rows' tree state: nesting, groups, collapses, folds and the filter. Its order follows
 ## The timeline's rows; %Timeline's children follow its order (see _sync_entries()).
 var _row_model := DialogicTimelineRowModel.new()
+## Predicts the heights of rows without blocks; see update_row_heights().
+var row_metrics := DialogicRowMetrics.new()
 var drag_allowed := false
 ## Where the left button went down on a block; a drag starts only once the mouse
 ## moves DialogicTimelineArea.DRAG_THRESHOLD away.
@@ -120,6 +122,8 @@ func _notification(what:int) -> void:
 		save_timeline()
 	elif what == NOTIFICATION_PREDELETE:
 		_row_model.clear()
+	elif what == NOTIFICATION_THEME_CHANGED:
+		row_metrics.clear()
 
 
 func load_timeline(resource:DialogicTimeline) -> void:
@@ -241,6 +245,7 @@ func _ready() -> void:
 	%EventPalette.draw.connect(_draw_palette_background)
 	%TimelineArea.sticky_headers = %StickyHeaders
 	%TimelineArea.set_settings(settings)
+	settings.changed.connect(row_metrics.clear)
 	%SettingsPanel.setup(settings)
 	_set_settings_panel_open(DialogicUtil.get_editor_setting(SETTINGS_PANEL_OPEN_SETTING, false), false)
 	get_viewport().gui_focus_changed.connect(_on_gui_focus_changed)
@@ -609,6 +614,7 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	row._taken_signature = []
 	%Timeline.add_child(entry)
 	%Timeline.move_child(entry, row.index)
+	entry.resized.connect(_on_entry_resized.bind(entry))
 	entry.gui_input.connect(_on_event_block_gui_input.bind(entry))
 	if entry is DialogicEventBlock:
 		(entry as DialogicEventBlock).build_editor()
@@ -1123,6 +1129,31 @@ func scroll_to_piece(piece_index:int) -> void:
 
 ## Lays out every entry from the row model: indent, visibility, groups and the filter. Only
 ## entries whose row changed are touched.
+func _on_entry_resized(entry: DialogicTimelineEntry) -> void:
+	if entry.row:
+		entry.row.measured_height = entry.size.y
+
+
+## Teaches row_metrics every shown built row's layout. Call once the blocks are laid out.
+func learn_row_metrics() -> void:
+	var rows := _row_model.rows
+	for index in rows.size():
+		var row := rows[index]
+		if row.entry == null or not row.is_shown():
+			continue
+		var next: DialogicTimelineRowModel.Row = rows[index + 1] if index + 1 < rows.size() else null
+		var block := row.entry as DialogicEventBlock
+		var sample := block.sample_metrics() if block else DialogicRowMetrics.Sample.new()
+		if block == null:
+			sample.height = row.entry.size.y
+		row_metrics.learn(row, next, sample)
+
+
+## Predicts every row's height in a timeline width wide, into each row's predicted_height.
+func predict_row_heights(width: float) -> void:
+	_row_model.predict_heights(row_metrics, width, settings)
+
+
 func indent_events() -> void:
 	_row_model.rebuild()
 	_save_fold_state()
