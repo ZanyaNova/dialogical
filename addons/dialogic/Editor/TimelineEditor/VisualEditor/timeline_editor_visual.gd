@@ -68,6 +68,9 @@ var _load_generation := 0
 ################## TIMELINE EVENT MANAGEMENT ###################################
 ################################################################################
 var selected_items: Array = []
+## The rows' tree state: nesting, groups, collapses, folds and the filter. Its order follows
+## %Timeline's children, synced by _sync_row_model().
+var _row_model := DialogicTimelineRowModel.new()
 var drag_allowed := false
 ## Where the left button went down on a block; a drag starts only once the mouse
 ## moves DialogicTimelineArea.DRAG_THRESHOLD away.
@@ -84,7 +87,7 @@ func save_timeline() -> void:
 	if !is_inside_tree():
 		return
 	# A field edit changes its event's fingerprint; resave it even when nothing else is unsaved.
-	_save_fold_state(%Timeline.get_children())
+	_save_fold_state()
 
 	# return if resource is unchanged
 	if timeline_editor.current_resource_state != DialogicEditor.ResourceStates.UNSAVED:
@@ -118,6 +121,8 @@ func save_timeline() -> void:
 func _notification(what:int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		save_timeline()
+	elif what == NOTIFICATION_PREDELETE:
+		_row_model.clear()
 
 
 func load_timeline(resource:DialogicTimeline) -> void:
@@ -218,12 +223,13 @@ func _on_batch_loaded() -> void:
 	update_content_list()
 	_building_timeline = false
 	# Drops saved entries that no longer matched; the save in indent_events() skipped while loading.
-	_save_fold_state(%Timeline.get_children())
+	_save_fold_state()
 
 
 func clear_timeline_nodes() -> void:
 	deselect_all_items()
 	%StickyHeaders.clear_rows()
+	_row_model.clear()
 	for event in %Timeline.get_children():
 		event.free()
 #endregion
@@ -1140,76 +1146,31 @@ func scroll_to_piece(piece_index:int) -> void:
 		%TimelineArea.scroll_vertical = height
 
 
+## Lays out every entry from the row model: indent, visibility, groups and the filter. Only
+## entries whose row changed are touched.
 func indent_events() -> void:
-	var indent: int = 0
-	var event_list: Array = %Timeline.get_children()
+	_sync_row_model()
+	_save_fold_state()
+	_refit_after_structural_change()
+	_apply_filter()
 
-	_save_fold_state(event_list)
-	_refit_after_structural_change(event_list)
-	if event_list.size() < 2:
-		return
-
-	_assign_groups(event_list)
-
-	# Entries are hidden up to hidden_until: a collapsed branch keeps its end marker visible,
-	# a folded group hides through its end.
-	var hidden_until: DialogicTimelineEntry = null
-	var hide_last := false
-
-	# will be applied to the indent after the current event
-	var delayed_indent: int = 0
-
-	var current_contain_events := []
-
-	for block in event_list:
-		if not block is DialogicTimelineEntry:
-			continue
-
-		# The innermost open branch; for an end marker that is still its own branch, popped below.
-		block.parent_block = current_contain_events[-1][0] if current_contain_events else null
-
-		if hidden_until:
-			# Everything inside stays hidden, nested branches and groups included.
-			block.visible = block == hidden_until and not hide_last
-			if block == hidden_until:
-				hidden_until = null
+	for row in _row_model.take_changed_rows():
+		var entry := row.entry
+		var shown := row.is_shown()
+		if entry.visible != shown:
+			entry.visible = shown
+		var block := entry as DialogicEventBlock
+		if block:
+			block.set_filter_context(row.filter == DialogicTimelineRowModel.Filter.CONTEXT)
+			if not row.is_group_starter():
+				block.update_group_bar()
 		else:
-			block.show()
-			if block is DialogicEventBlock and block.is_group_folded():
-				hidden_until = block.get_group_end()
-				hide_last = true
-			elif block is DialogicEventBlock and block.end_node and block.collapsed:
-				hidden_until = block.end_node
-				hide_last = false
-		if block is DialogicEventBlock:
-			block.update_group_bar()
-
-
-		delayed_indent = 0
-		if block.resource.wants_to_group:
-			indent += 1
-
-		if block.resource is DialogicEndBranchEvent:
-			block.parent_node_changed()
-			delayed_indent -= 1
-			if block.parent_node.resource.wants_to_group:
-				delayed_indent -= 1
-			if block.parent_node.resource.can_contain_events:
-				var contained : Array = current_contain_events.pop_back()
-				contained[0].contained_events = contained[1]
-		if current_contain_events:
-			current_contain_events[-1][1].append(block.resource)
-		if block.resource.can_contain_events:
-			delayed_indent = 1
-			current_contain_events.append([block, []])
-
-		if indent >= 0:
-			block.set_indent.call_deferred(indent)
-		else:
-			block.set_indent.call_deferred(0)
-		indent += delayed_indent
-
-	_apply_filter(event_list)
+			(entry as DialogicBranchEndBlock).parent_node_changed()
+		entry.set_indent.call_deferred(row.depth)
+	# A starter's bar summarizes its members, whose text may have changed without their rows.
+	for row in _row_model.rows:
+		if row.is_group_starter():
+			(row.entry as DialogicEventBlock).update_group_bar()
 
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -1217,24 +1178,40 @@ func indent_events() -> void:
 	%StickyHeaders.refresh()
 
 
+# Gives each new entry a row and sets the model's order to %Timeline's children, then rebuilds it.
+# A block that collapsed before it had a row hands that over.
+func _sync_row_model() -> void:
+	var order: Array[DialogicTimelineRowModel.Row] = []
+	for entry: DialogicTimelineEntry in %Timeline.get_children():
+		if entry.row == null:
+			var row := DialogicTimelineRowModel.Row.new(entry.resource, entry)
+			var block := entry as DialogicEventBlock
+			if block:
+				row.collapsed = block.collapsed
+				row.group_folded = block.group_folded
+			entry.row = row
+		order.append(entry.row)
+	_row_model.set_order(order)
+
+
 ## Remembers collapsed content (branches, slim lines) and folded groups, per user and per
 ## timeline, never in the timeline itself: each entry is an event index with a fingerprint of the
 ## event's text. Restoring takes the matching event nearest that index, so an outside edit that
 ## shifts events still finds them; an edited event loses its entry. Skipped while loading, when
 ## the timeline is still partial.
-func _save_fold_state(event_list: Array) -> void:
+func _save_fold_state() -> void:
 	if _building_timeline or not timeline_editor.current_resource:
 		return
 	var collapsed := {}
 	var folded := {}
-	for entry in event_list:
-		var block := entry as DialogicEventBlock
+	for row in _row_model.rows:
+		var block := row.entry as DialogicEventBlock
 		if block == null:
 			continue
-		if block.collapsed and (block.end_node or block.body_is_content):
-			collapsed[block.get_index()] = _fingerprint(block)
-		if block.is_group_folded():
-			folded[block.get_index()] = _fingerprint(block)
+		if row.collapsed and (row.end or block.body_is_content):
+			collapsed[row.index] = _fingerprint(row.event)
+		if row.is_group_folded():
+			folded[row.index] = _fingerprint(row.event)
 	var state := {"collapsed": collapsed, "folded": folded}
 	if collapsed.is_empty() and folded.is_empty():
 		state = {}
@@ -1258,18 +1235,20 @@ func _restore_fold_state() -> void:
 	_fold_state = saved if saved is Dictionary else {}
 	if _fold_state.is_empty():
 		return
+	# The last batches are built but not laid out yet.
+	_sync_row_model()
 	var indexes_by_fingerprint := {}
-	for entry in %Timeline.get_children():
-		var block := entry as DialogicEventBlock
-		if block:
-			indexes_by_fingerprint.get_or_add(_fingerprint(block), []).append(block.get_index())
-	# Each pass takes its own copy: _get_saved_blocks() uses up the candidates it picks.
-	for block in _get_saved_blocks(_fold_state.get("collapsed", {}), indexes_by_fingerprint.duplicate(true)):
-		if block.end_node or block.body_is_content:
+	for row in _row_model.rows:
+		if row.entry is DialogicEventBlock:
+			indexes_by_fingerprint.get_or_add(_fingerprint(row.event), []).append(row.index)
+	# Each pass takes its own copy: _get_saved_rows() uses up the candidates it picks.
+	for row in _get_saved_rows(_fold_state.get("collapsed", {}), indexes_by_fingerprint.duplicate(true)):
+		var block := row.entry as DialogicEventBlock
+		if row.end or block.body_is_content:
 			block.restore_collapsed(true)
-	for block in _get_saved_blocks(_fold_state.get("folded", {}), indexes_by_fingerprint.duplicate(true)):
-		if block.is_group_starter():
-			block.group_folded = true
+	for row in _get_saved_rows(_fold_state.get("folded", {}), indexes_by_fingerprint.duplicate(true)):
+		if row.is_group_starter():
+			row.group_folded = true
 
 
 ## The timeline's key in FOLD_STATE_SETTING: its UID, or its path if it has none.
@@ -1279,15 +1258,15 @@ func get_fold_state_key() -> String:
 	return ResourceUID.id_to_text(id) if id != ResourceUID.INVALID_ID else path
 
 
-func _fingerprint(block: DialogicEventBlock) -> int:
-	return hash(block.resource.to_text())
+func _fingerprint(event: DialogicEvent) -> int:
+	return hash(event.to_text())
 
 
-## Each saved entry's block: the one with its fingerprint nearest its index, each used once.
-func _get_saved_blocks(entries: Variant, indexes_by_fingerprint: Dictionary) -> Array[DialogicEventBlock]:
-	var blocks: Array[DialogicEventBlock] = []
+## Each saved entry's row: the one with its fingerprint nearest its index, each used once.
+func _get_saved_rows(entries: Variant, indexes_by_fingerprint: Dictionary) -> Array[DialogicTimelineRowModel.Row]:
+	var rows: Array[DialogicTimelineRowModel.Row] = []
 	if not entries is Dictionary:
-		return blocks
+		return rows
 	for index: int in entries:
 		var candidates: Array = indexes_by_fingerprint.get(entries[index], [])
 		if candidates.is_empty():
@@ -1297,19 +1276,20 @@ func _get_saved_blocks(entries: Variant, indexes_by_fingerprint: Dictionary) -> 
 			if absi(candidate - index) < absi(nearest - index):
 				nearest = candidate
 		candidates.erase(nearest)
-		blocks.append(%Timeline.get_child(nearest) as DialogicEventBlock)
-	return blocks
+		rows.append(_row_model.rows[nearest])
+	return rows
 
 
 ## Collapses or expands block's content (the chevron); with_siblings, also every block sharing its
 ## parent_block that collapses the same kind of content: branches with branches, lines with lines.
 func collapse_content(block: DialogicEventBlock, value: bool, with_siblings := false) -> void:
+	_sync_row_model()
 	block.restore_collapsed(value)
 	_mark_map_dirty(block)
 	if with_siblings:
-		for entry in %Timeline.get_children():
-			var other := entry as DialogicEventBlock
-			if other and other.parent_block == block.parent_block and other.can_collapse() \
+		for row in _row_model.rows:
+			var other := row.entry as DialogicEventBlock
+			if other and row.parent == block.row.parent and other.can_collapse() \
 					and other.collapses_branch() == block.collapses_branch():
 				other.restore_collapsed(value)
 				_mark_map_dirty(other)
@@ -1319,30 +1299,31 @@ func collapse_content(block: DialogicEventBlock, value: bool, with_siblings := f
 ## Folds or unfolds block's group (the pill's chevron); with_siblings, also every group whose
 ## starter shares its parent_block.
 func fold_group(block: DialogicEventBlock, folded: bool, with_siblings := false) -> void:
-	block.group_folded = folded
+	_sync_row_model()
+	block.row.group_folded = folded
 	_mark_map_dirty(block)
 	if with_siblings:
-		for entry in %Timeline.get_children():
-			var other := entry as DialogicEventBlock
-			if other and other.is_group_starter() and other.parent_block == block.parent_block:
-				other.group_folded = folded
-				_mark_map_dirty(other)
+		for row in _row_model.rows:
+			if row.is_group_starter() and row.parent == block.row.parent:
+				row.group_folded = folded
+				_mark_map_dirty(row.entry as DialogicEventBlock)
 	indent_events()
 
 
 ## Collapse all and Expand all in the toolbar: every block's content and every group.
 func collapse_all(value: bool) -> void:
-	for entry in %Timeline.get_children():
-		var block := entry as DialogicEventBlock
+	_sync_row_model()
+	for row in _row_model.rows:
+		var block := row.entry as DialogicEventBlock
 		if block == null:
 			continue
 		# Expanding skips can_collapse(): it reads text_inline, measured by layout, so a block
 		# measured mid-change would otherwise stay collapsed.
-		if block.collapsed != value and (block.can_collapse() or not value):
+		if row.collapsed != value and (block.can_collapse() or not value):
 			block.restore_collapsed(value)
 			_mark_map_dirty(block)
-		if block.is_group_starter() and block.group_folded != value:
-			block.group_folded = value
+		if row.is_group_starter() and row.group_folded != value:
+			row.group_folded = value
 			_mark_map_dirty(block)
 	indent_events()
 
@@ -1353,33 +1334,6 @@ func collapse_all(value: bool) -> void:
 func _mark_map_dirty(block: DialogicEventBlock) -> void:
 	if %TimelineArea.minimap:
 		%TimelineArea.minimap.mark_dirty(block)
-
-
-## Links each run of grouping events (Choices) to its first event. A run continues while the
-## next event of the same kind starts right after the previous member's end marker. Runs nest (a
-## choice inside a choice), so each open run is found by its last member's end marker.
-func _assign_groups(event_list: Array) -> void:
-	var run_by_end: Dictionary[DialogicBranchEndBlock, DialogicEventBlock] = {}
-	var previous: DialogicTimelineEntry = null
-	for entry in event_list:
-		if entry is DialogicEventBlock:
-			var block: DialogicEventBlock = entry
-			var was_starter := block.is_group_starter()
-			block.group_starter = null
-			block.group_members.clear()
-			if block.resource.wants_to_group:
-				var starter: DialogicEventBlock = run_by_end.get(previous as DialogicBranchEndBlock)
-				if starter == null or starter.resource.event_name != block.resource.event_name:
-					starter = block
-				block.group_starter = starter
-				starter.group_members.append(block)
-				if block.end_node:
-					run_by_end[block.end_node] = starter
-			# A fold belongs to the run it was set on; a block that stops starting one drops it.
-			if not (block.is_group_starter() and was_starter):
-				block.group_folded = false
-		if entry is DialogicTimelineEntry:
-			previous = entry
 
 
 #region SPECIAL BLOCK OPERATIONS
@@ -1773,37 +1727,16 @@ func select_next_filter_match(backwards: bool) -> void:
 	%TimelineArea.ensure_control_visible(block)
 
 
-## Called last by indent_events(), over the visibility folds gave each entry.
-func _apply_filter(event_list: Array) -> void:
+## Called by indent_events() before it applies the rows: sets each row's filter state and
+## collects the matches.
+func _apply_filter() -> void:
 	_filter_matches.clear()
+	_row_model.apply_filter(_matches_filter if is_filtering() else Callable())
 	if not is_filtering():
-		for entry in event_list:
-			if entry is DialogicEventBlock:
-				entry.set_filter_context(false)
 		return
-	# Every shown block, true for a match, false for context.
-	var shown: Dictionary[DialogicEventBlock, bool] = {}
-	for entry in event_list:
-		var block := entry as DialogicEventBlock
-		if block == null or not _matches_filter(block.resource):
-			continue
-		_filter_matches.append(block)
-		shown[block] = true
-		var context: DialogicEventBlock = block
-		while context:
-			if not shown.has(context):
-				shown[context] = false
-			# A later group member is drawn under its starter's pill.
-			if context.group_starter and not shown.has(context.group_starter):
-				shown[context.group_starter] = false
-			context = context.parent_block
-	for entry in event_list:
-		var block := entry as DialogicEventBlock
-		if block:
-			block.visible = shown.has(block)
-			block.set_filter_context(block.visible and not shown[block])
-		elif entry is DialogicBranchEndBlock:
-			entry.visible = shown.has(entry.parent_node)
+	for row in _row_model.rows:
+		if row.filter == DialogicTimelineRowModel.Filter.MATCH:
+			_filter_matches.append(row.entry as DialogicEventBlock)
 	filter_matches_changed.emit(_filter_matches.size())
 
 
@@ -1923,10 +1856,10 @@ func _queue_chip_refit_rows(from: int, to: int) -> void:
 # an event entering or leaving the span affects chip context (e.g. a Join that casts who a camera
 # frames), so a plain line costs its own rows. Folds and filters keep the rows and refit nothing;
 # loading builds chips fresh.
-func _refit_after_structural_change(event_list: Array) -> void:
+func _refit_after_structural_change() -> void:
 	var events: Array[DialogicEvent] = []
-	for entry in event_list:
-		events.append(entry.resource)
+	for row in _row_model.rows:
+		events.append(row.event)
 	if not _building_timeline:
 		var shared := mini(events.size(), _indented_events.size())
 		var first := 0

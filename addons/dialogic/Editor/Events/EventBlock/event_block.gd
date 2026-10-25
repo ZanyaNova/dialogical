@@ -47,7 +47,16 @@ var _has_enabled_properties := false
 var properties_open := false
 ## Whether this block's content is collapsed: its contained events (a choice's or condition's
 ## branch), or a content body, which a line slims to a one-line preview. The chevron toggles it.
-var collapsed := false
+## Held by the block's row; a block without one (a preview, a sticky copy) holds its own.
+var collapsed: bool:
+	get:
+		return row.collapsed if row else _own_collapsed
+	set(value):
+		if row:
+			row.collapsed = value
+		else:
+			_own_collapsed = value
+var _own_collapsed := false
 ## Whether the body holds content: a line (inline_when_fits) or a field whose display_info has
 ## "content". The chevron shows and hides it; the other body fields are properties.
 var body_is_content := false
@@ -78,13 +87,45 @@ var _header_dialogue_field: Control = null
 # Takes the header's free room before the chevron; see add_header_filler().
 var _header_filler: Control = null
 
-## GROUPING (events with wants_to_group, e.g. Choices). Written by indent_events().
+## GROUPING (events with wants_to_group, e.g. Choices). Read from the block's row, which the
+## visual editor lays out; only a block without one (a sticky copy) sets the starter and members.
 ## The first event of this event's run, or null if it doesn't group.
-var group_starter: DialogicEventBlock = null
+var group_starter: DialogicEventBlock:
+	get:
+		if row:
+			return row.group_starter.entry as DialogicEventBlock if row.group_starter else null
+		return _own_group_starter
+	set(value):
+		if row:
+			push_error("[Dialogic] group_starter of a laid out block comes from its row.")
+			return
+		_own_group_starter = value
 ## On a group starter: every event in its run, in timeline order.
-var group_members: Array[DialogicEventBlock] = []
+var group_members: Array[DialogicEventBlock]:
+	get:
+		if not row:
+			return _own_group_members
+		var members: Array[DialogicEventBlock] = []
+		for member in row.group_members:
+			members.append(member.entry as DialogicEventBlock)
+		return members
+	set(value):
+		if row:
+			push_error("[Dialogic] group_members of a laid out block come from its row.")
+			return
+		_own_group_members = value
 ## On a group starter: whether the run is folded into its group bar.
-var group_folded := false
+var group_folded: bool:
+	get:
+		return row.group_folded if row else _own_group_folded
+	set(value):
+		if row:
+			row.group_folded = value
+		else:
+			_own_group_folded = value
+var _own_group_starter: DialogicEventBlock = null
+var _own_group_members: Array[DialogicEventBlock] = []
+var _own_group_folded := false
 
 ## CONSTANTS
 const icon_size := DialogicUtil.EVENT_ICON_SIZE
@@ -93,7 +134,11 @@ const indent_size := 22
 ## STATE
 # List that stores visibility conditions
 var field_list := []
-var contained_events := []
+## On a branch opener: the events directly inside it, from its row.
+var contained_events: Array[DialogicEvent]:
+	get:
+		return row.contained_events if row else _no_contained_events
+var _no_contained_events: Array[DialogicEvent] = []
 
 
 
