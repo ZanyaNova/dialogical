@@ -37,6 +37,11 @@ var skip_voice := true
 ## Set it through [method enable_until_input_wait].
 var until_input_wait := false
 
+## The event a skip started by [method enable_until_event] runs up to; -1 for none.
+## Choices whose branch holds it are taken on the way ([method is_on_path]). Resets
+## whenever Auto-Skip disables, and when the timeline ends.
+var until_event_index := -1
+
 ## The amount of seconds each event may take.
 ## This is not enforced, each event must implement this behaviour.
 var time_per_event: float = 0.1
@@ -46,9 +51,16 @@ var time_per_event: float = 0.1
 func _init() -> void:
 	time_per_event = ProjectSettings.get_setting('dialogic/text/autoskip_time_per_event', time_per_event)
 
-	if DialogicUtil.autoload().has_subsystem("History") and not DialogicUtil.autoload().History.visited_event.is_connected(_handle_seen_event):
-		DialogicUtil.autoload().History.visited_event.connect(_handle_seen_event)
-		DialogicUtil.autoload().History.unvisited_event.connect(_handle_unseen_event)
+	var dialogic := DialogicUtil.autoload()
+	# None in the editor, where only the settings are read.
+	if dialogic == null:
+		return
+	if not dialogic.timeline_ended.is_connected(_on_timeline_ended):
+		dialogic.timeline_ended.connect(_on_timeline_ended)
+
+	if dialogic.has_subsystem("History") and not dialogic.History.visited_event.is_connected(_handle_seen_event):
+		dialogic.History.visited_event.connect(_handle_seen_event)
+		dialogic.History.unvisited_event.connect(_handle_unseen_event)
 
 
 ## Called when Auto-Skip is enabled or disabled.
@@ -58,6 +70,7 @@ func _set_enabled(is_enabled: bool) -> void:
 	enabled = is_enabled
 	if not enabled:
 		until_input_wait = false
+		until_event_index = -1
 
 	if enabled != previous_enabled:
 		toggled.emit(enabled)
@@ -73,6 +86,35 @@ func enable_until_input_wait() -> void:
 ## started by [method enable_until_input_wait].
 func reach_input_wait() -> void:
 	if enabled and until_input_wait:
+		enabled = false
+
+
+## Skips everything before event_index of the timeline about to play, choosing the
+## choices on the way to it, so that event plays as watched with the state the path
+## leaves ("play from here" in a real scene).
+func enable_until_event(event_index: int) -> void:
+	until_event_index = event_index
+	enabled = true
+
+
+## Called by [method DialogicGameHandler.handle_event] before an event runs: ends a skip
+## started by [method enable_until_event] at its event, or past it when a branch the
+## path did not choose (a failed condition) jumped over it.
+func reach_event(event_index: int) -> void:
+	if enabled and until_event_index >= 0 and event_index >= until_event_index:
+		enabled = false
+
+
+## Whether a skip started by [method enable_until_event] takes the choice at
+## choice_index, whose branch ends at end_branch_index: its event lies inside.
+func is_on_path(choice_index: int, end_branch_index: int) -> bool:
+	return enabled and choice_index < until_event_index and until_event_index < end_branch_index
+
+
+# ponytail: an earlier timeline that ends a frame late (after the next one started)
+# cancels a skip started for the next; arm it on timeline_started if that case appears.
+func _on_timeline_ended() -> void:
+	if until_event_index >= 0:
 		enabled = false
 
 

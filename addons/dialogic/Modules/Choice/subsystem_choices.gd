@@ -230,6 +230,10 @@ func show_current_question(instant:=true) -> void:
 
 	_choice_blocker.start(block_delay)
 	question_shown.emit(question_info)
+	var path_choice := _get_path_choice(question_info)
+	if not path_choice.is_empty():
+		_take_path_choice(path_choice)
+		return
 	if question_info.invalid:
 		invalid_question_reached.emit()
 		printerr("[Dialogic] An invalid question was reached (all choices disabled or invisible).")
@@ -303,6 +307,27 @@ func _on_choice_selected(choice_info := {}) -> void:
 	hide_all_choices()
 	dialogic.current_state = dialogic.States.IDLE
 	dialogic.handle_event(choice_info.event_index + 1)
+
+
+## The choice whose branch holds the event a skip until an event runs to
+## (DialogicAutoSkip.enable_until_event()); empty when none does.
+func _get_path_choice(question_info: Dictionary) -> Dictionary:
+	var auto_skip: DialogicAutoSkip = dialogic.Inputs.auto_skip
+	for choice: Dictionary in question_info.choices:
+		var event: DialogicEvent = dialogic.current_timeline_events[choice.event_index]
+		if auto_skip.is_on_path(choice.event_index, event.get_end_branch_index()):
+			return choice
+	return {}
+
+
+## Picks the choice as the player would, ignoring its condition: the path must reach
+## the event, so a failed condition only warns.
+func _take_path_choice(choice: Dictionary) -> void:
+	if choice.disabled:
+		push_warning("[Dialogic] Auto-skip took choice '%s' on its way to event %d, though its condition fails." % [
+				choice.text, dialogic.Inputs.auto_skip.until_event_index])
+	_choice_blocker.stop()
+	_on_choice_selected(choice)
 
 
 func _connect_hover(node: DialogicNode_ChoiceButton, choice_info: Dictionary) -> void:

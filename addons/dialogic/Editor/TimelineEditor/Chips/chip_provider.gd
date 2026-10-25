@@ -49,6 +49,6 @@ func get_events_before(_shortcode: String, _context: DialogicChipContext) -> Arr
 
 
 ## Toolbar buttons the timeline editor shows beside Play, in both editor modes (e.g. refreshing
-## previews). Asked once, when the editor registers.
+## previews, playing from the selected event). Asked once, when the editor registers.
 func get_timeline_actions() -> Array[DialogicTimelineAction]:
 	return []

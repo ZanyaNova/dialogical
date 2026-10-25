@@ -9,7 +9,8 @@ var label := ""
 var tooltip := ""
 ## Optional; null shows the label only.
 var icon: Texture2D = null
-## Called with the open DialogicTimeline, after the editor saved it. May await.
+## Called with the open DialogicTimeline, after the editor saved it, and the selected event's
+## index (timeline_editor.gd get_selected_event_index(), -1 for none). May await.
 var run: Callable
 
 
