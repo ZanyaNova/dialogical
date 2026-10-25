@@ -196,6 +196,8 @@ func _on_batch_loaded() -> void:
 	indent_events()
 	update_content_list()
 	_building_timeline = false
+	# Drops saved entries that no longer matched; the save in indent_events() skipped while loading.
+	_save_fold_state(%Timeline.get_children())
 
 
 func clear_timeline_nodes() -> void:
