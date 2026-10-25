@@ -67,7 +67,6 @@ var _load_generation := 0
 
 ################## TIMELINE EVENT MANAGEMENT ###################################
 ################################################################################
-var selected_items: Array = []
 ## The rows' tree state: nesting, groups, collapses, folds and the filter. Its order follows
 ## The timeline's rows; %Timeline's children follow its order (see _sync_entries()).
 var _row_model := DialogicTimelineRowModel.new()
@@ -368,7 +367,7 @@ func _make_event_button(button_scene: PackedScene, event_resource: DialogicEvent
 
 func _on_content_item_clicked(label:String) -> void:
 	if label == "~ Top":
-		selected_items = []
+		_row_model.deselect_all()
 		select_item(%Timeline.get_child(0))
 		%TimelineArea.scroll_vertical = 0
 		return
@@ -376,7 +375,7 @@ func _on_content_item_clicked(label:String) -> void:
 	for event in %Timeline.get_children():
 		if 'event_name' in event.resource and event.resource is DialogicLabelEvent:
 			if event.resource.name == label:
-				selected_items = []
+				_row_model.deselect_all()
 				select_item(event)
 				scroll_to_piece(get_entry_index(event))
 				return
@@ -415,11 +414,12 @@ func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
 		if event.is_pressed() and on_group_bar:
 			_select_group(item)
 		elif event.is_pressed():
-			if len(selected_items) > 1 and item in selected_items and !Input.is_key_pressed(KEY_CTRL):
+			var selected_count := _row_model.get_selected().size()
+			if selected_count > 1 and _is_item_selected(item) and !Input.is_key_pressed(KEY_CTRL):
 				pass
-			elif not _is_item_selected(item) and not len(selected_items) > 1:
+			elif not _is_item_selected(item) and not selected_count > 1:
 				select_item(item)
-			elif len(selected_items) > 1 or Input.is_key_pressed(KEY_CTRL):
+			elif selected_count > 1 or Input.is_key_pressed(KEY_CTRL):
 				select_item(item)
 
 		if event.is_pressed():
@@ -428,16 +428,15 @@ func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
 
 		# A release on the group bar keeps the whole group selected.
 		if event.is_released() and not on_group_bar and not %TimelineArea.dragging and not Input.is_key_pressed(KEY_SHIFT):
-			if len(selected_items) > 1 and item in selected_items and not Input.is_key_pressed(KEY_CTRL):
+			if _is_item_selected(item) and _row_model.get_selected().size() > 1 and not Input.is_key_pressed(KEY_CTRL):
 				deselect_all_items()
 				select_item(item)
 
-	if len(selected_items) > 0 and event is InputEventMouseMotion:
-		if Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+	if event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		if _row_model.get_selected():
 			var past_threshold := DialogicTimelineArea.is_past_drag_threshold(drag_press_position, get_global_mouse_position())
 			if not %TimelineArea.dragging and not get_viewport().gui_is_dragging() and drag_allowed and past_threshold:
-				sort_selection()
-				%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, selected_items)
+				%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, _selected_entries())
 
 
 ## A drag from a sticky row moves its timeline block, as a drag from the block itself would:
@@ -446,9 +445,9 @@ func _on_sticky_drag_requested(block: DialogicEventBlock, whole_group: bool) -> 
 	if whole_group:
 		_select_group(block)
 	else:
-		selected_items = [block]
+		_row_model.select([block.row])
 		visual_update_selection()
-	%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, selected_items)
+	%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, _selected_entries())
 
 
 func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
@@ -547,7 +546,8 @@ func add_event_with_end_branch(resource, at_index:int=-1, auto_select:bool = fal
 # first selected entry for -1, then builds its entries. Returns the event's entry.
 func _insert_event(event_resource: DialogicEvent, with_end: bool, at_index: int, auto_select: bool, indent: bool) -> DialogicTimelineEntry:
 	if at_index == -1:
-		at_index = get_entry_index(selected_items[0]) + 1 if selected_items else _row_model.rows.size()
+		var selection := _row_model.get_selected()
+		at_index = selection[0].index + 1 if selection else _row_model.rows.size()
 	var row: DialogicTimelineRowModel.Row = _row_model.insert_events(at_index, [event_resource], with_end)[0]
 	_sync_entries()
 	if auto_select:
@@ -563,7 +563,6 @@ func _insert_event(event_resource: DialogicEvent, with_end: bool, at_index: int,
 func _sync_entries() -> void:
 	for entry: DialogicTimelineEntry in %Timeline.get_children():
 		if entry.row == null or _row_model.get_row(entry.resource) != entry.row:
-			selected_items.erase(entry)
 			%Timeline.remove_child(entry)
 			entry.queue_free()
 	for row in _row_model.rows:
@@ -614,6 +613,10 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	elif row.opener:
 		# Added once the marker is placed, so the control's first refresh() sees its neighbours.
 		(entry as DialogicBranchEndBlock).add_end_control(row.opener.event._get_end_branch_control())
+		if row.opener.selected:
+			(entry as DialogicBranchEndBlock).highlight()
+	if row.selected:
+		entry.visual_select()
 	return entry
 
 
@@ -672,9 +675,9 @@ func get_events_at_index_indexed(index:int, amount:int) -> Dictionary:
 
 ## Selects events based on an indexed dictionary
 func select_events_indexed(indexed_events:Dictionary) -> void:
-	selected_items = []
-	for event_index in indexed_events.keys():
-		selected_items.append(_row_model.rows[event_index].entry)
+	_row_model.deselect_all()
+	for event_index: int in indexed_events.keys():
+		_row_model.rows[event_index].selected = true
 
 
 ## Adds events based on an indexed dictionary
@@ -699,10 +702,7 @@ func add_events_indexed(indexed_events:Dictionary) -> void:
 	var rows := _row_model.insert_events_at(events_by_index)
 
 	_sync_entries()
-	var events := []
-	for row in rows:
-		events.append(row.entry)
-	selected_items = events
+	_row_model.select(rows)
 	visual_update_selection()
 	indent_events()
 	something_changed()
@@ -725,11 +725,12 @@ func delete_events_indexed(indexed_events:Dictionary) -> void:
 
 func delete_selected_events() -> void:
 	# try to find which item to select afterwards
-	var next_node := %Timeline.get_child(mini(%Timeline.get_child_count() - 1, get_entry_index(selected_items[-1]) + 1))
+	var selection := _selected_entries()
+	var next_node := %Timeline.get_child(mini(%Timeline.get_child_count() - 1, get_entry_index(selection[-1]) + 1))
 	if _is_item_selected(next_node):
 		next_node = null
 
-	delete_events_indexed(get_events_indexed(selected_items))
+	delete_events_indexed(get_events_indexed(selection))
 
 	# select next
 	if next_node != null:
@@ -748,16 +749,16 @@ func cut_events_indexed(indexed_events:Dictionary) -> void:
 
 
 func copy_selected_events() -> void:
-	if len(selected_items) == 0:
+	var selection := _selected_entries()
+	if selection.is_empty():
 		return
 
-	sort_selection()
 	var event_copy_array := []
-	for item in selected_items:
+	for item in selection:
 		event_copy_array.append(item.resource._store_as_string())
 		if item.resource is DialogicEndBranchEvent:
-			if item.parent_node in selected_items: # add local index
-				event_copy_array[-1] += str(selected_items.find(item.parent_node))
+			if item.parent_node in selection: # add local index
+				event_copy_array[-1] += str(selection.find(item.parent_node))
 			else: # add global index
 				event_copy_array[-1] += '#'+str(get_entry_index(item.parent_node))
 
@@ -803,56 +804,59 @@ func delete_events_at_index(at_index:int, amount:int = 1)-> void:
 ################################################################################
 
 func _is_item_selected(item: Node) -> bool:
-	return item in selected_items
+	return (item as DialogicTimelineEntry).is_selected()
 
 
+# The selected rows' entries, in timeline order.
+func _selected_entries() -> Array:
+	var entries := []
+	for row in _row_model.get_selected():
+		entries.append(row.entry)
+	return entries
+
+
+## The index of the topmost selected event, -1 when nothing is selected.
+func get_first_selected_index() -> int:
+	var selection := _row_model.get_selected()
+	return selection[0].index if selection else -1
+
+
+## Shift extends the selection from its last row in timeline order to item; Ctrl toggles item.
+## A plain click selects item alone, or deselects it when it is the only selected row.
 func select_item(item: Node, multi_possible:bool = true) -> void:
 	if item == null:
 		return
 
-	if Input.is_key_pressed(KEY_SHIFT) and multi_possible:
-		if len(selected_items) == 0:
-			selected_items = [item]
-		else:
-			var index: int = get_entry_index(selected_items[-1])
-			var goal_idx := get_entry_index(item)
-			while true:
-				if index < goal_idx: index += 1
-				else: index -= 1
-				if not %Timeline.get_child(index) in selected_items:
-					selected_items.append(%Timeline.get_child(index))
-
-				if index == goal_idx:
-					break
+	var row := (item as DialogicTimelineEntry).row
+	var selection := _row_model.get_selected()
+	if Input.is_key_pressed(KEY_SHIFT) and multi_possible and selection:
+		var anchor := selection[-1].index
+		for index in range(mini(anchor, row.index), maxi(anchor, row.index) + 1):
+			_row_model.rows[index].selected = true
 	elif Input.is_key_pressed(KEY_CTRL) and multi_possible:
-		# deselect the item if it is selected
-		if _is_item_selected(item):
-			selected_items.erase(item)
-		else:
-			selected_items.append(item)
+		row.selected = not row.selected
+	elif selection.size() == 1 and row.selected:
+		row.selected = false
 	else:
-		if len(selected_items) == 1:
-			if _is_item_selected(item):
-				selected_items.erase(item)
-			else:
-				selected_items = [item]
-		else:
-			selected_items = [item]
+		_row_model.select([row])
 
-	sort_selection()
 	visual_update_selection()
 
 
 # checks all the events and sets their styles (selected/deselected)
 func visual_update_selection() -> void:
-	for item in %Timeline.get_children():
-		item.visual_deselect()
-		if 'end_node' in item and item.end_node != null:
-			item.end_node.unhighlight()
-	for item in selected_items:
-		item.visual_select()
-		if 'end_node' in item and item.end_node != null:
-			item.end_node.highlight()
+	for row in _row_model.rows:
+		if row.entry == null:
+			continue
+		if row.selected:
+			row.entry.visual_select()
+		else:
+			row.entry.visual_deselect()
+		if row.end and row.end.entry:
+			if row.selected:
+				(row.end.entry as DialogicBranchEndBlock).highlight()
+			else:
+				(row.end.entry as DialogicBranchEndBlock).unhighlight()
 	%TimelineArea.update_selection()
 	%StickyHeaders.sync_selection()
 
@@ -869,15 +873,10 @@ func _on_gui_focus_changed(control: Control) -> void:
 		return
 	if block.mirror_of:
 		block = block.mirror_of
-	if block.get_parent() != %Timeline or selected_items == [block]:
+	if block.get_parent() != %Timeline or (block.is_selected() and _row_model.get_selected().size() == 1):
 		return
-	selected_items = [block]
+	_row_model.select([block.row])
 	visual_update_selection()
-
-
-## Sorts the selection using 'custom_sort_selection'
-func sort_selection() -> void:
-	selected_items.sort_custom(custom_sort_selection)
 
 
 ## Compares two event blocks based on their position in the timeline
@@ -886,26 +885,19 @@ func custom_sort_selection(item1, item2) -> bool:
 
 
 func select_all_items() -> void:
-	selected_items = []
-	for event in %Timeline.get_children():
-		selected_items.append(event)
+	_row_model.select(_row_model.rows)
 	visual_update_selection()
 
 
 func deselect_all_items() -> void:
-	selected_items = []
+	_row_model.deselect_all()
 	visual_update_selection()
 
 
 ## Selects every event in starter's run, so dragging the group bar moves the group.
 ## Ctrl adds the run to the current selection.
 func _select_group(starter: DialogicEventBlock) -> void:
-	if not Input.is_key_pressed(KEY_CTRL):
-		selected_items = []
-	for member in starter.group_members:
-		if not member in selected_items:
-			selected_items.append(member)
-	sort_selection()
+	_row_model.select(starter.row.group_members, Input.is_key_pressed(KEY_CTRL))
 	visual_update_selection()
 #endregion
 
@@ -923,12 +915,13 @@ func _add_event_button_pressed(event_resource:DialogicEvent, force_resource := f
 
 	var at_index := -1
 	var selected_choice: DialogicEventBlock = null
-	if selected_items and event_resource is DialogicChoiceEvent and selected_items[-1].resource is DialogicChoiceEvent:
-		selected_choice = selected_items[-1]
+	var selection := _selected_entries()
+	if selection and event_resource is DialogicChoiceEvent and selection[-1].resource is DialogicChoiceEvent:
+		selected_choice = selection[-1]
 	if selected_choice and selected_choice.end_node:
 		at_index = get_entry_index(selected_choice) + 1 if nested else get_entry_index(selected_choice.end_node) + 1
-	elif selected_items:
-		at_index = get_entry_index(selected_items[-1])+1
+	elif selection:
+		at_index = get_entry_index(selection[-1])+1
 	else:
 		at_index = %Timeline.get_child_count()
 
@@ -1307,8 +1300,9 @@ func _mark_map_dirty(block: DialogicEventBlock) -> void:
 func _on_event_popup_menu_id_pressed(id:int) -> void:
 	var item: Control = %EventPopupMenu.current_event
 	if id == 0:
-		if not item in selected_items:
-			selected_items = [item]
+		if not _is_item_selected(item):
+			_row_model.select([(item as DialogicTimelineEntry).row])
+			visual_update_selection()
 		duplicate_selected()
 
 	elif id == 1:
@@ -1324,17 +1318,17 @@ func _on_event_popup_menu_id_pressed(id:int) -> void:
 
 	elif id == 4 or id == 5:
 		if id == 4:
-			offset_blocks_by_index(selected_items, -1)
+			offset_blocks_by_index(_selected_entries(), -1)
 		else:
-			offset_blocks_by_index(selected_items, +1)
+			offset_blocks_by_index(_selected_entries(), +1)
 
 	elif id == ADD_VOICING_ID:
 		_pick_voice(item)
 
 	elif id == 6:
 		var events_indexed : Dictionary
-		if item in selected_items:
-			events_indexed =  get_events_indexed(selected_items)
+		if _is_item_selected(item):
+			events_indexed =  get_events_indexed(_selected_entries())
 		else:
 			events_indexed =  get_events_indexed([item])
 		TimelineUndoRedo.create_action("[D] Deleting 1 event.")
@@ -1378,8 +1372,7 @@ func _set_block_property(index: int, property_name: String, value: Variant) -> v
 
 func play_from_here(index:=-1) -> void:
 	if index == -1:
-		if not selected_items.is_empty():
-			index = get_entry_index(selected_items[0])
+		index = get_first_selected_index()
 	timeline_editor.play_timeline(index)
 
 
@@ -1456,9 +1449,10 @@ func _apply_palette_collapsed() -> void:
 ################################################################################
 
 func duplicate_selected() -> void:
-	if len(selected_items) > 0:
-		var events := get_events_indexed(selected_items).values()
-		var at_index: int = get_entry_index(selected_items[-1])+1
+	var selection := _selected_entries()
+	if selection:
+		var events := get_events_indexed(selection).values()
+		var at_index: int = get_entry_index(selection[-1])+1
 		TimelineUndoRedo.create_action("[D] Duplicate "+str(len(events))+" event(s).")
 		TimelineUndoRedo.add_do_method(add_events_at_index.bind(events, at_index))
 		TimelineUndoRedo.add_undo_method(delete_events_at_index.bind(at_index, len(events)))
@@ -1541,52 +1535,56 @@ func _input(event:InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 		"Up": #select previous
-			if (len(selected_items) == 1):
-				var prev := maxi(0, get_entry_index(selected_items[0]) - 1)
+			var selection := _row_model.get_selected()
+			if selection.size() == 1:
+				var prev := maxi(0, selection[0].index - 1)
 				var prev_node := %Timeline.get_child(prev)
-				if (prev_node != selected_items[0]):
-					selected_items = []
+				if prev_node != selection[0].entry:
+					_row_model.deselect_all()
 					select_item(prev_node)
 				get_viewport().set_input_as_handled()
 
 		"Down": #select next
-			if (len(selected_items) == 1):
-				var next := mini(%Timeline.get_child_count() - 1, get_entry_index(selected_items[0]) + 1)
+			var selection := _row_model.get_selected()
+			if selection.size() == 1:
+				var next := mini(%Timeline.get_child_count() - 1, selection[0].index + 1)
 				var next_node := %Timeline.get_child(next)
-				if (next_node != selected_items[0]):
-					selected_items = []
+				if next_node != selection[0].entry:
+					_row_model.deselect_all()
 					select_item(next_node)
 				get_viewport().set_input_as_handled()
 
 		"Delete":
-			if (len(selected_items) != 0):
-				var events_indexed := get_events_indexed(selected_items)
-				TimelineUndoRedo.create_action("[D] Deleting "+str(len(selected_items))+" event(s).")
+			var selection := _selected_entries()
+			if selection:
+				var events_indexed := get_events_indexed(selection)
+				TimelineUndoRedo.create_action("[D] Deleting "+str(len(selection))+" event(s).")
 				TimelineUndoRedo.add_do_method(delete_events_indexed.bind(events_indexed))
 				TimelineUndoRedo.add_undo_method(add_events_indexed.bind(events_indexed))
 				TimelineUndoRedo.commit_action()
 				get_viewport().set_input_as_handled()
 
 		"Ctrl+A", "Command+A":  # select all
-			if (len(selected_items) != 0):
+			if _row_model.get_selected():
 				select_all_items()
 			get_viewport().set_input_as_handled()
 
 		"Ctrl+Shift+A", "Shift+Command+A":  # deselect all
-			if (len(selected_items) != 0):
+			if _row_model.get_selected():
 				deselect_all_items()
 			get_viewport().set_input_as_handled()
 
 		"Ctrl+C", "Command+C":
-			select_events_indexed(get_events_indexed(selected_items))
+			select_events_indexed(get_events_indexed(_selected_entries()))
 			copy_selected_events()
 			get_viewport().set_input_as_handled()
 
 		"Ctrl+V", "Command+V":
 			var events_list := get_clipboard_data()
 			var paste_position := 0
-			if selected_items:
-				paste_position = get_entry_index(selected_items[-1])+1
+			var selection := _row_model.get_selected()
+			if selection:
+				paste_position = selection[-1].index + 1
 			else:
 				paste_position = %Timeline.get_child_count()
 			if events_list:
@@ -1598,8 +1596,9 @@ func _input(event:InputEvent) -> void:
 
 
 		"Ctrl+X", "Command+X":
-			var events_indexed := get_events_indexed(selected_items)
-			TimelineUndoRedo.create_action("[D] Cut "+str(len(selected_items))+" event(s).")
+			var selection := _selected_entries()
+			var events_indexed := get_events_indexed(selection)
+			TimelineUndoRedo.create_action("[D] Cut "+str(len(selection))+" event(s).")
 			TimelineUndoRedo.add_do_method(cut_events_indexed.bind(events_indexed))
 			TimelineUndoRedo.add_undo_method(add_events_indexed.bind(events_indexed))
 			TimelineUndoRedo.commit_action()
@@ -1610,28 +1609,30 @@ func _input(event:InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 		"Alt+Up", "Option+Up":
-			if len(selected_items) > 0:
-				offset_blocks_by_index(selected_items, -1)
+			var selection := _selected_entries()
+			if selection:
+				offset_blocks_by_index(selection, -1)
 
 				get_viewport().set_input_as_handled()
 
 		"Alt+Down", "Option+Down":
-			if len(selected_items) > 0:
-				offset_blocks_by_index(selected_items, +1)
+			var selection := _selected_entries()
+			if selection:
+				offset_blocks_by_index(selection, +1)
 
 				get_viewport().set_input_as_handled()
 
 
 func get_previous_character(double_previous := false) -> DialogicCharacter:
 	var character: DialogicCharacter = null
-	var idx: int = %Timeline.get_child_count()
-	if idx == 0:
+	if %Timeline.get_child_count() == 0:
 		return null
-	if len(selected_items):
-		idx = get_entry_index(selected_items[0])
+	var idx := get_first_selected_index()
+	if idx == -1:
+		idx = %Timeline.get_child_count() - 1
 	var one_skipped := false
 	idx += 1
-	for i in range(get_entry_index(selected_items[0])+1):
+	for i in range(idx):
 		idx -= 1
 		if !('resource' in %Timeline.get_child(idx) and 'character' in %Timeline.get_child(idx).resource):
 			continue
@@ -1943,7 +1944,7 @@ func search_navigate(navigate_up := false) -> void:
 		var event: Node = next_pos[0]
 		var field: TextEdit = next_pos[1]
 		var result: Vector2i = next_pos[2]
-		if not event in selected_items:
+		if not _is_item_selected(event):
 			select_item(next_pos[0], false)
 		%TimelineArea.ensure_control_visible(event)
 		event.reveal_field(field)
@@ -1966,18 +1967,18 @@ func get_next_search_position(navigate_up:= false, include_current := false) -> 
 		get_viewport().gui_get_focus_owner().deselect()
 
 	# Select the first event if nothing is selected
-	if selected_items.is_empty():
+	if _row_model.get_selected().is_empty():
 		select_item(search_results.keys()[0], false)
 
 	# Loop to the next event that where something was found
-	if not selected_items[0] in search_results:
-		var index: int = get_entry_index(selected_items[0])
+	if not _row_model.get_selected()[0].entry in search_results:
+		var index: int = _row_model.get_selected()[0].index
 		while not %Timeline.get_child(index) in search_results:
 			index = wrapi(index+1, 0, %Timeline.get_child_count()-1)
 		select_item(%Timeline.get_child(index), false)
 
 
-	var event: Node = selected_items[0]
+	var event: Node = _row_model.get_selected()[0].entry
 	var counter := 0
 	var first := true
 	while true:

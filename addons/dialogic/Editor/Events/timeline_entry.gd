@@ -16,7 +16,18 @@ var parent_block: DialogicEventBlock:
 	get:
 		return row.parent.entry as DialogicEventBlock if row and row.parent else null
 var current_indent_level := 1
-var selected := false
+## Whether this entry is selected: its row's selection, which the visual editor sets through the
+## row model. A row-less entry (a sticky copy) holds its own, which visual_select() and
+## visual_deselect() set as they draw.
+var selected: bool:
+	get:
+		return row.selected if row else _own_selected
+	set(value):
+		if row:
+			push_error("[Dialogic] selected of a laid out entry comes from its row.")
+			return
+		_own_selected = value
+var _own_selected := false
 
 
 @abstract func visual_select() -> void

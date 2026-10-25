@@ -260,11 +260,7 @@ func _update_action_tooltip(button: Button, action: DialogicTimelineAction, tool
 ## the visual editor, the caret's line in the text editor; -1 when nothing is selected.
 func get_selected_event_index() -> int:
 	if current_editor_mode == EditorMode.VISUAL:
-		var lowest := -1
-		for item: Node in %VisualEditor.selected_items:
-			if lowest == -1 or %VisualEditor.get_entry_index(item) < lowest:
-				lowest = %VisualEditor.get_entry_index(item)
-		return lowest
+		return %VisualEditor.get_first_selected_index()
 	return current_resource.get_index_from_text_line(
 			%TextEditor.chips.get_raw_text(), %TextEditor.get_caret_line())
 

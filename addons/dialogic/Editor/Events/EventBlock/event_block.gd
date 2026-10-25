@@ -247,13 +247,13 @@ var _filter_context := false
 
 
 func visual_select() -> void:
-	selected = true
+	_own_selected = true
 	_apply_row_state()
 	_apply_icon_style()
 
 
 func visual_deselect() -> void:
-	selected = false
+	_own_selected = false
 	_apply_row_state()
 	_apply_icon_style()
 

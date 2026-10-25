@@ -26,13 +26,13 @@ func _ready() -> void:
 ## Called by the visual timeline editor
 func visual_select() -> void:
 	modulate = get_theme_color("highlighted_font_color", "Editor")
-	selected = true
+	_own_selected = true
 
 
 ## Called by the visual timeline editor
 func visual_deselect() -> void:
 	if !parent_node:return
-	selected = false
+	_own_selected = false
 	modulate = parent_node.resource.event_color.lerp(get_theme_color("font_color", "Editor"), 0.3)
 
 

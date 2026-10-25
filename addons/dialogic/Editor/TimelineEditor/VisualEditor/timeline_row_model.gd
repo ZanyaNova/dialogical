@@ -44,6 +44,8 @@ class Row:
 	## Whether a collapsed branch or folded group around it hides this row.
 	var hidden := false
 	var filter := Filter.OFF
+	## Whether the row is selected; its entry, when built, draws to match.
+	var selected := false
 	## On a branch opener: the events directly inside it, nested end events included.
 	var contained_events: Array[DialogicEvent] = []
 	# What this row looked like when take_changed_rows() last returned; see _signature().
@@ -92,6 +94,7 @@ class Row:
 		group_starter = null
 		group_members = []
 		_taken_signature = []
+		selected = false
 
 
 ## Every row in timeline order.
@@ -308,6 +311,28 @@ func apply_filter(matches: Callable) -> void:
 	for row in rows:
 		if row.is_end() and row.opener and row.opener.filter != Filter.OUT:
 			row.filter = Filter.CONTEXT
+
+
+## The selected rows, in timeline order.
+func get_selected() -> Array[Row]:
+	var selection: Array[Row] = []
+	for row in rows:
+		if row.selected:
+			selection.append(row)
+	return selection
+
+
+## Selects selection, alone or, with additive, on top of the current selection.
+func select(selection: Array[Row], additive := false) -> void:
+	if not additive:
+		deselect_all()
+	for row in selection:
+		row.selected = true
+
+
+func deselect_all() -> void:
+	for row in rows:
+		row.selected = false
 
 
 ## The built rows whose layout changed since the last call (all of them on the first), for
