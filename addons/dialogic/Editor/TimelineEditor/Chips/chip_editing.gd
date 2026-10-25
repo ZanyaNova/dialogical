@@ -692,7 +692,8 @@ func apply_chosen(shortcode: String, target: PopupTarget) -> void:
 #region DRAWING
 ################################################################################
 
-## The host's _get_tooltip(): a chip's problem, else its raw shortcode; empty off chips.
+## The host's _get_tooltip(): a chip's problem, else its tooltip, else its raw shortcode; empty
+## off chips.
 func get_tooltip(at: Vector2) -> String:
 	if not _is_active():
 		return ""
@@ -701,7 +702,9 @@ func get_tooltip(at: Vector2) -> String:
 	if id < 0:
 		return ""
 	var info := _get_info(id, hit.x)
-	return info.problem if not info.problem.is_empty() else _raw_by_id[id]
+	if not info.problem.is_empty():
+		return info.problem
+	return info.tooltip if not info.tooltip.is_empty() else _raw_by_id[id]
 
 
 func _draw_chips() -> void:

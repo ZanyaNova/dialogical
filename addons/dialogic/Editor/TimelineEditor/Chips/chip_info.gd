@@ -12,6 +12,9 @@ var icon: Texture2D = null
 var color := Color.TRANSPARENT
 ## Why the chip can't resolve; non-empty draws it maroon with this as its tooltip.
 var problem := ""
+## Hover text when the chip has no problem, e.g. what the chip resolves to. Empty shows the raw
+## shortcode.
+var tooltip := ""
 ## The chip names content that is planned but not made yet; it draws faded.
 var is_planned := false
 
