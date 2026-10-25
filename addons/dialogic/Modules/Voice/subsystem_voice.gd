@@ -40,6 +40,10 @@ var current_audio_file: String
 ## The audio player for the voiceline.
 var voice_player := AudioStreamPlayer.new()
 
+## Stream second the voice stops at, set by [method play_voice]; -1 plays to the end.
+## [method get_remaining_time] measures to it, so auto-advance waits for it.
+var stop_position := -1.0
+
 #region STATE
 ####################################################################################################
 
@@ -52,6 +56,10 @@ func _pause() -> void:
 func _resume() -> void:
 	voice_player.stream_paused = false
 
+
+func _clear_state(_clear_flag := DialogicGameHandler.ClearFlags.FULL_CLEAR) -> void:
+	stop_position = -1.0
+
 #endregion
 
 
@@ -61,6 +69,11 @@ func _resume() -> void:
 func _ready() -> void:
 	add_child(voice_player)
 	voice_player.finished.connect(_on_voice_finished)
+
+
+func _process(_delta: float) -> void:
+	if stop_position >= 0.0 and voice_player.playing and voice_player.get_playback_position() >= stop_position:
+		stop_audio()
 
 
 ## Whether the current event is a text event and has a voice
@@ -73,10 +86,12 @@ func is_voiced(index: int) -> bool:
 	return false
 
 
-## Plays the voice line. This will be invoked by Dialogic.
+## Plays the voice line from [param from] seconds, stopping at [param until]; an
+## [param until] not after [param from] plays to the end. This will be invoked by Dialogic.
 ## Requires [method set_file] to be called before or nothing plays.
-func play_voice() -> void:
-	voice_player.play()
+func play_voice(from := 0.0, until := -1.0) -> void:
+	stop_position = until if until > from else -1.0
+	voice_player.play(from)
 	voiceline_started.emit({'file': current_audio_file})
 
 
@@ -108,6 +123,7 @@ func stop_audio() -> void:
 		voiceline_stopped.emit({'file':current_audio_file, 'remaining_time':get_remaining_time()})
 
 	voice_player.stop()
+	stop_position = -1.0
 
 
 ## Called when the voice line finishes playing.
@@ -116,7 +132,8 @@ func _on_voice_finished() -> void:
 	voiceline_finished.emit({'file':current_audio_file, 'remaining_time':get_remaining_time()})
 
 
-## Returns the remaining time of the current voice line in seconds.
+## Returns the remaining time of the current voice line in seconds, to
+## [member stop_position] when one is set.
 ##
 ## If there is no voice line playing, returns `0`.
 func get_remaining_time() -> float:
@@ -124,8 +141,10 @@ func get_remaining_time() -> float:
 		return 0.0
 
 	var stream_length := voice_player.stream.get_length()
+	if stop_position >= 0.0:
+		stream_length = minf(stop_position, stream_length)
 	var playback_position := voice_player.get_playback_position()
-	var remaining_seconds := stream_length - playback_position
+	var remaining_seconds := maxf(stream_length - playback_position, 0.0)
 
 	return remaining_seconds
 
