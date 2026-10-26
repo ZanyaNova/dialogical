@@ -270,16 +270,29 @@ const EDITOR_SETTINGS_PATH := "user://dialogic/editor_settings.cfg"
 static var _editor_settings: ConfigFile
 
 
+## The cached settings, or null when the file exists but can't be read now (locked, half
+## written); nothing is cached then, so the next access retries.
 static func _get_editor_settings_file() -> ConfigFile:
 	if _editor_settings == null:
-		_editor_settings = ConfigFile.new()
+		var cfg := ConfigFile.new()
 		if FileAccess.file_exists(EDITOR_SETTINGS_PATH):
-			_editor_settings.load(EDITOR_SETTINGS_PATH)
+			var error := cfg.load(EDITOR_SETTINGS_PATH)
+			if error != OK:
+				push_error("[Dialogic] Couldn't read %s (%s); editor settings use defaults until it can be read." \
+						% [EDITOR_SETTINGS_PATH, error_string(error)])
+				return null
+		_editor_settings = cfg
 	return _editor_settings
 
 
 static func set_editor_setting(setting:String, value:Variant) -> void:
 	var cfg := _get_editor_settings_file()
+	# Saving over a file that couldn't be read would wipe every other setting in it.
+	if cfg == null:
+		return
+	# A copy: the caller keeps editing its own container, and those edits mustn't reach the file.
+	if value is Dictionary or value is Array:
+		value = value.duplicate(true)
 	cfg.set_value("DES", setting, value)
 
 	if not DirAccess.dir_exists_absolute("user://dialogic"):
@@ -289,7 +302,10 @@ static func set_editor_setting(setting:String, value:Variant) -> void:
 
 ## Containers come back as copies, so a caller editing one can't change the cache unsaved.
 static func get_editor_setting(setting:String, default:Variant=null) -> Variant:
-	var value: Variant = _get_editor_settings_file().get_value("DES", setting, default)
+	var cfg := _get_editor_settings_file()
+	if cfg == null:
+		return default
+	var value: Variant = cfg.get_value("DES", setting, default)
 	if value is Dictionary or value is Array:
 		return value.duplicate(true)
 	return value

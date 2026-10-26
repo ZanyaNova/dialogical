@@ -394,7 +394,16 @@ func mark_spans_changed() -> void:
 ## such as its chips' context.
 func mark_for_prediction(row: Row) -> void:
 	_to_predict[row] = true
+	_forget_kept_height(row)
+
+
+# row's height falls back from kept_height to its prediction, so the offsets below it move. Rare
+# (only rows put aside with properties open keep a height), so a full re-sum is fine.
+func _forget_kept_height(row: Row) -> void:
+	if row.kept_height < 0.0:
+		return
 	row.kept_height = -1.0
+	mark_layout_changed()
 
 
 ## Drops every row's kept_height: the width, a setting or the theme changed.
@@ -652,7 +661,7 @@ func take_changed_rows() -> Array[Row]:
 			changed.append(row)
 		else:
 			_to_predict[row] = true
-			row.kept_height = -1.0
+			_forget_kept_height(row)
 	return changed
 
 

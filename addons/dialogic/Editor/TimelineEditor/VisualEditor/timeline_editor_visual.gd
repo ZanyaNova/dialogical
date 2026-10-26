@@ -114,8 +114,10 @@ var _top_spacer: Control = null
 var _bottom_spacer: Control = null
 var _gap_spacers: Array[Control] = []
 var _window_queued := false
-# Set during _update_window(): what its own builds and frees report is placed by the same pass.
-var _window_running := false
+# The frame an _update_window() pass is running in, else -1: what its own builds and frees report
+# is placed by the same pass. A frame, not a flag, so a pass a script error aborted blocks no later
+# frame.
+var _window_running_frame := -1
 ## Blocks the window let go of, kept per kind for rows of the same kind: a rebind costs a fraction
 ## of a build. At most this many per kind, about the rows a far jump lets go of. They are parked as
 ## hidden children of %Timeline (row null), as leaving and re-entering the tree costs more than
@@ -799,7 +801,7 @@ func ensure_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 
 
 func _queue_window() -> void:
-	if not _window_queued and not _window_running:
+	if not _window_queued and _window_running_frame != Engine.get_process_frames():
 		_window_queued = true
 		_update_window.call_deferred(true)
 
@@ -815,7 +817,7 @@ func _update_window(with_overscan := false) -> void:
 	if not is_inside_tree() or _top_spacer == null:
 		overscan_pending = false
 		return
-	_window_running = true
+	_window_running_frame = Engine.get_process_frames()
 	var area: DialogicTimelineArea = %TimelineArea
 	_row_model.separation = %Timeline.get_theme_constant("separation")
 	area.update_extent()
@@ -877,7 +879,7 @@ func _update_window(with_overscan := false) -> void:
 		if row.entry != null:
 			built.append(row)
 	_place_entries(built)
-	_window_running = false
+	_window_running_frame = -1
 
 
 # How far row lies outside the view from top, view tall; 0 for a row in it.
