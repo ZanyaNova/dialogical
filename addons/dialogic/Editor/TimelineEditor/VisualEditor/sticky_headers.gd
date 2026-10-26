@@ -597,9 +597,11 @@ func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
 			_press_position = get_global_mouse_position()
 			_press_armed = true
 		elif _press_armed:
-			# Only the chevrons collapse; a click elsewhere selects.
+			# Only the chevrons collapse; a click elsewhere selects and jumps. A selected row stays
+			# selected: select_row() would toggle a lone selection off.
 			_press_armed = false
-			_editor.select_row(timeline_row, false)
+			if not timeline_row.selected:
+				_editor.select_row(timeline_row, false)
 			jump_to(timeline_row)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 		accept_event()
