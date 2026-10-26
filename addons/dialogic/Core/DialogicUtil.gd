@@ -322,10 +322,16 @@ static func get_color_palette(default:bool = false) -> Dictionary:
 		'Color7': Color('#fa952a'), # Orange
 		'Color8': Color('#de5c5c'), # Red
 		'Color9': Color('#7c7c7c'), # Gray
+		'Color10': Color('#e0286e'), # MagentaRed
 	}
 	if default:
 		return defaults
-	return get_editor_setting('color_palette', defaults)
+	var palette: Dictionary = get_editor_setting('color_palette', defaults)
+	# A palette saved before a default color existed lacks it, so that color shows its default.
+	for color_name: String in defaults:
+		if not palette.has(color_name):
+			palette[color_name] = defaults[color_name]
+	return palette
 
 
 static func get_color(value:String) -> Color:
