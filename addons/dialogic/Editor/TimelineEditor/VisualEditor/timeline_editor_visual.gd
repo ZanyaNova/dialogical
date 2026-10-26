@@ -490,7 +490,7 @@ func jump_to_label_row(row: DialogicTimelineRowModel.Row) -> void:
 	_reveal_row(row)
 	_row_model.deselect_all()
 	select_row(row)
-	%TimelineArea.scroll_to_row(row, DialogicTimelineArea.JUMP_FRACTION)
+	%TimelineArea.jump_to_row(row)
 	_hold_current_label(row)
 
 
@@ -796,7 +796,9 @@ func _insert_event(event_resource: DialogicEvent, with_end: bool, at_index: int,
 	if at_index == -1:
 		var selection := _row_model.get_selected()
 		at_index = selection[0].index + 1 if selection else _row_model.rows.size()
-	var row: DialogicTimelineRowModel.Row = _row_model.insert_events(at_index, [event_resource], with_end)[0]
+	var added := _row_model.insert_events(at_index, [event_resource], with_end)
+	DialogicEventBlock.flash_rows(added)
+	var row := added[0]
 	_sync_entries()
 	if auto_select:
 		# The writer sees and edits it next, wherever it went.
@@ -1263,6 +1265,8 @@ func add_events_indexed(indexed_events:Dictionary) -> void:
 		# An end marker's suffix names its branch; the model pairs by position, which matches it.
 		events_by_index[event_idx] = event_resource
 	var rows := _row_model.insert_events_at(events_by_index)
+	# A paste, a duplicate, or rows an undo or redo brings back.
+	DialogicEventBlock.flash_rows(rows)
 
 	_sync_entries()
 	_row_model.select(rows)
@@ -1674,7 +1678,7 @@ func scroll_to_piece(piece_index:int) -> void:
 		return
 	var row := _row_model.rows[mini(piece_index, _row_model.rows.size() - 1)]
 	if not %TimelineArea.shows_row(row):
-		%TimelineArea.scroll_to_row(row, DialogicTimelineArea.JUMP_FRACTION)
+		%TimelineArea.jump_to_row(row)
 
 
 func _on_entry_resized(entry: DialogicTimelineEntry) -> void:
@@ -2896,7 +2900,7 @@ func _select_search_match(found: SearchMatch) -> void:
 	if not found.row.selected:
 		select_row(found.row, false)
 	if not %TimelineArea.shows_row(found.row):
-		%TimelineArea.scroll_to_row(found.row, DialogicTimelineArea.JUMP_FRACTION)
+		%TimelineArea.jump_to_row(found.row)
 	var block := ensure_entry(found.row) as DialogicEventBlock
 	# A block built collapsed may not have built its body yet.
 	if block.get_field_node("text") == null:

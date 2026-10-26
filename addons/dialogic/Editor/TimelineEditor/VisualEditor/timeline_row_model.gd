@@ -21,6 +21,14 @@ enum Filter {
 }
 
 ## One row: an event, or the end marker of a branch.
+## One flash, shared by the rows it lights so they fade together.
+class Flash:
+	## Time.get_ticks_msec() the fade counts from.
+	var started_msec := Time.get_ticks_msec()
+	## Engine.get_process_frames() it was asked for in.
+	var frame := Engine.get_process_frames()
+
+
 class Row:
 	extends RefCounted
 
@@ -54,6 +62,9 @@ class Row:
 	## Whether the properties panel is open (see DialogicEventBlock.properties_open). Held here so
 	## a block freed out of view and built again opens it again.
 	var properties_open := false
+	## The row's last flash (see DialogicEventBlock.flash_rows()), or null. Held here so a block
+	## built during the fade continues it.
+	var flash: Flash = null
 	## On a branch opener: the events directly inside it, nested end events included.
 	var contained_events: Array[DialogicEvent] = []
 	## Whether a line (a text event's) shows in the header rather than the body. Starts true, so a

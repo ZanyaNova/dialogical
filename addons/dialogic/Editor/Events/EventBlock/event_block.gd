@@ -155,6 +155,8 @@ var _no_contained_events: Array[DialogicEvent] = []
 ################################################################################
 
 func _ready() -> void:
+	# _process() runs only while a flash fades (see _apply_row_background()).
+	set_process(false)
 	if get_parent() is SubViewport:
 		return
 
@@ -176,6 +178,11 @@ func initialize_ui() -> void:
 
 	%PanelContainer.self_modulate = get_theme_color("accent_color", "Editor")
 	_row_style = ROW_STYLE.duplicate()
+	# The edge is a blended border; pinned content margins keep it from moving the row's content.
+	for side: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		_row_style.set_content_margin(side, ROW_STYLE.get_margin(side))
+	_row_style.border_blend = true
+	_row_style.set_border_width_all(roundi(EDGE_WIDTH * _scale))
 	%PanelContainer.add_theme_stylebox_override("panel", _row_style)
 	# The bar sits outside the row's panel; matching its right margin lines its chevron up with the rows'.
 	%GroupBar.add_theme_constant_override("margin_right", int(_row_style.get_margin(SIDE_RIGHT)))
@@ -258,6 +265,44 @@ var _hovered := false
 ## Opacity of a row shown only as context for a filter match, while not hovered or selected.
 const FILTER_CONTEXT_OPACITY := 0.4
 var _filter_context := false
+## Background opacity a flashed row starts at (see flash_rows()), fading to its state's.
+const FLASH_ALPHA := 0.7
+## Seconds a flash takes to fade to the row's state.
+const FLASH_DURATION := 0.6
+## Width of the soft edge a hovered or selected row's background gets, in unscaled pixels.
+const EDGE_WIDTH := 12.0
+## The edge's opacity at the rim, times the background's; it blends into the background inward.
+const EDGE_ALPHA_SCALE := 1.6
+# The background opacity of the row's state, which a flash fades to.
+var _state_highlight := 0.0
+
+
+## Flashes the rows' backgrounds: rows just added or brought back, or the one a jump landed on. A
+## block built for one during the fade continues it; sticky copies, without a row, never flash.
+static func flash_rows(rows: Array[DialogicTimelineRowModel.Row]) -> void:
+	var flash := DialogicTimelineRowModel.Flash.new()
+	for row in rows:
+		row.flash = flash
+		var block := row.entry as DialogicEventBlock
+		if block:
+			block._apply_row_background()
+
+
+# How much of the flash is left, from 1 at its start to 0 once over: quadratic ease-out, so it
+# drops fast and settles gently.
+func _get_flash() -> float:
+	if row == null or row.flash == null:
+		return 0.0
+	var progress := (Time.get_ticks_msec() - row.flash.started_msec) / (FLASH_DURATION * 1000.0)
+	return pow(1.0 - progress, 2.0) if progress < 1.0 else 0.0
+
+
+# Runs only while a flash fades. Its clock restarts through the frame after the request, so the
+# work of an add (building blocks, settling rows) doesn't spend the fade before it shows.
+func _process(_delta: float) -> void:
+	if row.flash and Engine.get_process_frames() - row.flash.frame <= 1:
+		row.flash.started_msec = Time.get_ticks_msec()
+	_apply_row_background()
 
 
 func visual_select() -> void:
@@ -300,9 +345,19 @@ func _apply_row_state() -> void:
 	elif _hovered:
 		highlight = settings.row_highlight_hover
 		content = settings.row_content_hover
-	# Every state is a tint of the event's own color, so a row reads as its event.
-	_row_style.bg_color = Color(resource.event_color, highlight)
+	_state_highlight = highlight
+	_apply_row_background()
 	%VBox.modulate.a = content
+
+
+# Every state is a tint of the event's own color, so a row reads as its event. A hovered or
+# selected row's edge is a touch more opaque; a flash fades the whole box from FLASH_ALPHA.
+func _apply_row_background() -> void:
+	var edge := _state_highlight * EDGE_ALPHA_SCALE if selected or _hovered else _state_highlight
+	var flash := _get_flash()
+	_row_style.bg_color = Color(resource.event_color, lerpf(_state_highlight, FLASH_ALPHA, flash))
+	_row_style.border_color = Color(resource.event_color, lerpf(edge, FLASH_ALPHA, flash))
+	set_process(flash > 0.0)
 
 
 ## The icon on a block of the event's color, or, without icon backgrounds, the icon in that color.
@@ -1722,6 +1777,7 @@ func release() -> void:
 		timeline_area.resized.disconnect(_layout_lines)
 	_hovered = false
 	_filter_context = false
+	set_process(false)
 
 
 ## Shows resource and row, given to a block put aside by release(), as a fresh build of them
