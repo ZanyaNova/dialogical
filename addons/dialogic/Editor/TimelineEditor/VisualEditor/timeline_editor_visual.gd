@@ -99,7 +99,8 @@ var _width_timer := Timer.new()
 const OVERSCAN := 1.0
 const KEEP_OVERSCAN := 1.5
 ## Time a frame spends building, in microseconds, past which the overscan's rows wait for the next
-## frame. The view's rows are built regardless, so none shows blank.
+## frame. The view's rows are built regardless, so none shows blank. A build can't be split, so after
+## the frame's first overscan build, one expected to end past the budget waits too.
 const BUILD_BUDGET_USEC := 8000
 ## Whether overscan rows are still waiting for a frame's budget; see _update_window().
 var overscan_pending := false
@@ -130,6 +131,9 @@ const POOL_SIZE := 80
 # A kind's blocks put aside: an event script's blocks, or the end markers of an opener script.
 class _Pool:
 	var entries: Array[DialogicTimelineEntry] = []
+	# How long the kind's last fresh build and last rebind took, in microseconds.
+	var build_usec := 0
+	var rebind_usec := 0
 var _block_pools: Dictionary[Script, _Pool] = {}
 var _end_pools: Dictionary[Script, _Pool] = {}
 # The row whose field last had focus, and the frame its focus was found released, or -1; see
@@ -648,6 +652,7 @@ func _sync_entries() -> void:
 # or gives it one of its kind put aside by _free_entry(). _place_entries() moves it to its place
 # among the built rows.
 func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
+	var started := Time.get_ticks_usec()
 	var event_resource := row.event
 	if not row.is_end() and event_resource['event_node_ready'] == false:
 		if event_resource['event_node_as_text'] != "":
@@ -689,7 +694,21 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 		_draw_selection(row)
 	# A reused block may keep its size, so no resize reports it; its row is measured anyway.
 	_queue_settle(entry)
+	var pool := _get_pool(row)
+	if pool and reused:
+		pool.rebind_usec = Time.get_ticks_usec() - started
+	elif pool:
+		pool.build_usec = Time.get_ticks_usec() - started
 	return entry
+
+
+# What building row's block is expected to cost, in microseconds: its kind's last rebind if one is
+# parked, else its last fresh build; 0 for a kind not built yet.
+func _get_build_cost(row: DialogicTimelineRowModel.Row) -> int:
+	var pool := _get_pool(row)
+	if pool == null:
+		return 0
+	return pool.rebind_usec if pool.entries and not row.event.created_by_button else pool.build_usec
 
 
 # A new entry for row's kind, wired to this editor for as long as it lives, whichever row it shows.
@@ -874,7 +893,8 @@ func _update_window(with_overscan := false) -> void:
 		return _get_view_distance(a, top, view) < _get_view_distance(b, top, view))
 	var waiting := overscan.size()
 	for row in overscan:
-		if not with_overscan or Time.get_ticks_usec() >= _budget_end_usec:
+		var cost := _get_build_cost(row) if waiting < overscan.size() else 0
+		if not with_overscan or Time.get_ticks_usec() + cost >= _budget_end_usec:
 			break
 		_build_entry(row)
 		waiting -= 1
