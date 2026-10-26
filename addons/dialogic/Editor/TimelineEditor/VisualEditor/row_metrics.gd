@@ -248,16 +248,16 @@ class StateShape:
 		_doubted.erase(key)
 
 	## The base for units: as seen, else along the line through the two nearest counts of at least one
-	## seen, or the nearest one at step a unit (NAN: none known); -1 while none was seen. A count of 0
-	## predicts only itself, and unseen takes the smallest count's base: an empty body need not differ
-	## from one unit by a unit's step.
+	## seen, or the nearest one at step a unit (NAN: none known); -1 while none was seen. An empty
+	## body need not differ from one unit by a unit's step: an unseen 0 takes the smallest count's
+	## base, and with only 0 seen, one unit is taken as tall as none and each more adds a step.
 	func get_base(inline: bool, units: int, step: float) -> float:
 		var bases := bases_inline if inline else bases_body
 		if bases.has(units) or bases.is_empty():
 			return bases.get(units, -1.0)
 		var counts := bases.keys().filter(func(count: int) -> bool: return count >= 1)
 		if counts.is_empty():
-			return bases[0]
+			return bases[0] + (0.0 if is_nan(step) else (units - 1) * step)
 		counts.sort_custom(func(a: int, b: int) -> bool: return absi(a - units) < absi(b - units))
 		var near: int = counts[0]
 		if units == 0:

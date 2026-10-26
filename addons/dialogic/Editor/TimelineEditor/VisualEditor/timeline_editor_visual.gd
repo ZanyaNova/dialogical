@@ -2042,7 +2042,8 @@ func _input(event:InputEvent) -> void:
 			play_from_here()
 			get_viewport().set_input_as_handled()
 
-	if event is InputEventKey and not get_viewport().is_input_handled():
+	# A held key repeats; one press adds one event.
+	if event is InputEventKey and not event.echo and not get_viewport().is_input_handled():
 		_add_event_by_shortcut(event)
 
 	## Some shortcuts should be disabled when writing text.
@@ -2151,14 +2152,36 @@ func _input(event:InputEvent) -> void:
 # Adds a fresh event of the type whose DialogicEvent._get_editor_shortcut() key is pressed, as the
 # Add Event buttons do.
 func _add_event_by_shortcut(key: InputEventKey) -> void:
+	var found: DialogicEvent = null
 	for cached: DialogicEvent in DialogicResourceUtil.get_event_cache():
 		var shortcut := cached._get_editor_shortcut()
-		if shortcut and shortcut.is_match(key):
-			get_viewport().set_input_as_handled()
-			var resource: DialogicEvent = cached.duplicate()
-			resource._load_custom_defaults()
-			_add_event_button_pressed(resource, true)
+		if shortcut == null or not shortcut.is_match(key):
+			continue
+		# Event shortcuts run before the editing shortcuts below, so one taking their key would
+		# silently replace them; two events on one key would leave the second unreachable.
+		if shortcut.as_text() in RESERVED_SHORTCUTS:
+			push_error("[Dialogic] %s's editor shortcut %s is one of the timeline's own; it is ignored." \
+					% [cached.event_name, shortcut.as_text()])
 			return
+		if found:
+			push_error("[Dialogic] %s and %s both declare the editor shortcut %s; %s gets it." \
+					% [found.event_name, cached.event_name, shortcut.as_text(), found.event_name])
+			break
+		found = cached
+	if found == null:
+		return
+	get_viewport().set_input_as_handled()
+	var resource: DialogicEvent = found.duplicate()
+	resource._load_custom_defaults()
+	_add_event_button_pressed(resource, true)
+
+
+## Keys _input() uses for its own edits, which an event's _get_editor_shortcut() may not take.
+const RESERVED_SHORTCUTS: Array[String] = [
+	"Ctrl+T", "Ctrl+Shift+T", "Ctrl+Alt+T", "Ctrl+E", "Ctrl+Shift+E", "Ctrl+Alt+E", "Ctrl+J",
+	"Ctrl+L", "Ctrl+Shift+F6", "Ctrl+Shift+B", "Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "Up", "Down",
+	"Delete", "Ctrl+A", "Ctrl+Shift+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+D", "Alt+Up", "Alt+Down",
+]
 
 
 func get_previous_character(double_previous := false) -> DialogicCharacter:
