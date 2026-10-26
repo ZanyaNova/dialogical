@@ -246,6 +246,19 @@ func reveal(row: DialogicTimelineRowModel.Row) -> void:
 			return
 
 
+## Scrolls at once so row sits at the view's top under the rows of its own context, where its
+## sticky row would unpin. Those rows are shown now, so their height is known before the scroll.
+func jump_to(row: DialogicTimelineRowModel.Row) -> void:
+	# With row at the top, the stack ends at its top, so the context is read there.
+	_apply(_get_context(row, _timeline_area.get_row_top(row)))
+	# Rounded up, row's top is under the stack rather than leaving the row above it peeking out.
+	_timeline_area.scroll_vertical += ceili(_timeline_area.get_row_top(row) - get_stack_height())
+	# Rows built above the view may measure taller than predicted; row stays put.
+	_timeline_area.anchor_row(row)
+	# A scroll clamped at the end may not move, and only a scroll queues the refresh.
+	_queue_refresh()
+
+
 func _draw() -> void:
 	if _rows.is_empty():
 		return
@@ -574,8 +587,8 @@ func _has_focused_row() -> bool:
 	return (focus is LineEdit or focus is TextEdit) and is_ancestor_of(focus)
 
 
-## A click selects the timeline row a part stands for; pressing and moving past DRAG_THRESHOLD
-## drags it instead. A right-click opens its context menu.
+## A click selects the timeline row a part stands for and jumps to it (see jump_to()); pressing
+## and moving past DRAG_THRESHOLD drags it instead. A right-click opens its context menu.
 func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
 	var timeline_row := row.starter if on_pill else row.branch
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
@@ -584,9 +597,12 @@ func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
 			_press_position = get_global_mouse_position()
 			_press_armed = true
 		elif _press_armed:
-			# Only the chevrons collapse; a click elsewhere selects.
+			# Only the chevrons collapse; a click elsewhere selects and jumps. A selected row stays
+			# selected: select_row() would toggle a lone selection off.
 			_press_armed = false
-			_editor.select_row(timeline_row, false)
+			if not timeline_row.selected:
+				_editor.select_row(timeline_row, false)
+			jump_to(timeline_row)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 		accept_event()
 		# The menu acts on a block, which ensure_entry() gives the row.
