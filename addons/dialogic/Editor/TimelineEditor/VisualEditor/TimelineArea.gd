@@ -155,7 +155,8 @@ func set_settings(visual_settings: DialogicVisualEditorSettings) -> void:
 func _apply_settings() -> void:
 	var _scale := DialogicUtil.get_editor_scale()
 	minimap.visible = settings.minimap
-	vertical_scroll_mode = SCROLL_MODE_SHOW_NEVER if settings.minimap else SCROLL_MODE_AUTO
+	minimap.min_compression = settings.minimap_min_compression
+	_update_scroll_bar()
 	offset_right = -DialogicTimelineMinimap.WIDTH * _scale if settings.minimap else 0.0
 	%Timeline.add_theme_constant_override("separation", int(settings.row_spacing * _scale))
 	queue_redraw()
@@ -172,7 +173,7 @@ func get_room_to_edge(global_x: float) -> float:
 func update_selection() -> void:
 	queue_redraw()
 	if minimap:
-		minimap.queue_redraw()
+		minimap.refresh()
 
 
 ## The visual editor and its rows, which place the lines, drop targets and minimap bars.
@@ -630,7 +631,22 @@ func _add_minimap() -> void:
 	minimap.name = "Minimap"
 	minimap.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	minimap.offset_left = -DialogicTimelineMinimap.WIDTH * DialogicUtil.get_editor_scale()
+	minimap.resized.connect(_update_scroll_bar)
 	get_parent().add_child.call_deferred(minimap)
+
+
+## Share of the map's height the timeline must shrink by, once the scroll bar shows, before it hides.
+const SCROLL_BAR_HIDE_MARGIN := 0.05
+
+
+# The scroll bar shows with the minimap off, or when the timeline outgrows the map at its smallest
+# scale and the map scrolls. Its width narrows the rows, re-predicting their heights, so near the
+# threshold it hides again only once the map fits with SCROLL_BAR_HIDE_MARGIN to spare.
+func _update_scroll_bar() -> void:
+	var shown := vertical_scroll_mode != SCROLL_MODE_SHOW_NEVER
+	var margin := -minimap.size.y * SCROLL_BAR_HIDE_MARGIN if shown and minimap else 0.0
+	var map_fits := settings.minimap and (rows == null or not minimap.is_scrolling(margin))
+	vertical_scroll_mode = SCROLL_MODE_SHOW_NEVER if map_fits else SCROLL_MODE_AUTO
 
 #endregion
 
@@ -666,6 +682,7 @@ func _update_extent() -> void:
 func update_extent() -> void:
 	var extent := get_scroll_extent()
 	%Timeline.custom_minimum_size.y = extent
+	_update_scroll_bar()
 	var anchor := _scroll_anchor
 	if anchor == null or rows.get_row(anchor.event) != anchor or not anchor.is_shown():
 		return
