@@ -795,6 +795,7 @@ func _queue_window() -> void:
 func _update_window(with_overscan := false) -> void:
 	_window_queued = false
 	if not is_inside_tree() or _top_spacer == null:
+		overscan_pending = false
 		return
 	var area: DialogicTimelineArea = %TimelineArea
 	_row_model.separation = %Timeline.get_theme_constant("separation")

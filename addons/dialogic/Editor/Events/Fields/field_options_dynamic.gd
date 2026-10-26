@@ -106,6 +106,8 @@ func _ready() -> void:
 
 	%Search.text_changed.connect(_on_Search_text_changed)
 	%Search.text_submitted.connect(_on_Search_text_entered)
+	# Pickers outside the event editor set the export and never call _load_display_info().
+	%Search.placeholder_text = placeholder_text
 	%Search.expand_to_text_length = fit_text_length
 
 	%SelectButton.icon = get_theme_icon("Collapse", "EditorIcons")

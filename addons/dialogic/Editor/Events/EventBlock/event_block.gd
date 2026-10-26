@@ -1638,7 +1638,9 @@ func rebind(info: Array) -> void:
 			_rebind_field(field, info[field.info_index])
 	_rebinding = false
 	_connect_editor_signals()
-	# Laid out for the last row: start from nothing, as a fresh block does.
+	# Laid out for the last row: start from nothing, as a fresh block does. A header at its old width
+	# would decide inline-or-body against the last row's room before the first sort.
+	%Header.size = Vector2.ZERO
 	if _body_text_holder:
 		_body_text_holder.custom_minimum_size.y = 0.0
 		_body_text_holder.size = Vector2.ZERO

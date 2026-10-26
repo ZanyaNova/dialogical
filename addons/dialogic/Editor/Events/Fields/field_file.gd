@@ -51,6 +51,8 @@ func _ready() -> void:
 	%ClearButton.visible = !hide_reset
 
 	%Field.set_drag_forwarding(Callable(), self._can_drop_data_fw, self._drop_data_fw)
+	# Pickers outside the event editor set the export and never call _load_display_info().
+	%Field.placeholder_text = placeholder
 
 
 func _load_display_info(info:Dictionary) -> void:
