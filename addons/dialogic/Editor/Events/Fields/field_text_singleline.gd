@@ -1,18 +1,15 @@
 @tool
+class_name DialogicVisualEditorFieldSinglelineText
 extends DialogicVisualEditorField
 
 ## Event block field for a single line of text.
-
-## Widest the field grows with its text, in unscaled pixels; longer text scrolls inside it. One
-## long note would otherwise widen its row past the window and with it the whole timeline.
-const MAX_GROWN_WIDTH := 320.0
 
 var placeholder := "":
 	set(value):
 		placeholder = value
 		self.placeholder_text = placeholder
 
-# Whether the field grows with its text up to MAX_GROWN_WIDTH; see _ready().
+# Whether the field grows with its text; see _ready().
 var _grows := false
 
 
@@ -51,12 +48,17 @@ func _on_text_changed(value := "") -> void:
 	_fit_width()
 
 
+## Whether the field grows with its text; see DialogicRowMetrics.get_grown_field_width().
+func grows_with_text() -> bool:
+	return _grows
+
+
 func _fit_width() -> void:
 	if not _grows or not is_inside_tree():
 		return
-	var shown: String = self.text if not self.text.is_empty() else self.placeholder_text
-	var font := get_theme_font("font")
-	var width := font.get_string_size(shown, HORIZONTAL_ALIGNMENT_LEFT, -1, get_theme_font_size("font_size")).x 			+ get_theme_stylebox("normal").get_minimum_size().x + get_theme_constant("caret_width") + 2.0
-	custom_minimum_size.x = minf(width, MAX_GROWN_WIDTH * DialogicUtil.get_editor_scale())
+	# The script extends Control; its node is a LineEdit.
+	var edit := (self as Control) as LineEdit
+	custom_minimum_size.x = DialogicRowMetrics.get_grown_field_width(DialogicRowMetrics.TextStyle.of_grown_field(edit),
+			edit.text, edit.placeholder_text)
 
 #endregion

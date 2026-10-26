@@ -991,6 +991,7 @@ func on_row_edited_elsewhere(row: DialogicTimelineRowModel.Row) -> void:
 		update_content_list()
 	if row.end and row.end.entry:
 		(row.end.entry as DialogicBranchEndBlock).parent_node_changed()
+	row_metrics.forget_row_span(row)
 	_row_model.mark_for_prediction(row)
 	_queue_settle()
 
@@ -1886,6 +1887,7 @@ func _set_row_property(index: int, property_name: String, value: Variant) -> voi
 		block.set_property(property_name, value)
 	else:
 		row.event.set(property_name, value)
+		row_metrics.forget_row_span(row)
 		_row_model.mark_for_prediction(row)
 		_queue_settle()
 		something_changed()
