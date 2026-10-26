@@ -94,6 +94,14 @@ var _width_timer := Timer.new()
 ## the edge doesn't churn. See _update_window().
 const OVERSCAN := 1.0
 const KEEP_OVERSCAN := 1.5
+## Time a frame spends building, in microseconds, past which the overscan's rows wait for the next
+## frame. The view's rows are built regardless, so none shows blank.
+const BUILD_BUDGET_USEC := 8000
+## Whether overscan rows are still waiting for a frame's budget; see _update_window().
+var overscan_pending := false
+# The frame the build budget was started in, and when it runs out.
+var _budget_frame := -1
+var _budget_end_usec := 0
 ## Frames a row stays built after ensure_entry(), wherever the view goes.
 const ENSURED_FRAMES := 2
 ## Builds every row and frees none, for probes that compare every block with the model.
@@ -775,14 +783,16 @@ func ensure_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 func _queue_window() -> void:
 	if not _window_queued:
 		_window_queued = true
-		_update_window.call_deferred()
+		_update_window.call_deferred(true)
 
 
-# Builds the shown rows within OVERSCAN views of the view and the rows ensure_entry() holds, frees
-# the blocks of rows past KEEP_OVERSCAN views unless _get_kept_rows() keeps them, and places what
-# is built. Runs after every scroll, resize and layout change, once the scroll anchor has followed
-# what the change moved.
-func _update_window() -> void:
+# Builds the shown rows in the view and the rows ensure_entry() holds, then those within OVERSCAN
+# views of it, nearest first, while the frame's BUILD_BUDGET_USEC lasts, the rest in later frames;
+# frees the blocks of rows past KEEP_OVERSCAN views unless _get_kept_rows() keeps them, and places
+# what is built. Runs after every scroll, resize and layout change, once the scroll anchor has
+# followed what the change moved. Called directly (a load, an insert, ensure_entry()), without
+# with_overscan, it builds only the view's and held rows and leaves the overscan to a queued pass.
+func _update_window(with_overscan := false) -> void:
 	_window_queued = false
 	if not is_inside_tree() or _top_spacer == null:
 		return
@@ -791,6 +801,10 @@ func _update_window() -> void:
 	area.update_extent()
 	var rows := _row_model.rows
 	var frame := Engine.get_process_frames()
+	if frame != _budget_frame:
+		_budget_frame = frame
+		_budget_end_usec = Time.get_ticks_usec() + BUILD_BUDGET_USEC
+	# Each wanted row, true for one built now, false for an overscan row built within the budget.
 	var wanted: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
 	for row: DialogicTimelineRowModel.Row in _pins.keys():
 		if frame - _pins[row] > ENSURED_FRAMES or _row_model.get_row(row.event) != row:
@@ -803,10 +817,11 @@ func _update_window() -> void:
 		for row in rows:
 			wanted[row] = true
 	elif rows:
+		var in_view := Vector2i(_row_model.get_row_at_y(top).index, _row_model.get_row_at_y(top + view).index)
 		for index in range(_row_model.get_row_at_y(top - view * OVERSCAN).index,
 				_row_model.get_row_at_y(top + view * (1.0 + OVERSCAN)).index + 1):
 			if rows[index].is_shown():
-				wanted[rows[index]] = true
+				wanted[rows[index]] = wanted.get(rows[index], false) or (index >= in_view.x and index <= in_view.y)
 	var kept := _get_kept_rows()
 	# Frees first, so the rows built next can take the blocks it puts aside.
 	for row in rows:
@@ -814,14 +829,36 @@ func _update_window() -> void:
 			var y := _row_model.get_offset(row)
 			if y > top + view * (1.0 + KEEP_OVERSCAN) or y + row.get_height() < top - view * KEEP_OVERSCAN:
 				_free_entry(row)
+	var overscan: Array[DialogicTimelineRowModel.Row] = []
+	for row in wanted:
+		if row.entry != null:
+			continue
+		if wanted[row]:
+			_build_entry(row)
+		else:
+			overscan.append(row)
+	overscan.sort_custom(func(a: DialogicTimelineRowModel.Row, b: DialogicTimelineRowModel.Row) -> bool:
+		return _get_view_distance(a, top, view) < _get_view_distance(b, top, view))
+	var waiting := overscan.size()
+	for row in overscan:
+		if not with_overscan or Time.get_ticks_usec() >= _budget_end_usec:
+			break
+		_build_entry(row)
+		waiting -= 1
+	overscan_pending = waiting > 0
+	if overscan_pending and not get_tree().process_frame.is_connected(_queue_window):
+		get_tree().process_frame.connect(_queue_window, CONNECT_ONE_SHOT)
 	var built: Array[DialogicTimelineRowModel.Row] = []
 	for row in rows:
-		if row.entry == null:
-			if not wanted.has(row):
-				continue
-			_build_entry(row)
-		built.append(row)
+		if row.entry != null:
+			built.append(row)
 	_place_entries(built)
+
+
+# How far row lies outside the view from top, view tall; 0 for a row in it.
+func _get_view_distance(row: DialogicTimelineRowModel.Row, top: float, view: float) -> float:
+	var y := _row_model.get_offset(row)
+	return maxf(maxf(top - (y + row.get_height()), y - (top + view)), 0.0)
 
 
 # Rows whose blocks hold what a free would lose: the focused field's (its caret and undo history),
