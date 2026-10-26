@@ -92,8 +92,11 @@ var sticky_headers: DialogicStickyHeaders = null
 var visual_editor: DialogicVisualTimelineEditor = null
 ## The timeline's rows, which place everything this area draws and hits; set through setup().
 var rows: DialogicTimelineRowModel = null
-## Stands in for the vertical scroll bar; null in previews.
+## Overview of the timeline beside this area, left of scroll_bar; null in previews.
 var minimap: DialogicTimelineMinimap = null
+## The vertical scroll bar shown right of the minimap, sharing this area's own hidden bar's range;
+## null in previews. See _update_scroll_bar().
+var scroll_bar: VScrollBar = null
 ## Injected by the visual editor through set_settings(); previews keep the defaults.
 var settings := DialogicVisualEditorSettings.new()
 
@@ -137,6 +140,7 @@ func _ready() -> void:
 
 	resized.connect(_queue_extent_update)
 	_add_minimap()
+	_add_scroll_bar()
 	get_v_scroll_bar().value_changed.connect(_update_hover.unbind(1))
 	get_v_scroll_bar().value_changed.connect(_on_scrolled.unbind(1))
 
@@ -157,16 +161,15 @@ func _apply_settings() -> void:
 	minimap.visible = settings.minimap
 	minimap.min_compression = settings.minimap_min_compression
 	_update_scroll_bar()
-	offset_right = -DialogicTimelineMinimap.WIDTH * _scale if settings.minimap else 0.0
 	%Timeline.add_theme_constant_override("separation", int(settings.row_spacing * _scale))
 	queue_redraw()
 
 
-## Width from global_x in the timeline to the view's right edge, short of the vertical scroll bar,
-## as at no horizontal scroll: lines are cut there, and a horizontal scroll must not re-wrap them.
+## Width from global_x in the timeline to the view's right edge, as at no horizontal scroll: lines
+## are cut there, and a horizontal scroll must not re-wrap them. The minimap and scroll bar sit
+## beyond that edge, outside this area.
 func get_room_to_edge(global_x: float) -> float:
-	var bar := get_v_scroll_bar()
-	return get_global_rect().end.x - (bar.size.x if bar.visible else 0.0) - global_x - scroll_horizontal
+	return get_global_rect().end.x - global_x - scroll_horizontal
 
 
 ## Redraws what shows selection: the lines, and the minimap's bars, which a scroll never redraws.
@@ -490,8 +493,9 @@ func _draw() -> void:
 			if end_node == null:
 				continue
 			var continue_x := end_node.get_content_end_x() - global_position.x + BRANCH_CONTINUATION_GAP * _scale
-			if continue_x < size.x:
-				draw_line(Vector2(continue_x, bottom_y), Vector2(size.x, bottom_y), color, line_width, true)
+			var line_end := minf(get_branch_line_end(row), size.x)
+			if continue_x < line_end:
+				draw_line(Vector2(continue_x, bottom_y), Vector2(line_end, bottom_y), color, line_width, true)
 
 	## Draw line that indicates the dragging position
 	if dragging and not _drop_on_sticky_row and get_global_rect().has_point(get_global_mouse_position()):
@@ -508,6 +512,17 @@ func _draw() -> void:
 
 		var line_end: float = %Timeline.global_position.x + %Timeline.size.x - global_position.x
 		draw_line(Vector2(line_start, height), Vector2(line_end, height), get_theme_color("accent_color", "Editor"), DROP_LINE_WIDTH * _scale)
+
+
+## Where, in this area's space, the line past opener's end marker ends: where the content of the
+## rows it closes ends, from their minimap spans, so built or not they place it alike.
+func get_branch_line_end(opener: DialogicTimelineRowModel.Row) -> float:
+	var end := 0.0
+	for index in range(opener.index, opener.end.index):
+		var row := rows.rows[index]
+		if row.is_shown():
+			end = maxf(end, row.get_span().y)
+	return _get_timeline_x() + end
 
 
 # Where a row's icon sits past its indent, and a group line past its bar's left edge, learned from
@@ -623,30 +638,47 @@ func _draw_group_line(starter: DialogicTimelineRowModel.Row, line_width: float) 
 #region MINIMAP
 ################################################################################
 
-## Puts the minimap where the vertical scroll bar was, beside this area. The wheel still scrolls.
-## _apply_settings() hides it and brings the scroll bar back when the minimap setting is off;
-## setup() gives it its rows.
+## Puts the minimap beside this area, left of scroll_bar. _apply_settings() hides it when the
+## minimap setting is off; setup() gives it its rows.
 func _add_minimap() -> void:
 	minimap = DialogicTimelineMinimap.new()
 	minimap.name = "Minimap"
 	minimap.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
-	minimap.offset_left = -DialogicTimelineMinimap.WIDTH * DialogicUtil.get_editor_scale()
 	minimap.resized.connect(_update_scroll_bar)
 	get_parent().add_child.call_deferred(minimap)
+
+
+# The area's own bar would sit at its right edge, left of the minimap, so it never shows and
+# scroll_bar, at the far right, shares its range. The wheel still scrolls the area.
+func _add_scroll_bar() -> void:
+	vertical_scroll_mode = SCROLL_MODE_SHOW_NEVER
+	scroll_bar = VScrollBar.new()
+	scroll_bar.name = "ScrollBar"
+	scroll_bar.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	scroll_bar.share(get_v_scroll_bar())
+	scroll_bar.hide()
+	_style_scroll_bar()
+	get_parent().add_child.call_deferred(scroll_bar)
 
 
 ## Share of the map's height the timeline must shrink by, once the scroll bar shows, before it hides.
 const SCROLL_BAR_HIDE_MARGIN := 0.05
 
 
-# The scroll bar shows with the minimap off, or when the timeline outgrows the map at its smallest
-# scale and the map scrolls. Its width narrows the rows, re-predicting their heights, so near the
-# threshold it hides again only once the map fits with SCROLL_BAR_HIDE_MARGIN to spare.
+# The scroll bar shows when the timeline outgrows the view, and with the minimap on only once it
+# outgrows the map at its smallest scale and the map scrolls. Its width narrows the rows,
+# re-predicting their heights, so near the threshold it hides again only once the map fits with
+# SCROLL_BAR_HIDE_MARGIN to spare. Then lays out, left to right: this area, the minimap, the bar.
 func _update_scroll_bar() -> void:
-	var shown := vertical_scroll_mode != SCROLL_MODE_SHOW_NEVER
-	var margin := -minimap.size.y * SCROLL_BAR_HIDE_MARGIN if shown and minimap else 0.0
+	var margin := -minimap.size.y * SCROLL_BAR_HIDE_MARGIN if scroll_bar.visible else 0.0
 	var map_fits := settings.minimap and (rows == null or not minimap.is_scrolling(margin))
-	vertical_scroll_mode = SCROLL_MODE_SHOW_NEVER if map_fits else SCROLL_MODE_AUTO
+	scroll_bar.visible = not map_fits and rows != null and get_scroll_extent() > size.y
+	var bar_width := scroll_bar.get_combined_minimum_size().x if scroll_bar.visible else 0.0
+	var map_width := DialogicTimelineMinimap.WIDTH * DialogicUtil.get_editor_scale() if settings.minimap else 0.0
+	scroll_bar.offset_left = -bar_width
+	minimap.offset_right = -bar_width
+	minimap.offset_left = -bar_width - map_width
+	offset_right = -bar_width - map_width
 
 
 ## Shortest the vertical scroll bar's grabber gets, in unscaled pixels. The grabber is as tall as
@@ -660,16 +692,17 @@ func _notification(what: int) -> void:
 		_style_scroll_bar()
 
 
-# Gives the vertical scroll bar's grabbers MIN_GRABBER_HEIGHT. The styles come from this area's
-# theme, as the bar's own lookup would return these overrides and miss a theme change.
+# Gives scroll_bar's grabbers MIN_GRABBER_HEIGHT. The styles come from this area's theme, as the
+# bar's own lookup would return these overrides and miss a theme change.
 func _style_scroll_bar() -> void:
-	var bar := get_v_scroll_bar()
+	if scroll_bar == null:
+		return
 	var half := MIN_GRABBER_HEIGHT * DialogicUtil.get_editor_scale() / 2.0
 	for style_name: StringName in [&"grabber", &"grabber_highlight", &"grabber_pressed"]:
 		var style := get_theme_stylebox(style_name, &"VScrollBar").duplicate() as StyleBox
 		style.content_margin_top = maxf(style.get_margin(SIDE_TOP), half)
 		style.content_margin_bottom = maxf(style.get_margin(SIDE_BOTTOM), half)
-		bar.add_theme_stylebox_override(style_name, style)
+		scroll_bar.add_theme_stylebox_override(style_name, style)
 
 #endregion
 
