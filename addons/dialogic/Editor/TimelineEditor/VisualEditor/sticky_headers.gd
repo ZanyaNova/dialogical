@@ -78,6 +78,8 @@ class _PreviewLine:
 var _preview_lines: Dictionary[DialogicEvent, _PreviewLine] = {}
 # The stack height the background was last queued at; see refresh().
 var _drawn_stack_height := 0.0
+# Whether fit_to_scroll() changed the shown rows since refresh() last drew them.
+var _fitted_unshown := false
 var _drop_line: ColorRect
 # A left press on a row part that is still a click: no drag yet, not released.
 var _press_armed := false
@@ -116,7 +118,8 @@ func refresh() -> void:
 	# The rows cover what is under them, so the context is that of the first row below them.
 	# One retry settles it: the new rows' height decides which row that is.
 	var top_row: DialogicTimelineRowModel.Row = null
-	var changed := false
+	var changed := _fitted_unshown
+	_fitted_unshown = false
 	for _pass in 2:
 		var stack_bottom := get_stack_height()
 		top_row = _get_top_row(stack_bottom)
@@ -237,29 +240,19 @@ func show_drop_line(global_y: float) -> void:
 
 
 ## Shows the rows the view would have scrolled shift past where it is laid out, settled as
-## refresh() settles them, and returns their height. Unchanged while a row is being edited.
+## refresh() settles them, and returns their height. Unchanged while a row is being edited. The
+## queued refresh() then draws them, as a scroll that is clamped or doesn't happen queues none.
 func fit_to_scroll(shift: float) -> float:
 	if _has_focused_row():
 		return get_stack_height()
 	for _pass in 2:
 		var stack_bottom := get_stack_height()
-		_apply(_get_context(_get_top_row(stack_bottom + shift), stack_bottom + shift))
+		if _apply(_get_context(_get_top_row(stack_bottom + shift), stack_bottom + shift)):
+			_fitted_unshown = true
 		if is_equal_approx(stack_bottom, get_stack_height()):
 			break
-	return get_stack_height()
-
-
-## Scrolls at once so row sits at the view's top under the rows of its own context, where its
-## sticky row would unpin. Those rows are shown now, so their height is known before the scroll.
-func jump_to(row: DialogicTimelineRowModel.Row) -> void:
-	# With row at the top, the stack ends at its top, so the context is read there.
-	_apply(_get_context(row, _timeline_area.get_row_top(row)))
-	# Rounded up, row's top is under the stack rather than leaving the row above it peeking out.
-	_timeline_area.scroll_vertical += ceili(_timeline_area.get_row_top(row) - get_stack_height())
-	# Rows built above the view may measure taller than predicted; row stays put.
-	_timeline_area.anchor_row(row)
-	# A scroll clamped at the end may not move, and only a scroll queues the refresh.
 	_queue_refresh()
+	return get_stack_height()
 
 
 func _draw() -> void:
@@ -590,7 +583,8 @@ func _has_focused_row() -> bool:
 	return (focus is LineEdit or focus is TextEdit) and is_ancestor_of(focus)
 
 
-## A click selects the timeline row a part stands for and jumps to it (see jump_to()); pressing
+## A click selects the timeline row a part stands for and jumps to it, to the view's top under the
+## rows of its own context, where its sticky row would unpin; pressing
 ## and moving past DRAG_THRESHOLD drags it instead. A right-click opens its context menu.
 func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
 	var timeline_row := row.starter if on_pill else row.branch
@@ -605,7 +599,7 @@ func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
 			_press_armed = false
 			if not timeline_row.selected:
 				_editor.select_row(timeline_row, false)
-			jump_to(timeline_row)
+			_timeline_area.scroll_to_row(timeline_row, 0.0)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 		accept_event()
 		# The menu acts on a block, which ensure_entry() gives the row.

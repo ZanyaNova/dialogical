@@ -67,16 +67,18 @@ class LabelMark:
 
 
 ## The labels' icons in a column left of the map, at their rules' heights, each named by its
-## tooltip; a click jumps to its label. An icon closer than its size to the one above is skipped,
-## so neighbours stay whole; its rule still shows it.
+## tooltip; a click jumps to its label, and the wheel scrolls scroll_bar. An icon closer than its
+## size to the one above is skipped, so neighbours stay whole; its rule still shows it.
 class LabelStrip extends Control:
-	signal label_pressed(label: String)
+	signal label_pressed(row: DialogicTimelineRowModel.Row)
 
 	class Icon:
 		var rect: Rect2
 		var row: DialogicTimelineRowModel.Row
 		var color: Color
 
+	## The timeline's scroll bar, set by the map.
+	var scroll_bar: VScrollBar
 	var _icons: Array[Icon] = []
 
 	## Lays out the icons of marks, top to bottom; palette colors them as the map's bars.
@@ -100,12 +102,12 @@ class LabelStrip extends Control:
 			_icons.append(icon)
 		queue_redraw()
 
-	## The name of the label whose icon is at local, or "".
-	func get_label_at(local: Vector2) -> String:
+	## The label row whose icon is at local, or null.
+	func get_label_at(local: Vector2) -> DialogicTimelineRowModel.Row:
 		for icon in _icons:
 			if icon.rect.has_point(local):
-				return icon.row.event.name
-		return ""
+				return icon.row
+		return null
 
 	## The drawn icons' rects, top to bottom.
 	func get_icon_rects() -> Array[Rect2]:
@@ -115,7 +117,8 @@ class LabelStrip extends Control:
 		return rects
 
 	func _get_tooltip(at_position: Vector2) -> String:
-		return get_label_at(at_position)
+		var row := get_label_at(at_position)
+		return row.event.name if row else ""
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), get_theme_color("base_color", "Editor"))
@@ -126,12 +129,15 @@ class LabelStrip extends Control:
 
 	func _gui_input(event: InputEvent) -> void:
 		var button := event as InputEventMouseButton
-		if button == null or not button.pressed or button.button_index != MOUSE_BUTTON_LEFT:
+		if button == null or not button.pressed:
 			return
-		var label := get_label_at(button.position)
-		if not label.is_empty():
+		if DialogicTimelineMinimap.scroll_by_wheel(scroll_bar, button):
 			accept_event()
-			label_pressed.emit(label)
+			return
+		var row := get_label_at(button.position) if button.button_index == MOUSE_BUTTON_LEFT else null
+		if row:
+			accept_event()
+			label_pressed.emit(row)
 
 
 ## What the map draws for one shown row, in timeline pixels.
@@ -219,7 +225,8 @@ func setup(timeline_area: DialogicTimelineArea, timeline: Control, rows: Dialogi
 	label_strip.mouse_entered.connect(_set_strip_hovered.bind(true))
 	label_strip.mouse_exited.connect(_set_strip_hovered.bind(false))
 	label_strip.resized.connect(_place_label_icons)
-	label_strip.label_pressed.connect(timeline_area.visual_editor._on_content_item_clicked)
+	label_strip.scroll_bar = _scroll_bar
+	label_strip.label_pressed.connect(timeline_area.visual_editor.jump_to_label_row)
 	_update_label_strip()
 
 
@@ -500,10 +507,7 @@ func _gui_input(event: InputEvent) -> void:
 				_end_drag(true)
 			_place_viewport()
 			accept_event()
-		elif button.pressed and (button.button_index == MOUSE_BUTTON_WHEEL_UP or button.button_index == MOUSE_BUTTON_WHEEL_DOWN):
-			# Wheel over the map scrolls the timeline like wheel over the timeline does.
-			var direction := -1.0 if button.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
-			_scroll_bar.value += direction * _scroll_bar.page / 8.0
+		elif button.pressed and scroll_by_wheel(_scroll_bar, button):
 			accept_event()
 		return
 	var motion := event as InputEventMouseMotion
@@ -524,6 +528,16 @@ func _gui_input(event: InputEvent) -> void:
 		_restore_mouse_mode = Input.mouse_mode
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 		_pan(motion.position.y - _press_position.y)
+
+
+## Scrolls scroll_bar for a wheel press, as wheel over the timeline does; returns whether button
+## was one.
+static func scroll_by_wheel(scroll_bar: VScrollBar, button: InputEventMouseButton) -> bool:
+	if button.button_index != MOUSE_BUTTON_WHEEL_UP and button.button_index != MOUSE_BUTTON_WHEEL_DOWN:
+		return false
+	var direction := -1.0 if button.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
+	scroll_bar.value += direction * scroll_bar.page / 8.0
+	return true
 
 
 func _scroll_to(map_y: float) -> void:
@@ -569,9 +583,10 @@ func _set_strip_hovered(hovered: bool) -> void:
 	_update_label_strip.call_deferred()
 
 
-# Unpinned, a strip with no labels in the map's range stays hidden, off the rows under it.
+# Shown wherever DialogicTimelineArea reserves its width: with the map, while pinned, labels or
+# none. Unpinned, a strip with no labels in the map's range stays hidden, off the rows under it.
 func _update_label_strip() -> void:
-	label_strip.visible = is_visible_in_tree() and (labels_pinned
+	label_strip.visible = visible and (labels_pinned
 			or (_hovered or _strip_hovered) and not _label_marks.is_empty())
 
 

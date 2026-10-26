@@ -473,20 +473,33 @@ func _make_event_button(button_scene: PackedScene, event_resource: DialogicEvent
 #region CONTENT LIST
 ################################################################################
 
+# The sidebar's content list names its label; the first label of that name is jumped to.
 func _on_content_item_clicked(label:String) -> void:
 	if label == TOP_ITEM:
-		_row_model.deselect_all()
-		if _row_model.rows:
-			select_row(_row_model.rows[0])
-		%TimelineArea.scroll_vertical = 0
+		_jump_to_top()
 		return
-
 	for row in _row_model.rows:
 		if row.event is DialogicLabelEvent and row.event.name == label:
-			_row_model.deselect_all()
-			select_row(row)
-			%TimelineArea.scroll_to_row(row, DialogicTimelineArea.JUMP_FRACTION)
+			jump_to_label_row(row)
 			return
+
+
+## Selects the label row and jumps to it (see DialogicTimelineArea.JUMP_FRACTION), out of any
+## collapsed branch or folded group around it. The palette highlights it until the view moves.
+func jump_to_label_row(row: DialogicTimelineRowModel.Row) -> void:
+	_reveal_row(row)
+	_row_model.deselect_all()
+	select_row(row)
+	%TimelineArea.scroll_to_row(row, DialogicTimelineArea.JUMP_FRACTION)
+	_hold_current_label(row)
+
+
+func _jump_to_top() -> void:
+	_row_model.deselect_all()
+	if _row_model.rows:
+		select_row(_row_model.rows[0])
+	%TimelineArea.scroll_vertical = 0
+	_hold_current_label(null)
 
 
 # The label rows %LabelList lists, in order: item i + 1 is _palette_label_rows[i], after TOP_ITEM.
@@ -494,6 +507,11 @@ var _palette_label_rows: Array[DialogicTimelineRowModel.Row] = []
 # The %LabelList item _update_current_label() last highlighted, or -1.
 var _current_label_item := -1
 var _current_label_queued := false
+# The label a jump landed on (null for TOP_ITEM), highlighted while it sits where the jump left it
+# in the view, _held_label_view_y below the view's top; see _hold_current_label().
+var _holds_label := false
+var _held_label: DialogicTimelineRowModel.Row
+var _held_label_view_y := 0.0
 
 
 func update_content_list() -> void:
@@ -537,10 +555,28 @@ func _list_palette_labels(label_rows: Array[DialogicTimelineRowModel.Row]) -> vo
 
 func _on_label_list_item_clicked(index: int, _at_position: Vector2, mouse_button_index: int) -> void:
 	if mouse_button_index == MOUSE_BUTTON_LEFT:
-		_on_content_item_clicked(%LabelList.get_item_text(index))
+		if index == 0:
+			_jump_to_top()
+		else:
+			jump_to_label_row(_palette_label_rows[index - 1])
 		# The click selected its item; the highlight goes back to the label landed in.
 		_current_label_item = -1
 		_update_current_label()
+
+
+# A jump clamped at either end of the scroll leaves its label off the line _update_current_label()
+# measures at, where the label before it, or the first label, would read as current. The jump's
+# label stays current instead until the view moves off it; null holds TOP_ITEM.
+func _hold_current_label(row: DialogicTimelineRowModel.Row) -> void:
+	_holds_label = true
+	_held_label = row
+	_held_label_view_y = _get_view_y(row)
+	_queue_current_label()
+
+
+# row's top below the view's top, or the content's top for null.
+func _get_view_y(row: DialogicTimelineRowModel.Row) -> float:
+	return (_row_model.get_offset(row) if row else 0.0) - %TimelineArea.scroll_vertical
 
 
 # Deferred: an edit moves rows before update_content_list() lists them again, and the list's
@@ -553,16 +589,44 @@ func _queue_current_label() -> void:
 
 ## Highlights the label of the section being read and centers it in %LabelScroll: the last label
 ## row at or above the line a jump puts its row on (see DialogicTimelineArea.JUMP_FRACTION), so a
-## jump lands in the label it names, or TOP_ITEM above the first. Bisects the rows' offsets, so a
-## scroll frame stays cheap, and touches the list only when the label changes.
+## jump lands in the label it names, or TOP_ITEM above the first; a jump's label while it holds
+## (see _hold_current_label()). Bisects the rows' offsets, so a scroll frame stays cheap, and
+## touches the list only when the label changes.
 func _update_current_label() -> void:
 	_current_label_queued = false
 	if not %LabelMargin.visible:
 		return
+	var low := _get_held_label_item()
+	if low < 0:
+		low = _get_label_item_at_line()
+	if low == _current_label_item:
+		return
+	_current_label_item = low
+	%LabelList.select(low)
+	var item_center: float = %LabelList.get_item_rect(low).get_center().y
+	%LabelScroll.scroll_vertical = roundi(item_center - %LabelScroll.size.y / 2.0)
+
+
+# The held label's item, or -1 once the view moved off it (rows kept in place by
+# DialogicTimelineArea.anchor_row() stay within a pixel) or its row is no longer listed.
+func _get_held_label_item() -> int:
+	if not _holds_label:
+		return -1
+	var item := _palette_label_rows.find(_held_label) + 1 if _held_label else 0
+	# An unlisted row finds item 0, which only TOP_ITEM's null holds.
+	if (item > 0 or _held_label == null) and absf(_get_view_y(_held_label) - _held_label_view_y) < 1.0:
+		return item
+	_holds_label = false
+	return -1
+
+
+# The item of the last label row at or above the line a jump puts its row on; TOP_ITEM is item 0.
+func _get_label_item_at_line() -> int:
 	var area: DialogicTimelineArea = %TimelineArea
 	var stack: float = %StickyHeaders.get_stack_height()
-	# A jump rounds its row's top to the pixel.
-	var line := area.scroll_vertical + stack + DialogicTimelineArea.JUMP_FRACTION * (area.size.y - stack) + 1.0
+	# In row offsets; a jump rounds its row's top to the pixel.
+	var line := area.scroll_vertical - area.get_content_top() + stack \
+			+ DialogicTimelineArea.JUMP_FRACTION * (area.size.y - stack) + 1.0
 	var low := 0
 	var high := _palette_label_rows.size()
 	while low < high:
@@ -572,13 +636,7 @@ func _update_current_label() -> void:
 			low = middle + 1
 		else:
 			high = middle
-	# low labels start at or above the line; TOP_ITEM is item 0.
-	if low == _current_label_item:
-		return
-	_current_label_item = low
-	%LabelList.select(low)
-	var item_center: float = %LabelList.get_item_rect(low).get_center().y
-	%LabelScroll.scroll_vertical = roundi(item_center - %LabelScroll.size.y / 2.0)
+	return low
 
 
 ## Sizes the label list to its items, keeping the whole section within PALETTE_LABELS_MAX_SHARE of
@@ -1607,14 +1665,15 @@ func offset_rows_by_index(rows: Array[DialogicTimelineRowModel.Row], offset: int
 #region VISIBILITY/VISUALS
 ################################################################################
 
-## Jumps to the row at piece_index (or the last row past the end), unless it already shows whole.
+## Jumps to the row at piece_index (or the last row past the end), unless it already shows (see
+## DialogicTimelineArea.shows_row()).
 ## Waits a frame, for the layout of an edit made just before.
 func scroll_to_piece(piece_index:int) -> void:
 	await get_tree().process_frame
 	if _row_model.rows.is_empty():
 		return
 	var row := _row_model.rows[mini(piece_index, _row_model.rows.size() - 1)]
-	if not %TimelineArea.shows_row_whole(row):
+	if not %TimelineArea.shows_row(row):
 		%TimelineArea.scroll_to_row(row, DialogicTimelineArea.JUMP_FRACTION)
 
 
@@ -2831,12 +2890,12 @@ func search_navigate(navigate_up := false) -> void:
 
 
 # Reveals found's row out of collapsed branches and folded groups, selects it and jumps to it unless
-# it shows whole, then opens its text field and selects the match there.
+# it shows (see DialogicTimelineArea.shows_row()), then opens its text field and selects the match.
 func _select_search_match(found: SearchMatch) -> void:
 	_reveal_row(found.row)
 	if not found.row.selected:
 		select_row(found.row, false)
-	if not %TimelineArea.shows_row_whole(found.row):
+	if not %TimelineArea.shows_row(found.row):
 		%TimelineArea.scroll_to_row(found.row, DialogicTimelineArea.JUMP_FRACTION)
 	var block := ensure_entry(found.row) as DialogicEventBlock
 	# A block built collapsed may not have built its body yet.
