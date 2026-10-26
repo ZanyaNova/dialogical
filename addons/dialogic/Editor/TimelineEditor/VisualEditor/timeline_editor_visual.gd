@@ -82,10 +82,14 @@ const WIDTH_SETTLE_DELAY := 0.15
 var _unsettled_rows: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
 # Built rows that settled while the width moved, learned from once it holds.
 var _unlearned_rows: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
+# Rows given a pooled block since the last _settle_rows(), learned from a frame later: what the
+# block's fields dropped for the new row (queue_free()) leaves only at the frame's end.
+var _rebound_rows: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
 # Set when every built row must be learned again (row_metrics was cleared), or every row predicted.
 var _relearn_all := false
 var _predict_all := false
-# The row widths, (width, visible width), the last _settle_rows() saw.
+# The row widths, (width, visible width), the last _settle_rows() saw; negative before the first
+# settle after a load, which learns at once.
 var _settled_widths := -Vector2.ONE
 # Restarted by each width change; see WIDTH_SETTLE_DELAY.
 var _width_timer := Timer.new()
@@ -254,6 +258,8 @@ func clear_timeline_nodes() -> void:
 	_row_model.clear()
 	_unsettled_rows.clear()
 	_unlearned_rows.clear()
+	_rebound_rows.clear()
+	_settled_widths = -Vector2.ONE
 	_pins.clear()
 	_focus_row = null
 	# First, so the loop below doesn't free the parked blocks a second time.
@@ -665,6 +671,7 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	if block:
 		if reused:
 			block.rebind(info)
+			_rebound_rows[row] = true
 		else:
 			block.build_editor()
 		if block.properties_open:
@@ -1491,13 +1498,11 @@ func learn_row_metrics() -> void:
 
 
 func _learn_row(row: DialogicTimelineRowModel.Row) -> void:
-	var rows := _row_model.rows
-	var next: DialogicTimelineRowModel.Row = rows[row.index + 1] if row.index + 1 < rows.size() else null
 	var block := row.entry as DialogicEventBlock
 	var sample := block.sample_metrics() if block else DialogicRowMetrics.Sample.new()
 	if block == null:
 		sample.height = row.entry.size.y
-	row_metrics.learn(row, next, sample)
+	row_metrics.learn(row, sample)
 
 
 ## Predicts the height and span of every row, built ones included, or of only those given, at the
@@ -1539,6 +1544,14 @@ func _on_width_held() -> void:
 	_queue_settle()
 
 
+# Whether rows laid out at widths a lay out differently at b. The timeline's width follows its widest
+# row, so it changes as rows are built and freed, but a line's room is cut at the visible edge:
+# past it by a row's right margin, the width no longer reaches any line (see
+# DialogicRowMetrics.predict()).
+func _moves_layout(a: Vector2, b: Vector2) -> bool:
+	return a.y != b.y or a.x != b.x and minf(a.x, b.x) < b.y + row_metrics.get_max_right_margin()
+
+
 # Settles entry's row, if any, on the next _process(): after the deferred sorts that follow a
 # change, so its block is read laid out.
 func _queue_settle(entry: DialogicTimelineEntry = null) -> void:
@@ -1568,14 +1581,17 @@ func _settle_rows() -> void:
 			if row.entry:
 				_unsettled_rows[row] = true
 	var widths := get_row_widths()
-	var width_moved := widths != _settled_widths
+	var width_moved := _settled_widths.x >= 0.0 and _moves_layout(_settled_widths, widths)
 	if width_moved:
-		_settled_widths = widths
 		_width_timer.start()
 		_row_model.forget_kept_heights()
+	elif widths.x != _settled_widths.x and _settled_widths.x >= 0.0:
+		_row_model.respan(row_metrics, widths.x)
+	_settled_widths = widths
 	var version := row_metrics.get_version()
 	var timeline_x: float = %Timeline.global_position.x
 	var spans_changed := false
+	var relearn: Array[DialogicTimelineRowModel.Row] = []
 	for row: DialogicTimelineRowModel.Row in _unsettled_rows:
 		if row.entry == null or not row.entry.visible or _row_model.get_row(row.event) != row:
 			continue
@@ -1590,9 +1606,16 @@ func _settle_rows() -> void:
 			continue
 		if width_moved:
 			_unlearned_rows[row] = true
+		elif _rebound_rows.has(row):
+			relearn.append(row)
 		else:
 			_learn_row(row)
 	_unsettled_rows.clear()
+	_rebound_rows.clear()
+	for row in relearn:
+		_unsettled_rows[row] = true
+	if relearn:
+		set_process(true)
 	var learned := row_metrics.get_version() != version
 	var due: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
 	for row in _row_model.take_rows_to_predict():

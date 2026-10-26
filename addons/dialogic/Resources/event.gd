@@ -491,6 +491,13 @@ func set_default_color(value:Variant) -> void:
 func _enter_visual_editor(_timeline_editor:DialogicEditor) -> void:
 	pass
 
+
+## To be overridden by events whose block body repeats a part per item (a list field's rows):
+## how many it shows now. Each must add the same height; the visual editor learns it from built
+## blocks and predicts rows it hasn't built from the count.
+func _get_editor_layout_units() -> int:
+	return 0
+
 #endregion
 
 

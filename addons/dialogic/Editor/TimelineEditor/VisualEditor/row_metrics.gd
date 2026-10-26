@@ -189,8 +189,14 @@ class Memo:
 	var state_key := ""
 	var versions := Vector2i(-1, -1)
 	var height := 0.0
-	## The predicted minimap span, from the timeline's left edge.
+	## The predicted minimap span, from the timeline's left edge, and what it was placed from; see
+	## respan().
 	var span := Vector2.ZERO
+	var width := 0.0
+	var visible_width := 0.0
+	var line_width := -1.0
+	var inline := true
+	var hug := false
 	## The raw line layout_text was built for; empty when a chip refit outdated it.
 	var raw_text := ""
 	var layout_text := ""
@@ -202,9 +208,10 @@ class StateShape:
 
 	## Moves whenever what was learned changes; see learn().
 	var version := 0
-	## Height less the body line, with the line in the header and in the body; -1 until seen.
-	var base_inline := -1.0
-	var base_body := -1.0
+	## Height less the body line by the event's layout units (see _get_units()), with the line in the
+	## header and in the body.
+	var bases_inline: Dictionary[int, float] = {}
+	var bases_body: Dictionary[int, float] = {}
 	var header_offset := -1.0
 	var body_offset := -1.0
 	var right_margin := 0.0
@@ -213,12 +220,47 @@ class StateShape:
 	## The span with the line in the header (or without a line), and in the body; null until seen.
 	var span_inline: SpanShape = null
 	var span_body: SpanShape = null
+	# Bases a sample disagreed with, by (inline, units); see learn_base().
+	var _doubted: Dictionary[Vector2i, float] = {}
 
 	## The values whose change outdates predictions. Not the spans: they vary per row with its fields'
 	## widths, and only place the minimap's bars.
 	func get_values() -> Array:
-		return [base_inline, base_body, header_offset, body_offset, right_margin, rise, header_height,
-				span_inline != null, span_body != null]
+		return [bases_inline.duplicate(), bases_body.duplicate(), header_offset, body_offset, right_margin,
+				rise, header_height, span_inline != null, span_body != null]
+
+	## Takes height as the base for units. One that disagrees with the base learned replaces it only
+	## once a second sample agrees: a block read mid-change (sub-nodes freed at the frame's end) shows
+	## one stray height, which would move every prediction reading it, twice.
+	func learn_base(inline: bool, units: int, height: float) -> void:
+		var bases := bases_inline if inline else bases_body
+		var doubt := Vector2i(int(inline), units)
+		if bases.has(units) and bases[units] != height and _doubted.get(doubt, NAN) != height:
+			_doubted[doubt] = height
+			return
+		bases[units] = height
+		_doubted.erase(doubt)
+
+	## The base for units: as seen, else along the line through the two nearest counts seen, or the
+	## nearest one at step a unit (NAN: none known); -1 while none was seen.
+	func get_base(inline: bool, units: int, step: float) -> float:
+		var bases := bases_inline if inline else bases_body
+		if bases.has(units) or bases.is_empty():
+			return bases.get(units, -1.0)
+		var counts := bases.keys()
+		counts.sort_custom(func(a: int, b: int) -> bool: return absi(a - units) < absi(b - units))
+		var near: int = counts[0]
+		if counts.size() > 1:
+			step = (bases[counts[1]] - bases[near]) / (counts[1] - near)
+		return bases[near] + (units - near) * (0.0 if is_nan(step) else step)
+
+	## Height a unit adds, from two counts seen; NAN before.
+	func get_step(inline: bool) -> float:
+		var bases := bases_inline if inline else bases_body
+		if bases.size() < 2:
+			return NAN
+		var counts := bases.keys()
+		return (bases[counts[1]] - bases[counts[0]]) / (counts[1] - counts[0])
 
 
 # What one event type shows of its layout, from its blocks.
@@ -228,9 +270,11 @@ class TypeShape:
 	## Moves whenever what was learned changes; see learn().
 	var version := 0
 	var states: Dictionary[String, StateShape] = {}
-	## The state first seen last, whose geometry stands in for states never seen. Not the one learned
-	## last: that alternates as rows settle, and each change outdates every prediction it stands in for.
-	var latest: StateShape = null
+	## Height a layout unit adds, from a state that showed two counts, for states that showed one;
+	## NAN until seen.
+	var unit_step := NAN
+	# The state standing in for each state key never seen; see _get_stand_in().
+	var stand_ins: Dictionary[String, StateShape] = {}
 	## The first body offset seen, for states whose line never showed in the body; the first for the
 	## same reason.
 	var body_offset := -1.0
@@ -241,8 +285,10 @@ class TypeShape:
 	var placeholder := ""
 
 	func get_values() -> Array:
-		return [latest, body_offset, inline_style.get_values() if inline_style else null,
-				body_style.get_values() if body_style else null, property, placeholder]
+		# NAN never equals itself, so the step goes in as whether it is known and its value.
+		return [states.size(), is_nan(unit_step), 0.0 if is_nan(unit_step) else unit_step, body_offset,
+				inline_style.get_values() if inline_style else null, body_style.get_values() if body_style else null,
+				property, placeholder]
 
 
 var _types: Dictionary[String, TypeShape] = {}
@@ -251,6 +297,8 @@ var _types: Dictionary[String, TypeShape] = {}
 var _version := 0
 # Bumped by clear(), which outdates every row's shape.
 var _epoch := 0
+# See get_max_right_margin().
+var _max_right_margin := 0.0
 
 
 #region SHARED LAYOUT DECISIONS
@@ -302,6 +350,7 @@ static func get_indent_width(depth: int, group_starter: bool) -> float:
 ## Drops everything learned, for when settings, the theme or the editor scale changed.
 func clear() -> void:
 	_types.clear()
+	_max_right_margin = 0.0
 	_version += 1
 	_epoch += 1
 
@@ -311,12 +360,17 @@ func get_version() -> int:
 	return _version
 
 
-## Learns row's type layout from its built block's sample, and the row's own shape. next is the
-## row after it, or null. A block with its properties panel open teaches only the row's shape: the
-## panel's height belongs to no state.
+## The widest right margin learned (see Sample.right_margin): a row wider than the visible width by
+## more lays out its lines as at any greater width.
+func get_max_right_margin() -> float:
+	return _max_right_margin
+
+
+## Learns row's type layout from its built block's sample, and the row's own shape. A block with
+## its properties panel open teaches only the row's shape: the panel's height belongs to no state.
 ## Each shape's version moves only when its values change, so a settle that teaches nothing new
 ## outdates no prediction.
-func learn(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, sample: Sample) -> void:
+func learn(row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
 	if sample.inline_style:
 		_learn_row_shape(row, sample)
 	if sample.properties_open:
@@ -326,13 +380,13 @@ func learn(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row
 	if type == null:
 		type = TypeShape.new()
 		_types[type_key] = type
-	var key := _get_key(row, next)
+	var key := _get_key(row)
 	var state: StateShape = type.states.get(key)
 	var type_before := type.get_values()
 	if state == null:
 		state = StateShape.new()
 		type.states[key] = state
-		type.latest = state
+		type.stand_ins.clear()
 	var state_before := state.get_values()
 	_learn_state(type, state, row, sample)
 	if state.get_values() != state_before:
@@ -360,12 +414,13 @@ func _learn_row_shape(row: DialogicTimelineRowModel.Row, sample: Sample) -> void
 
 
 func _learn_state(type: TypeShape, state: StateShape, row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
-	var base := sample.height - sample.text_height
-	if sample.inline_style == null or row.text_inline:
-		state.base_inline = base
+	var inline := sample.inline_style == null or row.text_inline
+	state.learn_base(inline, _get_units(row), sample.height - sample.text_height)
+	if not is_nan(state.get_step(inline)):
+		type.unit_step = state.get_step(inline)
+	if inline:
 		state.span_inline = sample.span
 	else:
-		state.base_body = base
 		state.span_body = sample.span
 	if sample.inline_style == null:
 		return
@@ -376,6 +431,7 @@ func _learn_state(type: TypeShape, state: StateShape, row: DialogicTimelineRowMo
 	if state.header_offset < 0.0:
 		state.header_offset = sample.header_offset
 	state.right_margin = sample.right_margin
+	_max_right_margin = maxf(_max_right_margin, sample.right_margin)
 	state.rise = sample.rise
 	state.header_height = sample.header_height
 	if sample.body_style:
@@ -388,12 +444,12 @@ func _learn_state(type: TypeShape, state: StateShape, row: DialogicTimelineRowMo
 
 
 ## Whether a built block of row's type has shown the state row is in.
-func knows(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row) -> bool:
+func knows(row: DialogicTimelineRowModel.Row) -> bool:
 	var type: TypeShape = _types.get(_get_type_key(row))
-	var state: StateShape = type.states.get(_get_key(row, next)) if type else null
+	var state: StateShape = type.states.get(_get_key(row)) if type else null
 	if state == null:
 		return false
-	return (state.base_inline if row.text_inline or type.inline_style == null else state.base_body) >= 0.0
+	return state.get_base(row.text_inline or type.inline_style == null, _get_units(row), type.unit_step) >= 0.0
 
 
 ## Whether row's last prediction read a type or state whose learned values changed since. A change to
@@ -404,13 +460,48 @@ func is_outdated(row: DialogicTimelineRowModel.Row) -> bool:
 
 
 # The versions a prediction for a row of type_key in state key reads: its type's, and its state's or,
-# for a state never seen, its stand-in's (TypeShape.latest).
+# for a state never seen, its stand-in's.
 func _get_versions(type_key: String, key: String) -> Vector2i:
 	var type: TypeShape = _types.get(type_key)
 	if type == null:
 		return Vector2i(-1, -1)
-	var geometry: StateShape = type.states.get(key, type.latest)
+	var geometry := _get_stand_in(type, key)
 	return Vector2i(type.version, geometry.version if geometry else -1)
+
+
+# type's state key, or for a key never seen the state nearest it: the fewest flags differing (see
+# _get_key(); each adds or drops a whole part, a group bar or a body), then the fewest shown fields,
+# which mostly shift a few pixels. Null while the type has none.
+static func _get_stand_in(type: TypeShape, key: String) -> StateShape:
+	if type.states.has(key):
+		return type.states[key]
+	if type.stand_ins.has(key):
+		return type.stand_ins[key]
+	var best: StateShape = null
+	var best_score := 0
+	for other: String in type.states:
+		var score := _get_key_distance(key, other)
+		if best == null or score < best_score:
+			best = type.states[other]
+			best_score = score
+	type.stand_ins[key] = best
+	return best
+
+
+# How far apart two state keys are: each flag differing outweighs every shown field.
+static func _get_key_distance(a: String, b: String) -> int:
+	var a_parts := a.split(" ")
+	var b_parts := b.split(" ")
+	if a_parts.size() != 2 or b_parts.size() != 2:
+		return 0
+	var fields := a_parts[1].to_int() ^ b_parts[1].to_int()
+	var distance := 0
+	while fields:
+		distance += fields & 1
+		fields >>= 1
+	for i in mini(a_parts[0].length(), b_parts[0].length()):
+		distance += 64 * int(a_parts[0][i] != b_parts[0][i])
+	return distance
 
 
 ## Drops the chip layout row keeps, for when its chips' context changed (a speaker or cast before
@@ -427,34 +518,47 @@ func forget_chip_layout(row: DialogicTimelineRowModel.Row) -> void:
 ## a block it first settles text_inline, as its block would. chips holds the timeline and events
 ## the row's chips resolve in, its event_index unused. Repeated with the same inputs, it returns
 ## the memoized height.
-func predict(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, width: float,
-		visible_width: float, settings: DialogicVisualEditorSettings, chips: DialogicChipContext) -> float:
+func predict(row: DialogicTimelineRowModel.Row, width: float, visible_width: float,
+		settings: DialogicVisualEditorSettings, chips: DialogicChipContext) -> float:
 	var type_key := _get_type_key(row)
 	var type: TypeShape = _types.get(type_key)
-	var key := _get_key(row, next)
+	var key := _get_key(row)
+	var units := _get_units(row)
 	var has_line := type != null and type.inline_style != null
 	var raw: String = str(row.event.get(type.property)) if has_line else ""
 	var shape := row.shape if row.shape and row.shape.epoch == _epoch else null
 	var versions := _get_versions(type_key, key)
-	var inputs := [versions, type_key, key, raw, shape.version if shape else -1, row.depth, row.is_group_starter(), width, visible_width,
-			row.text_inline, row.entry == null, hugs_right(row.event, settings), settings.dialogue_max_width,
-			DialogicUtil.get_editor_scale()]
+	# Past the visible edge by the widest right margin, the width reaches no line (see _get_room()):
+	# the timeline's width follows its widest built row, which changes no height.
+	var line_bound := minf(width, visible_width + _max_right_margin)
+	var hug := hugs_right(row.event, settings)
+	var inputs := [versions, type_key, key, raw, shape.version if shape else -1, row.depth, row.is_group_starter(),
+			line_bound, visible_width, row.text_inline, row.entry == null, hug, settings.dialogue_max_width,
+			DialogicUtil.get_editor_scale(), units]
+	var geometry := _get_stand_in(type, key) if type else null
 	if row.memo and row.memo.inputs == inputs:
+		if row.memo.width != width:
+			respan(row, width)
 		return row.memo.height
 	if row.memo == null:
 		row.memo = Memo.new()
-	var state: StateShape = type.states.get(key) if type else null
-	var geometry := state if state else (type.latest if type else null)
 	# The line's width and the height it adds in the body.
 	var line := Vector2(-1.0, 0.0)
 	if has_line:
-		line = _predict_line(row, type, geometry, shape, raw, width, visible_width, settings, chips)
+		line = _predict_line(row, type, geometry, shape, raw, line_bound, visible_width, settings, chips)
 	var base := -1.0
-	if state:
-		base = state.base_inline if row.text_inline or not has_line else state.base_body
+	if geometry:
+		var inline := row.text_inline or not has_line
+		base = geometry.get_base(inline, units, type.unit_step)
+		if base < 0.0:
+			base = geometry.get_base(not inline, units, type.unit_step)
 	row.memo.height = (base if base >= 0.0 else ESTIMATED_ROW_HEIGHT * DialogicUtil.get_editor_scale()) + line.y
-	row.memo.span = _predict_span(row, geometry, row.text_inline or not has_line, line.x, width, visible_width,
-			hugs_right(row.event, settings))
+	row.memo.visible_width = visible_width
+	row.memo.line_width = line.x
+	row.memo.inline = row.text_inline or not has_line
+	row.memo.hug = hug
+	row.memo.span = _predict_span(row, geometry, row.memo.inline, line.x, width, visible_width, hug)
+	row.memo.width = width
 	# Settling text_inline changed an input; the memo keeps the settled one.
 	inputs[9] = row.text_inline
 	row.memo.inputs = inputs
@@ -464,8 +568,19 @@ func predict(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.R
 	return row.memo.height
 
 
+## Places row's predicted span again in rows width wide, as its last prediction placed it otherwise:
+## for a width that moved alone, past where it reaches any line (see predict()). Only a line hugging
+## the row's right edge moves with it.
+func respan(row: DialogicTimelineRowModel.Row, width: float) -> void:
+	var memo := row.memo
+	var type: TypeShape = _types.get(memo.type_key)
+	var geometry := _get_stand_in(type, memo.state_key) if type else null
+	memo.width = width
+	memo.span = _predict_span(row, geometry, memo.inline, memo.line_width, width, memo.visible_width, memo.hug)
+
+
 # Settles where row's line shows and returns its width and the height it adds in the body.
-# geometry is the row's state, or the type's latest one.
+# geometry is the row's state, or its stand-in (see _get_stand_in()).
 func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, geometry: StateShape, shape: RowShape,
 		raw: String, width: float, visible_width: float, settings: DialogicVisualEditorSettings,
 		chips: DialogicChipContext) -> Vector2:
@@ -559,16 +674,23 @@ func _get_type_key(row: DialogicTimelineRowModel.Row) -> String:
 
 
 # The row state that changes its type's fixed parts: group bar and fold, collapse, the empty
-# branch margin; and an end marker's controls, which offer what the next row allows. Where the
+# branch margin. An end marker has one: its controls change with the next row (a condition's end
+# offers Else only when no Elif or Else follows), but along the row, never its height. Where the
 # line shows is settled per prediction, so it picks between a state's two bases instead.
-func _get_key(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row) -> String:
+func _get_key(row: DialogicTimelineRowModel.Row) -> String:
 	if row.is_end():
-		return "next " + (next.event.event_name if next else "")
+		return ""
 	var contained := not row.contained_events.is_empty()
 	var end_margin := row.end != null and (contained == row.collapsed)
 	# Which conditional fields show: a speaker field, say, sets the header height.
 	var shown_fields := DialogicTimelineRowModel.get_event_fields(row.event).get_shown_conditions(row.event)
 	return "%d%d%d%d %d" % [int(row.is_group_starter()), int(row.is_group_folded()), int(row.collapsed),
 			int(end_margin), shown_fields]
+
+
+# The repeated parts row's body shows, which its height grows with; see
+# DialogicEvent._get_editor_layout_units(). None while collapsed, which hides the body.
+static func _get_units(row: DialogicTimelineRowModel.Row) -> int:
+	return 0 if row.is_end() or row.collapsed else row.event._get_editor_layout_units()
 
 #endregion

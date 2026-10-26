@@ -550,8 +550,7 @@ func predict_heights(metrics: DialogicRowMetrics, width: float, visible_width: f
 	var shift := only.size() > 0 and only.size() <= SHIFTED_PREDICTIONS
 	var changed := false
 	for row in only if only else rows:
-		var next: Row = rows[row.index + 1] if row.index + 1 < rows.size() else null
-		var height := metrics.predict(row, next, width, visible_width, settings, chips)
+		var height := metrics.predict(row, width, visible_width, settings, chips)
 		changed = changed or height != row.predicted_height or row.memo.span != row.predicted_span
 		var old_height := row.get_height()
 		row.predicted_height = height
@@ -562,6 +561,16 @@ func predict_heights(metrics: DialogicRowMetrics, width: float, visible_width: f
 		layout_changed.emit()
 	elif changed:
 		mark_layout_changed()
+
+
+## Places every predicted row's span again in a timeline width wide, its height kept: the width
+## moved alone, past where it reaches any line; see DialogicRowMetrics.respan().
+func respan(metrics: DialogicRowMetrics, width: float) -> void:
+	for row in rows:
+		if row.memo and row.memo.width != width:
+			metrics.respan(row, width)
+			row.predicted_span = row.memo.span
+	mark_spans_changed()
 
 
 ## Marks the offsets for a re-sum: a row's height or visibility changed, or the separation.
