@@ -196,6 +196,12 @@ func get_row_top(row: DialogicTimelineRowModel.Row) -> float:
 	return %Timeline.global_position.y - global_position.y + rows.get_offset(row)
 
 
+## Row offsets' distance below the scrolled content's top: the panel's top margin. A row's top
+## shows at its offset plus this, less scroll_vertical, in this area's space.
+func get_content_top() -> float:
+	return get_theme_stylebox(&"panel").get_margin(SIDE_TOP)
+
+
 ## The indexes of the rows at local_top and local_bottom in this area's space (see
 ## DialogicTimelineRowModel.get_row_at_y()). Rows needs at least one row.
 func get_rows_between(local_top: float, local_bottom: float) -> Vector2i:
@@ -215,17 +221,21 @@ func scroll_to_row(row: DialogicTimelineRowModel.Row, fraction := KEEP_VISIBLE) 
 	var bar := get_v_scroll_bar()
 	bar.max_value = maxf(bar.max_value, extent)
 	var max_scroll := maxi(int(extent - size.y), 0)
-	# The content's y at the view's top as laid out; a scroll set this frame isn't laid out yet.
-	var layout_scroll: float = global_position.y - %Timeline.global_position.y
-	var top := rows.get_offset(row)
+	var content_top := get_content_top()
+	# The scroll as laid out; a scroll set this frame isn't laid out yet.
+	var layout_scroll: float = global_position.y - %Timeline.global_position.y + content_top
+	var top := rows.get_offset(row) + content_top
 	var bottom := top + row.get_height()
 	# The sticky rows depend on the scroll, and the scroll on their height; settle in a few passes.
 	var target := scroll_vertical
+	var fitted := target
 	for _pass in 3:
 		var stack := sticky_headers.fit_to_scroll(target - layout_scroll) if sticky_headers else 0.0
+		fitted = target
 		var wanted := scroll_vertical
 		if fraction >= 0.0:
-			wanted = roundi(top - stack - fraction * (size.y - stack))
+			# Rounded up, a row at the room's top is under the stack, not leaving the row above peeking.
+			wanted = ceili(top - stack - fraction * (size.y - stack))
 		else:
 			if bottom > wanted + size.y:
 				wanted = ceili(bottom - size.y)
@@ -235,15 +245,25 @@ func scroll_to_row(row: DialogicTimelineRowModel.Row, fraction := KEEP_VISIBLE) 
 		if wanted == target:
 			break
 		target = wanted
+	# Unsettled after the passes, the stack shows the rows of the scroll before target.
+	if sticky_headers and fitted != target:
+		sticky_headers.fit_to_scroll(target - layout_scroll)
 	scroll_vertical = target
 	anchor_row(row)
 
 
-## Whether row shows whole below the sticky rows.
-func shows_row_whole(row: DialogicTimelineRowModel.Row) -> bool:
-	var top := rows.get_offset(row)
+## Whether row shows below the sticky rows: whole, or, when it is taller than the room there, from
+## a top inside the room or above it down past the room's bottom. Stepping through a long row then
+## never jumps back to its top.
+func shows_row(row: DialogicTimelineRowModel.Row) -> bool:
+	var top := rows.get_offset(row) + get_content_top()
+	var bottom := top + row.get_height()
 	var stack := sticky_headers.get_stack_height() if sticky_headers else 0.0
-	return top >= scroll_vertical + stack and top + row.get_height() <= scroll_vertical + size.y
+	var room_top := scroll_vertical + stack
+	var room_bottom := scroll_vertical + size.y
+	if bottom - top > room_bottom - room_top:
+		return top < room_bottom and bottom >= room_bottom
+	return top >= room_top and bottom <= room_bottom
 
 
 ## Highlights the row whose whole rect holds the mouse. Tracked here from every mouse motion,
