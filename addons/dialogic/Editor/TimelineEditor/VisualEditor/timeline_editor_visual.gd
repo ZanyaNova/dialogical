@@ -1639,6 +1639,7 @@ func _settle_rows() -> void:
 ## entries whose row changed are touched.
 func indent_events() -> void:
 	_row_model.rebuild()
+	%StickyHeaders.forget_preview_lines()
 	_save_fold_state()
 	_refit_after_structural_change()
 	_apply_filter()
@@ -2422,6 +2423,7 @@ func _refit_chips() -> void:
 		var block := _row_model.rows[index].entry as DialogicEventBlock
 		if block:
 			block.refit_chips()
+	%StickyHeaders.forget_preview_lines()
 	_chip_refit_from = -1
 
 

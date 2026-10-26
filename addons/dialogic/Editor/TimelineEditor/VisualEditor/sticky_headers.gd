@@ -68,6 +68,11 @@ class _Pool:
 	var rows: Array[Row] = []
 # Keyed by _get_kind().
 var _pools: Dictionary[Array, _Pool] = {}
+# A spoken line's preview, kept while its raw line holds; see forget_preview_lines().
+class _PreviewLine:
+	var raw := ""
+	var shown := ""
+var _preview_lines: Dictionary[DialogicEvent, _PreviewLine] = {}
 # The stack height the background was last queued at; see refresh().
 var _drawn_stack_height := 0.0
 var _drop_line: ColorRect
@@ -143,8 +148,15 @@ func clear_rows() -> void:
 			row.container.queue_free()
 		rows_by_key.clear()
 	_drop_pools()
+	forget_preview_lines()
 	_rows = []
 	queue_redraw()
+
+
+## Chip labels read the rows around their line, so a structural change or a chip refit outdates
+## every kept preview line. An edit to a line's own text or speaker is caught by its raw line.
+func forget_preview_lines() -> void:
+	_preview_lines.clear()
 
 
 func _notification(what: int) -> void:
@@ -468,11 +480,23 @@ func _update_previews(top: DialogicTimelineRowModel.Row) -> void:
 		for index in range(row.branch.index + 1, limit):
 			var line_row := timeline_rows[index]
 			if line_row.parent == row.branch and line_row.event is DialogicTextEvent:
-				lines.append(row.header_copy.get_display_text(get_spoken_line(line_row.event), line_row.event))
+				lines.append(_get_preview_line(row.header_copy, line_row.event))
 		var text := PREVIEW_SEPARATOR.join(lines)
 		if text != row.preview_text:
 			row.preview_text = text
 			row.preview.queue_redraw()
+
+
+# text_event's spoken line as copy shows it, chips as their labels.
+func _get_preview_line(copy: DialogicEventBlock, text_event: DialogicTextEvent) -> String:
+	var raw := get_spoken_line(text_event)
+	var line: _PreviewLine = _preview_lines.get(text_event)
+	if line == null or line.raw != raw:
+		line = _PreviewLine.new()
+		line.raw = raw
+		line.shown = copy.get_display_text(raw, text_event)
+		_preview_lines[text_event] = line
+	return line.shown
 
 
 ## "Speaker: line" on one line, or just the line when no one speaks it.
