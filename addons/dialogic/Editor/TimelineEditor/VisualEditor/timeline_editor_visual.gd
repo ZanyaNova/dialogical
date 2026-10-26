@@ -211,8 +211,6 @@ func load_timeline(resource:DialogicTimeline) -> void:
 	timeline_editor.set_progress(1)
 	_fold_state = {}
 	_indented_events.clear()
-	# Their rows leave the model now; update_content_list() lists the new ones.
-	_palette_label_rows.clear()
 	DialogicTimelineRowModel.forget_event_fields()
 
 	clear_timeline_nodes()
@@ -275,6 +273,13 @@ func clear_timeline_nodes() -> void:
 	_settled_widths = -Vector2.ONE
 	_pins.clear()
 	_focus_row = null
+	# Rows held past this frame leave with the model: deferred calls would read their old offsets.
+	_list_palette_labels([])
+	_holds_label = false
+	_held_label = null
+	_filter_matches.clear()
+	_search_matches.clear()
+	_search_index = -1
 	# First, so the loop below doesn't free the parked blocks a second time.
 	_drop_pools()
 	for child in %Timeline.get_children():
@@ -328,6 +333,10 @@ func _ready() -> void:
 	%LabelMargin.add_theme_constant_override("margin_top", int(PALETTE_SECTION_GAP * DialogicUtil.get_editor_scale()))
 	%LabelSection.add_theme_constant_override("separation", int(PALETTE_SEPARATION * DialogicUtil.get_editor_scale()))
 	%LabelList.item_clicked.connect(_on_label_list_item_clicked)
+	_label_popout = DialogicLabelListPopout.new()
+	_label_popout.setup(%LabelList, %LabelScroll)
+	# Last, so it draws over the timeline beside the palette.
+	add_child(_label_popout)
 	%LabelList.minimum_size_changed.connect(_fit_label_section)
 	%EventPalette.resized.connect(_fit_label_section)
 	%EventPalette.draw.connect(_draw_palette_background)
@@ -487,6 +496,9 @@ func _on_content_item_clicked(label:String) -> void:
 ## Selects the label row and jumps to it (see DialogicTimelineArea.JUMP_FRACTION), out of any
 ## collapsed branch or folded group around it. The palette highlights it until the view moves.
 func jump_to_label_row(row: DialogicTimelineRowModel.Row) -> void:
+	# A caller's row may have left the model since it was handed out.
+	if _row_model.get_row(row.event) != row:
+		return
 	_reveal_row(row)
 	_row_model.deselect_all()
 	select_row(row)
@@ -504,6 +516,7 @@ func _jump_to_top() -> void:
 
 # The label rows %LabelList lists, in order: item i + 1 is _palette_label_rows[i], after TOP_ITEM.
 var _palette_label_rows: Array[DialogicTimelineRowModel.Row] = []
+var _label_popout: DialogicLabelListPopout
 # The %LabelList item _update_current_label() last highlighted, or -1.
 var _current_label_item := -1
 var _current_label_queued := false
@@ -538,14 +551,14 @@ func update_content_list() -> void:
 ## content list does. The section hides while there are none.
 func _list_palette_labels(label_rows: Array[DialogicTimelineRowModel.Row]) -> void:
 	%LabelList.clear()
-	%LabelList.set_item_tooltip(%LabelList.add_item(TOP_ITEM), TOP_ITEM)
+	# No tooltips: _label_popout shows the names the collapsed palette elides.
+	%LabelList.set_item_tooltip_enabled(%LabelList.add_item(TOP_ITEM), false)
 	_palette_label_rows.clear()
 	for row in label_rows:
 		var label: String = row.event.name
 		if label.is_empty():
 			continue
-		# The tooltip carries the name the collapsed palette elides.
-		%LabelList.set_item_tooltip(%LabelList.add_item(label), label)
+		%LabelList.set_item_tooltip_enabled(%LabelList.add_item(label), false)
 		_palette_label_rows.append(row)
 	%LabelMargin.visible = %LabelList.item_count > 1
 	%LabelList.force_update_list_size()

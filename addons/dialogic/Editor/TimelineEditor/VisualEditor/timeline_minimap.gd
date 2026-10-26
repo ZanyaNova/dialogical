@@ -43,6 +43,10 @@ const LABEL_RULE_ALPHA := 0.3
 ## Label icons on label_strip, in unscaled pixels: half the timeline's icon, and the room either side.
 const LABEL_ICON_SIZE := DialogicUtil.EVENT_ICON_SIZE / 2.0
 const LABEL_STRIP_PADDING := 3.0
+## Font size of the label names running down label_strip under their icons, in unscaled pixels:
+## its line fits the strip's width. Names draw white at LABEL_NAME_ALPHA.
+const LABEL_NAME_FONT_SIZE := 10
+const LABEL_NAME_ALPHA := 0.8
 
 
 ## One row's bar, in map space before the map's own scroll offset.
@@ -68,7 +72,8 @@ class LabelMark:
 
 ## The labels' icons in a column left of the map, at their rules' heights, each named by its
 ## tooltip; a click jumps to its label, and the wheel scrolls scroll_bar. An icon closer than its
-## size to the one above is skipped, so neighbours stay whole; its rule still shows it.
+## size to the one above is skipped, so neighbours stay whole; its rule still shows it. Each
+## icon's name runs down under it, rotated to read top to bottom, elided before the next icon.
 class LabelStrip extends Control:
 	signal label_pressed(row: DialogicTimelineRowModel.Row)
 
@@ -76,6 +81,8 @@ class LabelStrip extends Control:
 		var rect: Rect2
 		var row: DialogicTimelineRowModel.Row
 		var color: Color
+		## The label's name, elided to the room under the icon; null without room.
+		var name_line: TextLine
 
 	## The timeline's scroll bar, set by the map.
 	var scroll_bar: VScrollBar
@@ -100,7 +107,38 @@ class LabelStrip extends Control:
 			icon.row = mark.row
 			icon.color = DialogicTimelineMinimap._get_event_color(mark.row.event, palette)
 			_icons.append(icon)
+		_lay_out_names()
 		queue_redraw()
+
+	# Each name runs from LABEL_STRIP_PADDING below its icon to LABEL_STRIP_PADDING above the
+	# next icon, or the strip's bottom.
+	func _lay_out_names() -> void:
+		var _scale := DialogicUtil.get_editor_scale()
+		var padding := LABEL_STRIP_PADDING * _scale
+		var font := get_theme_font("main", "EditorFonts")
+		var font_size := int(LABEL_NAME_FONT_SIZE * _scale)
+		for i in _icons.size():
+			var icon := _icons[i]
+			var end := _icons[i + 1].rect.position.y - padding if i + 1 < _icons.size() else size.y
+			var room := end - icon.rect.end.y - padding
+			icon.name_line = null
+			if room < font_size:
+				continue
+			icon.name_line = TextLine.new()
+			icon.name_line.add_string(icon.row.event.name, font, font_size)
+			icon.name_line.width = room
+			icon.name_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+	## Where each drawn name starts and runs to, top to bottom, in the strip's space: x is the
+	## strip's center, y its start and end.
+	func get_name_spans() -> Array[Vector3]:
+		var spans: Array[Vector3] = []
+		var padding := LABEL_STRIP_PADDING * DialogicUtil.get_editor_scale()
+		for icon in _icons:
+			if icon.name_line:
+				var top := icon.rect.end.y + padding
+				spans.append(Vector3(size.x / 2.0, top, top + icon.name_line.get_line_width()))
+		return spans
 
 	## The label row whose icon is at local, or null.
 	func get_label_at(local: Vector2) -> DialogicTimelineRowModel.Row:
@@ -126,6 +164,15 @@ class LabelStrip extends Control:
 			var event := icon.row.event
 			draw_texture_rect(DialogicUtil.get_event_icon(event), icon.rect, false,
 					DialogicUtil.get_event_icon_tint(event, icon.color))
+		# Turned a quarter clockwise, the line's top faces right: its box spans the strip's center.
+		var padding := LABEL_STRIP_PADDING * DialogicUtil.get_editor_scale()
+		var name_color := Color(1, 1, 1, LABEL_NAME_ALPHA)
+		for icon in _icons:
+			if icon.name_line:
+				var origin := Vector2((size.x + icon.name_line.get_size().y) / 2.0, icon.rect.end.y + padding)
+				draw_set_transform(origin, PI / 2.0)
+				icon.name_line.draw(get_canvas_item(), Vector2.ZERO, name_color)
+		draw_set_transform_matrix(Transform2D.IDENTITY)
 
 	func _gui_input(event: InputEvent) -> void:
 		var button := event as InputEventMouseButton
