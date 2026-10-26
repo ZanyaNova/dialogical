@@ -1706,8 +1706,8 @@ func predict_row_heights(only: Array[DialogicTimelineRowModel.Row] = []) -> void
 	_row_model.predict_heights(row_metrics, widths.x, widths.y, settings, timeline_editor.current_resource, only)
 
 
-## The width rows lay out in, and how much of it shows: cut at the area's visible right edge, as at
-## no horizontal scroll.
+## The width rows lay out in, and how much of it shows: cut at the view's right edge (see
+## DialogicTimelineArea.get_room_to_edge()).
 func get_row_widths() -> Vector2:
 	var width: float = %Timeline.size.x
 	return Vector2(width, minf(width, %TimelineArea.get_room_to_edge(%Timeline.global_position.x)))
@@ -1738,13 +1738,12 @@ func _on_width_held() -> void:
 	_queue_settle()
 
 
-# Whether rows laid out at widths a lay out differently at b. The timeline's width follows its widest
-# row, so it changes as rows are built and freed, but a line's room is cut at the visible edge:
-# past it by a row's right margin, the width no longer reaches any line (see
-# DialogicRowMetrics.predict()). Wrapping non-line fields (a Choice's multiline cues) wrap at the
-# full row width and are measured, not predicted per width.
+# Whether rows laid out at widths a lay out differently at b. The timeline is as wide as the view
+# unless a row's minimum passes it, but every part's room is cut at the visible edge, so past it the
+# width reaches none (see DialogicRowMetrics.predict()). Wrapping non-line fields (a Choice's
+# multiline cues) wrap at the full row width and are measured, not predicted per width.
 func _moves_layout(a: Vector2, b: Vector2) -> bool:
-	return a.y != b.y or a.x != b.x and minf(a.x, b.x) < b.y + row_metrics.get_max_right_margin()
+	return a.y != b.y or a.x != b.x and minf(a.x, b.x) < b.y
 
 
 # Settles entry's row, if any, on the next _process(): after the deferred sorts that follow a

@@ -141,6 +141,10 @@ func _ready() -> void:
 	if owner.get_parent() is SubViewport:
 		return
 
+	# A row wider than the view grows this area rightward only, under the minimap and clipped by its
+	# parent, so rows keep their place. Set here: the scene's full-rect preset grows both ways, and
+	# the scene can't keep the default it would override that with.
+	grow_horizontal = GROW_DIRECTION_END
 	resized.connect(_queue_extent_update)
 	_add_minimap()
 	_add_scroll_bar()
@@ -169,11 +173,12 @@ func _apply_settings() -> void:
 	queue_redraw()
 
 
-## Width from global_x in the timeline to the view's right edge, as at no horizontal scroll: lines
-## are cut there, and a horizontal scroll must not re-wrap them. The minimap and scroll bar sit
-## beyond that edge, outside this area.
+## Width from global_x in the timeline to the view's right edge, where rows end: the area doesn't
+## scroll sideways, so the timeline is as wide as the view unless a row's minimum passes it. The
+## edge is where the anchors put this area's, which that row can't move: it grows this area past
+## the edge, clipped by its parent. The minimap and scroll bar sit beyond the edge.
 func get_room_to_edge(global_x: float) -> float:
-	return get_global_rect().end.x - global_x - scroll_horizontal
+	return get_parent_control().get_global_rect().end.x + offset_right - global_x
 
 
 ## Redraws what shows selection: the lines, and the minimap's bars, which a scroll never redraws.

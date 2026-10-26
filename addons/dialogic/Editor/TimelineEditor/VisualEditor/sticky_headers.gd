@@ -558,6 +558,8 @@ func _create_copy(row: Row, real: DialogicTimelineRowModel.Row, group_bar_only: 
 	copy.resource = real.event
 	copy.mirror_of = real
 	copy.settings = _settings
+	# Its header wraps at the view's edge, as the row's does.
+	copy.timeline_area = _timeline_area
 	copy.chip_context_source = _editor.get_chip_context
 	row.container.add_child(copy)
 	copy.build_editor(true, false)
