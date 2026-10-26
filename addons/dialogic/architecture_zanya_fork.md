@@ -36,7 +36,6 @@ Unbuilt rows still need heights for the scroll extent, Collapse, and the minimap
 - Layout decisions are static functions both the block and the prediction call: `hugs_right()`, `decide_inline()`, `decide_rise()`, `get_hug_room()`, `get_body_extent()`, `get_indent_width()`. What fonts can't tell (a type's header, panel and body chrome) is learned from built blocks with `learn()`, keyed by the row state that changes it, and per layout unit from `_get_editor_layout_units()`.
 - Each row's span, the part of its width its content covers, is predicted the same way and drawn by the minimap.
 - **Change a block's layout through those shared functions, never beside them,** because a block that decides differently from its prediction makes rows jump as they build and the minimap lie. A setting that changes row size joins `LAYOUT_SETTINGS`, so learned shapes are cleared when it moves.
-- `EventFields` in the row model parses each event script's editor info once, so rows and blocks agree on which fields show without a block built.
 - Proof is the real-content probe's `metrics` and `spans` modes (see Verifying changes): predicted against built heights and spans, at several widths.
 
 ### Scrolling and jumps
@@ -69,9 +68,9 @@ The palette's label section (`#region CONTENT LIST` in `timeline_editor_visual.g
 
 ## Extension points
 
-- **Chips** (`Editor/TimelineEditor/Chips/`): a `DialogicChipProvider` claims shortcode commands (`get_commands()`), describes each chip (`describe()` returning `DialogicChipInfo`), and fills the search popup (`search()`, `create()` for create rows). `DialogicChipContext` says where a chip sits (timeline, events, index, property). Optional hooks cover new-event prefill, events to insert before a chip, field problems, cast lists and voice binding. `get_timeline_actions()` adds toolbar buttons (`DialogicTimelineAction`; `Placement.START` sits after the timeline name, `AFTER_PLAY` beside Play). `DialogicChipRegistry` loads the providers once per editor session; `DialogicChipEditing` shows chips inside a `CodeEdit`. Without a provider, shortcodes stay plain text.
-- **Event editor hooks** on `DialogicEvent` (`Resources/event.gd`): `_get_editor_layout_units()` for bodies that repeat a part per item, so heights predict from the count; `_get_editor_shortcut()` for a key that adds the event, listed in the shortcut panel.
-- **`display_info` keys** read by `event_block.gd` and fields: `autofocus`, `font_scale` (`field_text_singleline.gd`), `inline_when_fits`, `content`, `dialogue`, `indicator`, `indicator_label`, `indicator_leads`, `group_starter_only`, `read_only`, `tooltip`, `placeholder`. `event_text.gd` and `event_label.gd` show typical use.
+- **Chips** (`Editor/TimelineEditor/Chips/`): a `DialogicChipProvider` claims shortcode commands, describes each chip (`describe()` → `DialogicChipInfo`) from a `DialogicChipContext`, fills the search popup, and can add toolbar buttons (`get_timeline_actions()`). Its optional hooks are documented in `chip_provider.gd`. Without a provider, shortcodes stay plain text. nlr1's `conversation_chip_provider.gd` is the full example.
+- **Event editor hooks** on `DialogicEvent` (`Resources/event.gd`): `_get_editor_layout_units()` for bodies that repeat a part per item, so heights predict from the count; `_get_editor_shortcut()` for a key that adds the event.
+- **`display_info` keys** (e.g. `autofocus`, `font_scale`, `inline_when_fits`, `dialogue`) shape how a field builds; grep `display_info.get(` in `event_block.gd` for the set, and see `event_text.gd` and `event_label.gd` for typical use.
 - **Custom fields:** `ValueType.CUSTOM` with `display_info.path` to a scene whose root extends `DialogicVisualEditorField` (`Editor/Events/event_field.gd`).
 - **Runtime:** `DialogicChoiceRequirements` decides choice requirements by UID; the Text subsystem's `text_restored` signal (`Modules/Text/subsystem_text.gd`) lets a game layer rewrite a line after a load or style change.
 
@@ -103,3 +102,5 @@ Game projects take a pinned `zanya` commit, never a working tree another agent i
 3. Back up `project_time_tracker.json` before and restore it after, because the headless runs write to it.
 4. Run two `--headless --editor --import` scans. The first after a new class name shows one-time compile errors while the class cache catches up; the second must be clean.
 5. In nlr1, run GUT. Commit the sync naming the fork commit.
+
+Suite-side Dialogic events (`zanya_game_core/dialogue/`) sync separately, through `godot-zanya-suite`'s `tools/zanya-sync.ps1`.
