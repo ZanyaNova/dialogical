@@ -12,8 +12,11 @@ extends VBoxContainer
 ## Most rows shown; the innermost context is kept.
 const MAX_ROWS := 4
 ## A row leaving the context is hidden and kept for this many row-set changes, so scrolling back
-## shows it again without rebuilding its copies, which costs tens of milliseconds.
+## shows it again without building or rebinding its copies.
 const CACHE_CHANGES := 16
+## A row evicted from the cache is parked hidden, up to this many per kind, and given to the next
+## new row of its kind: rebinding its copies costs a fraction of building them.
+const POOL_SIZE := 8
 ## Height of the shadow fading out below the rows, in unscaled pixels.
 const SHADOW_HEIGHT := 8.0
 ## Shadow opacity where it meets the rows; it fades to 0 at the bottom.
@@ -60,6 +63,11 @@ var _rows: Array[Row] = []
 var _branch_rows: Dictionary[DialogicTimelineRowModel.Row, Row] = {}
 var _group_rows: Dictionary[DialogicTimelineRowModel.Row, Row] = {}
 var _change_count := 0
+# Evicted rows put aside for new rows of their kind; see POOL_SIZE.
+class _Pool:
+	var rows: Array[Row] = []
+# Keyed by _get_kind().
+var _pools: Dictionary[Array, _Pool] = {}
 # The stack height the background was last queued at; see refresh().
 var _drawn_stack_height := 0.0
 var _drop_line: ColorRect
@@ -134,8 +142,22 @@ func clear_rows() -> void:
 		for row: Row in rows_by_key.values():
 			row.container.queue_free()
 		rows_by_key.clear()
+	_drop_pools()
 	_rows = []
 	queue_redraw()
+
+
+func _notification(what: int) -> void:
+	# Copies theme and colour themselves only when built, so parked ones would keep the old theme.
+	if what == NOTIFICATION_THEME_CHANGED:
+		_drop_pools()
+
+
+func _drop_pools() -> void:
+	for pool: _Pool in _pools.values():
+		for row in pool.rows:
+			row.container.queue_free()
+	_pools.clear()
 
 
 ## From minimum sizes: rows added this frame aren't laid out until the container sorts.
@@ -286,10 +308,12 @@ func _apply(wanted: Array[Row]) -> bool:
 		var row: Row = rows_by_key.get(key)
 		# A branch regrouped since its row was built needs a different row.
 		if row != null and row.starter != want.starter:
-			row.container.queue_free()
+			_park_row(row)
 			row = null
 		if row == null:
-			row = _create_row(want.branch, want.starter)
+			row = _take_pooled(want.branch, want.starter)
+			if row == null:
+				row = _create_row(want.branch, want.starter)
 			rows_by_key[key] = row
 		elif not row.container.visible:
 			_sync_cached_row(row)
@@ -313,7 +337,7 @@ func _apply(wanted: Array[Row]) -> bool:
 	return true
 
 
-## Frees cached rows unused for CACHE_CHANGES row-set changes, or whose timeline row was deleted.
+## Parks (see _park_row()) cached rows unused for CACHE_CHANGES row-set changes, or whose timeline row was deleted.
 func _evict_cached_rows() -> void:
 	for rows_by_key: Dictionary[DialogicTimelineRowModel.Row, Row] in [_branch_rows, _group_rows]:
 		for key: DialogicTimelineRowModel.Row in rows_by_key.keys():
@@ -323,7 +347,7 @@ func _evict_cached_rows() -> void:
 			var deleted := row.header_copy != null and _is_removed(row.branch) \
 					or row.bar_copy != null and _is_removed(row.starter)
 			if deleted or _change_count - row.last_used > CACHE_CHANGES:
-				row.container.queue_free()
+				_park_row(row)
 				rows_by_key.erase(key)
 
 
@@ -342,6 +366,59 @@ func _sync_cached_row(row: Row) -> void:
 		row.header_copy.show_as_mirror(false)
 		if row.starter:
 			row.header_copy.set_indent(0)
+
+
+# The event scripts of a row's group pill and header: rows of one kind have the same copies.
+static func _get_kind(branch: DialogicTimelineRowModel.Row, starter: DialogicTimelineRowModel.Row) -> Array:
+	return [starter.event.get_script() if starter else null, branch.event.get_script() if branch else null]
+
+
+# Puts a row out of use aside, hidden, for _take_pooled(), or frees it when its pool is full.
+func _park_row(row: Row) -> void:
+	var kind := _get_kind(row.branch, row.starter)
+	if not _pools.has(kind):
+		_pools[kind] = _Pool.new()
+	var pool := _pools[kind]
+	if pool.rows.size() >= POOL_SIZE:
+		row.container.queue_free()
+		return
+	row.container.hide()
+	# An edit to its events before it is reused mustn't reach it.
+	for copy: DialogicEventBlock in [row.bar_copy, row.header_copy]:
+		if copy:
+			copy.release()
+	pool.rows.append(row)
+
+
+# A row put aside by _park_row(), rebound to branch and starter, or null.
+func _take_pooled(branch: DialogicTimelineRowModel.Row, starter: DialogicTimelineRowModel.Row) -> Row:
+	var pool: _Pool = _pools.get(_get_kind(branch, starter))
+	if pool == null or pool.rows.is_empty():
+		return null
+	var bar_info: Array = starter.event.get_event_editor_info() if starter else []
+	var header_info: Array = branch.event.get_event_editor_info() if branch else []
+	var row: Row = pool.rows.back()
+	if row.bar_copy and not row.bar_copy.matches_editor_info(bar_info) \
+			or row.header_copy and not row.header_copy.matches_editor_info(header_info):
+		# The info changed shape (a setting did); none of these rows fit any more.
+		for stale in pool.rows:
+			stale.container.queue_free()
+		pool.rows.clear()
+		return null
+	pool.rows.pop_back()
+	# Shown first, like the view's pooled blocks: rebind() lays out only what is visible in the tree.
+	row.container.show()
+	row.branch = branch
+	row.starter = starter
+	if row.bar_copy:
+		_rebind_copy(row.bar_copy, starter, bar_info, true)
+	if row.header_copy:
+		_rebind_copy(row.header_copy, branch, header_info, false)
+		if starter:
+			row.header_copy.set_indent(0)
+		row.preview_text = ""
+		row.preview.queue_redraw()
+	return row
 
 
 func _create_row(branch: DialogicTimelineRowModel.Row, starter: DialogicTimelineRowModel.Row) -> Row:
@@ -452,9 +529,19 @@ func _create_copy(row: Row, real: DialogicTimelineRowModel.Row, group_bar_only: 
 	row.container.add_child(copy)
 	copy.build_editor(true, false)
 	copy.show_as_mirror(group_bar_only)
-	copy.content_changed.connect(_editor.on_row_edited_elsewhere.bind(real))
-	copy.chip_context_changed.connect(_editor.on_row_chip_context_edited_elsewhere.bind(real))
+	# Through mirror_of, which _rebind_copy() changes.
+	copy.content_changed.connect(func() -> void: _editor.on_row_edited_elsewhere(copy.mirror_of))
+	copy.chip_context_changed.connect(func() -> void: _editor.on_row_chip_context_edited_elsewhere(copy.mirror_of))
 	return copy
+
+
+# Gives a copy put aside by _park_row() real's event; info is its editor info, which
+# matches_editor_info() accepted.
+func _rebind_copy(copy: DialogicEventBlock, real: DialogicTimelineRowModel.Row, info: Array, group_bar_only: bool) -> void:
+	copy.resource = real.event
+	copy.mirror_of = real
+	copy.rebind(info)
+	copy.show_as_mirror(group_bar_only)
 
 
 ## Only text editing counts: clicking a row also focuses its block, and that must not freeze it.
