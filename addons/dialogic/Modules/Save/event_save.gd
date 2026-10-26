@@ -36,7 +36,7 @@ func _init() -> void:
 	event_description = "Performs a save to a save slot using Dialogics built-in saving API."
 	set_default_color('Color6')
 	event_category = "Other"
-	event_sorting_index = 0
+	event_sorting_index = 6
 
 
 func _get_icon() -> Resource:

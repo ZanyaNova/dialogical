@@ -77,7 +77,7 @@ func _init() -> void:
 	event_description = "Plays an audio file (sound effect or music) on one of the audio layers (configured in the settings)."
 	set_default_color('Color7')
 	event_category = "Audio"
-	event_sorting_index = 2
+	event_sorting_index = 1
 
 
 func _get_icon() -> Resource:

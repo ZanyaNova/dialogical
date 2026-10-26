@@ -75,8 +75,8 @@ func _init() -> void:
 	event_name = "Call"
 	event_description = "Calls a method on an autoload script or scene."
 	set_default_color("Color6")
-	event_category = "Logic"
-	event_sorting_index = 10
+	event_category = "Other"
+	event_sorting_index = 1
 
 #endregion
 

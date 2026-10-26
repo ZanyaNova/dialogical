@@ -79,7 +79,7 @@ func _init() -> void:
 	event_description = "Clears current state like text, background, portraits, style or audio."
 	set_default_color("Color9")
 	event_category = "Other"
-	event_sorting_index = 2
+	event_sorting_index = 4
 
 #endregion
 

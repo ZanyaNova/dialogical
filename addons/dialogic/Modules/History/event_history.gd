@@ -37,7 +37,7 @@ func _init() -> void:
 	event_description = "Performs an action on the simple history."
 	set_default_color('Color9')
 	event_category = "Other"
-	event_sorting_index = 20
+	event_sorting_index = 8
 
 #endregion
 

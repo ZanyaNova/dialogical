@@ -100,7 +100,7 @@ func _init() -> void:
 	event_description = "Shows or hides a background image or scene."
 	set_default_color('Color8')
 	event_category = "Visuals"
-	event_sorting_index = 0
+	event_sorting_index = 1
 
 #endregion
 

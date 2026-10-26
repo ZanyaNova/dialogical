@@ -139,8 +139,8 @@ func _init() -> void:
 	event_name = "Set Variable"
 	event_description = "Changes a dialogic variable or a variable from an autoload."
 	set_default_color('Color6')
-	event_category = "Logic"
-	event_sorting_index = 0
+	event_category = "Record"
+	event_sorting_index = 4
 	help_page_path = "https://docs.dialogic.pro/variables.html#23-set-variable-event"
 
 #endregion

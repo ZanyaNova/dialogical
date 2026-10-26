@@ -28,8 +28,8 @@ func _init() -> void:
 	event_name = "Wait for Input"
 	event_description = "Waits until the next advance input action."
 	set_default_color('Color5')
-	event_category = "Flow"
-	event_sorting_index = 12
+	event_category = "Other"
+	event_sorting_index = 2
 
 #endregion
 

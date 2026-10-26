@@ -37,8 +37,8 @@ func _init() -> void:
 	event_name = "Wait"
 	event_description = "Waits a given amount of time. Can hide the textbox and be skippable."
 	set_default_color('Color5')
-	event_category = "Flow"
-	event_sorting_index = 11
+	event_category = "Stage"
+	event_sorting_index = 4
 
 #endregion
 

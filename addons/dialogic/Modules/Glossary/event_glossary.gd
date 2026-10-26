@@ -22,7 +22,7 @@ func _init() -> void:
 	event_name = "Glossary"
 	set_default_color('Color6')
 	event_category = "Other"
-	event_sorting_index = 0
+	event_sorting_index = 5
 
 #endregion
 

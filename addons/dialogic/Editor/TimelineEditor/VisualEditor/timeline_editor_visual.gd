@@ -444,10 +444,10 @@ func load_event_buttons() -> void:
 		while event_resource.event_sorting_index < sections[event_resource.event_category].get_child(max(0, button.get_index()-1)).resource.event_sorting_index:
 			sections[event_resource.event_category].move_child(button, button.get_index()-1)
 
-		# Only an insertion command: dragged, it drops a plain choice, like the Choice button.
+		# Only an insertion command: dragged, it drops the same choice as its event's button.
 		if event_resource is DialogicChoiceEvent:
-			var group_button := _make_event_button(button_scene, event_resource, "Choice group",
-					"Adds a choice as the first row inside the selected choice's branch, starting a nested list. With no choice selected, adds a Choice.")
+			var group_button := _make_event_button(button_scene, event_resource, event_resource.event_name + " group",
+					"Adds one as the first row inside the selected choice's branch, starting a nested list. With no choice selected, adds one like the %s button." % event_resource.event_name)
 			group_button.event_icon = load(CHOICE_GROUP_ICON_PATH)
 			group_button.button_up.connect(_add_event_button_pressed.bind(event_resource, false, true))
 			button.add_sibling(group_button)

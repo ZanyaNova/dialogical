@@ -434,7 +434,7 @@ func _init() -> void:
 	event_name = "Text"
 	event_description = "Displays text. Can be said by a character. Can contain all kinds of bbcode, text effects or variables."
 	set_default_color('Color1')
-	event_category = "Main"
+	event_category = "Write"
 	event_sorting_index = 0
 	help_page_path = "https://docs.dialogic.pro/writing-texts.html"
 

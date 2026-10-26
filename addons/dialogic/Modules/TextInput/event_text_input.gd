@@ -52,8 +52,8 @@ func _init() -> void:
 	event_name = "Text Input"
 	event_description = "Shows a text input field and stores it to a dialogic variable."
 	set_default_color('Color6')
-	event_category = "Logic"
-	event_sorting_index = 6
+	event_category = "Other"
+	event_sorting_index = 3
 
 #endregion
 

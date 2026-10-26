@@ -261,7 +261,9 @@ static func pretty_name(file_path: String) -> String:
 ################################################################################
 
 const SETTING_HIDDEN_BUTTONS_DEFAULT := ["Setting", "History", "Save"]
-const SETTING_BUTTON_SECTION_ORDER := ["Main", "Flow", "Audio", "Visuals", "Logic", "Other"]
+## Most-used sections first, then in the order a scene is written: words, staging, branches,
+## what branches record, where the timeline goes next.
+const SETTING_BUTTON_SECTION_ORDER := ["Write", "Stage", "Branch", "Record", "Route", "Audio", "Visuals", "Other"]
 
 const EDITOR_SETTINGS_PATH := "user://dialogic/editor_settings.cfg"
 

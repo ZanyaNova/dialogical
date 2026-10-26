@@ -21,8 +21,8 @@ func _init() -> void:
 	event_name = "End"
 	event_description = "Ends the timeline early. Not required at the timeline end."
 	set_default_color('Color4')
-	event_category = "Flow"
-	event_sorting_index = 10
+	event_category = "Route"
+	event_sorting_index = 2
 
 #endregion
 
