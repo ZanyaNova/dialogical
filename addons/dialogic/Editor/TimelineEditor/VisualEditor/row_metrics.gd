@@ -26,6 +26,9 @@ const TEXT_EDIT_WRAP_OFFSET := 10.0
 const ESTIMATED_ROW_HEIGHT := 38.0
 ## How TextEdit breaks a wrapped line (its AUTOWRAP_WORD_SMART).
 const BREAK_FLAGS := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+## Widest a single-line field grows with its text, in unscaled pixels; longer text scrolls inside it.
+## One long note would otherwise widen its row past the window and with it the whole timeline.
+const GROWN_FIELD_MAX_WIDTH := 320.0
 
 
 ## A text editor's font and the room it takes around its text, read from a built editor.
@@ -47,11 +50,22 @@ class TextStyle:
 
 	## The one-line header editor's style.
 	static func of_line_edit(edit: LineEdit) -> TextStyle:
+		var style := _of_single_line(edit)
+		style.min_width = edit.get_combined_minimum_size().x
+		return style
+
+	## The style of a single-line field that grows with its text: its minimum is its own, not the
+	## width its text set.
+	static func of_grown_field(edit: LineEdit) -> TextStyle:
+		var style := _of_single_line(edit)
+		style.min_width = edit.get_minimum_size().x
+		return style
+
+	static func _of_single_line(edit: LineEdit) -> TextStyle:
 		var style := TextStyle.new()
 		style.font = edit.get_theme_font("font")
 		style.font_size = edit.get_theme_font_size("font_size")
 		style.padding = edit.get_theme_stylebox("normal").get_minimum_size().x + edit.get_theme_constant("caret_width") + 2.0
-		style.min_width = edit.get_combined_minimum_size().x
 		return style
 
 	## The body editor's style, everything TextEdit takes from its width before it wraps included.
@@ -140,6 +154,37 @@ class Sample:
 	var span := SpanShape.new()
 
 
+## A header field that grows with its text (see get_grown_field_width()), as a block showed it, so
+## a prediction can size it for another row's text.
+class GrownField:
+	extends RefCounted
+
+	var property := ""
+	var placeholder := ""
+	var style: TextStyle = null
+	## Its width as shown.
+	var width := 0.0
+	## Whether it sits left of the shown line in the header, which its width then moves.
+	var before_line := false
+
+	## node's growth, or null when it doesn't grow with its text.
+	static func of(node: Control, property_name: String) -> GrownField:
+		var field := node as DialogicVisualEditorFieldSinglelineText
+		if field == null or not field.grows_with_text():
+			return null
+		var grown := GrownField.new()
+		grown.property = property_name
+		var edit := node as LineEdit
+		grown.placeholder = edit.placeholder_text
+		grown.style = TextStyle.of_grown_field(edit)
+		grown.width = field.size.x
+		return grown
+
+	## Its width showing event's value.
+	func get_width(event: DialogicEvent) -> float:
+		return DialogicRowMetrics.get_grown_field_width(style, str(event.get(property)), placeholder)
+
+
 ## Where a row's minimap span (DialogicEventBlock.get_content_span()) lies, past its indent unless
 ## said otherwise, so a prediction can place it at another indent, width and line.
 class SpanShape:
@@ -147,22 +192,34 @@ class SpanShape:
 
 	## Where the content starts: the icon, or a folded group's bar.
 	var start := 0.0
-	## Where the fields other than the line end.
-	var fixed_end := 0.0
+	## Where the icon and the header's fields other than the line end.
+	var header_end := 0.0
+	## Where the fields outside the header, the line left out, end.
+	var other_end := 0.0
+	## The header's fields that grow with their text, the line left out; their widths move header_end.
+	var grown: Array[GrownField] = []
+	## The shown line when it is a field growing with its text (a choice's header field), else null.
+	var line_field: GrownField = null
 	## The shown line's left, or -1 without one.
 	var line_left := -1.0
 	## The row's right edge less the shown line's right end.
 	var line_inset := 0.0
-	## The shown line's width, for a line whose width isn't predicted (a choice's header field).
+	## The shown line's width, for a line whose width isn't predicted.
 	var line_width := 0.0
 	## Whether the span is the hugging line alone.
 	var is_line := false
 	## On a folded group: the row's right edge less the bar's end; -1 otherwise.
 	var end_inset := -1.0
 
+	func get_values() -> Array:
+		var fields := []
+		for field: GrownField in grown + ([line_field] if line_field else []):
+			fields.append_array([field.property, field.width, field.before_line])
+		return [start, header_end, other_end, fields, line_left, line_inset, line_width, is_line, end_inset]
 
-## What a built block showed of one row that its type doesn't share: its header fields' widths
-## and its line's chip widths. Kept on the row after its block is freed.
+
+## What a built block showed of one row that its type doesn't share: its header fields' widths,
+## its line's chip widths and its minimap span. Kept on the row after its block is freed.
 class RowShape:
 	extends RefCounted
 
@@ -176,6 +233,12 @@ class RowShape:
 	## no layout text: the body was hidden, or a chip refit outdated it.
 	var raw_text := ""
 	var layout_text := ""
+	## The span as the block showed it; null once an edit outdated it.
+	var span: SpanShape = null
+	## The state key the span was shown in (see _get_key()).
+	var span_state_key := ""
+	## Whether the line showed in the header then.
+	var span_inline := true
 
 
 ## A row's last prediction and the inputs it came from; see predict(). Kept on the row, so it goes
@@ -197,6 +260,12 @@ class Memo:
 	var line_width := -1.0
 	var inline := true
 	var hug := false
+	## The span shape placed, and its parts sized for the row's own fields, which no width moves;
+	## see _size_span().
+	var span_shape: SpanShape = null
+	var span_header_end := 0.0
+	var span_line_left := -1.0
+	var span_line_width := 0.0
 	## The raw line layout_text was built for; empty when a chip refit outdated it.
 	var raw_text := ""
 	var layout_text := ""
@@ -346,6 +415,14 @@ static func get_body_extent(field_height: float, rise: float) -> float:
 	return maxf(field_height - rise, 0.0)
 
 
+## Width a single-line field that grows with its text takes: the text, or the placeholder while
+## empty, whole up to GROWN_FIELD_MAX_WIDTH, and no less than the field's own minimum.
+static func get_grown_field_width(style: TextStyle, text: String, placeholder: String) -> float:
+	var shown := text if not text.is_empty() else placeholder
+	return maxf(minf(style.get_inline_width(shown), GROWN_FIELD_MAX_WIDTH * DialogicUtil.get_editor_scale()),
+			style.min_width)
+
+
 ## Indent of a row at depth, in whole pixels as DialogicEventBlock.set_indent() applies it: a group
 ## starter's bar takes one level of it, and each part truncates on its own.
 static func get_indent_width(depth: int, group_starter: bool) -> float:
@@ -383,8 +460,8 @@ func get_max_right_margin() -> float:
 ## Each shape's version moves only when its values change, so a settle that teaches nothing new
 ## outdates no prediction.
 func learn(row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
-	if sample.inline_style:
-		_learn_row_shape(row, sample)
+	var key := _get_key(row)
+	_learn_row_shape(row, sample, key)
 	if sample.properties_open:
 		return
 	var type_key := _get_type_key(row)
@@ -392,7 +469,6 @@ func learn(row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
 	if type == null:
 		type = TypeShape.new()
 		_types[type_key] = type
-	var key := _get_key(row)
 	var state: StateShape = type.states.get(key)
 	var type_before := type.get_values()
 	if state == null:
@@ -409,11 +485,18 @@ func learn(row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
 		type.version = _version
 
 
-func _learn_row_shape(row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
+# A changed span outdates only row's own prediction, not the version: no other row reads it.
+func _learn_row_shape(row: DialogicTimelineRowModel.Row, sample: Sample, key: String) -> void:
 	if row.shape == null or row.shape.epoch != _epoch:
 		row.shape = RowShape.new()
 		row.shape.epoch = _epoch
 	var shape := row.shape
+	var span_before := [shape.span_state_key, shape.span_inline, shape.span.get_values() if shape.span else null]
+	shape.span = sample.span
+	shape.span_state_key = key
+	shape.span_inline = sample.inline_style == null or row.text_inline
+	if row.memo and [shape.span_state_key, shape.span_inline, shape.span.get_values()] != span_before:
+		row.memo.inputs = []
 	var before := [shape.header_offset, shape.body_offset, shape.raw_text, shape.layout_text]
 	shape.header_offset = sample.header_offset
 	shape.raw_text = str(row.event.get(sample.property)) if sample.body_offset >= 0.0 else ""
@@ -517,6 +600,15 @@ func forget_chip_layout(row: DialogicTimelineRowModel.Row) -> void:
 		row.memo.inputs = []
 
 
+## Drops the minimap span row keeps, for an edit made while it has no block: its fields' widths
+## may have changed.
+func forget_row_span(row: DialogicTimelineRowModel.Row) -> void:
+	if row.shape:
+		row.shape.span = null
+	if row.memo:
+		row.memo.inputs = []
+
+
 ## row's height in rows width wide, of which visible_width shows, shown or not. On a row without
 ## a block it first settles text_inline, as its block would. chips holds the timeline and events
 ## the row's chips resolve in, its event_index unused. Repeated with the same inputs, it returns
@@ -560,7 +652,9 @@ func predict(row: DialogicTimelineRowModel.Row, width: float, visible_width: flo
 	row.memo.line_width = line.x
 	row.memo.inline = row.text_inline or not has_line
 	row.memo.hug = hug
-	row.memo.span = _predict_span(row, geometry, row.memo.inline, line.x, width, visible_width, hug)
+	row.memo.span_shape = _get_span_shape(row, geometry, key, row.memo.inline)
+	_size_span(row)
+	row.memo.span = _place_span(row, width)
 	row.memo.width = width
 	# Settling text_inline changed an input; the memo keeps the settled one.
 	inputs[9] = row.text_inline
@@ -575,11 +669,8 @@ func predict(row: DialogicTimelineRowModel.Row, width: float, visible_width: flo
 ## for a width that moved alone, past where it reaches any line (see predict()). Only a line hugging
 ## the row's right edge moves with it.
 func respan(row: DialogicTimelineRowModel.Row, width: float) -> void:
-	var memo := row.memo
-	var type: TypeShape = _types.get(memo.type_key)
-	var geometry := _get_stand_in(type, memo.state_key) if type else null
-	memo.width = width
-	memo.span = _predict_span(row, geometry, memo.inline, memo.line_width, width, memo.visible_width, memo.hug)
+	row.memo.width = width
+	row.memo.span = _place_span(row, width)
 
 
 # Settles where row's line shows and returns its width and the height it adds in the body.
@@ -619,29 +710,59 @@ func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, geometry:
 	return Vector2(field_width, get_body_extent(field_height, geometry.rise if rises else 0.0))
 
 
-# row's minimap span from the timeline's left, its line line_width wide (-1 unpredicted), in a row
-# width wide of which visible_width shows. inline picks geometry's span with the line in the header.
-static func _predict_span(row: DialogicTimelineRowModel.Row, geometry: StateShape, inline: bool, line_width: float,
-		width: float, visible_width: float, hug: bool) -> Vector2:
-	var indent := get_indent_width(row.depth, row.is_group_starter())
-	var span: SpanShape = null
-	if geometry:
-		span = geometry.span_inline if inline else geometry.span_body
-		if span == null:
-			span = geometry.span_body if inline else geometry.span_inline
+# The span row's prediction in state key places: the row's own while learned in that state and
+# line position, else geometry's (the state's or its stand-in), the line in the header if inline.
+func _get_span_shape(row: DialogicTimelineRowModel.Row, geometry: StateShape, key: String, inline: bool) -> SpanShape:
+	var shape := row.shape
+	if shape and shape.epoch == _epoch and shape.span and shape.span_state_key == key and shape.span_inline == inline:
+		return shape.span
+	if geometry == null:
+		return null
+	var span := geometry.span_inline if inline else geometry.span_body
 	if span == null:
-		return Vector2(indent, minf(width, visible_width))
+		span = geometry.span_body if inline else geometry.span_inline
+	return span
+
+
+# Sizes row's memo span shape for its own fields: grown header fields from its text, which move
+# the header's end and a header line after them, and a line that is a grown field. None depends on
+# the width, so respan() only places. The header's box gives a field its minimum width rounded up;
+# a hugging line takes the expanding room's end instead, its width as laid out.
+static func _size_span(row: DialogicTimelineRowModel.Row) -> void:
+	var memo := row.memo
+	var span := memo.span_shape
+	memo.span_line_width = memo.line_width
+	if span == null or span.end_inset >= 0.0:
+		return
+	var shift := 0.0
+	var line_shift := 0.0
+	for field in span.grown:
+		var delta := ceilf(field.get_width(row.event)) - field.width
+		shift += delta
+		if field.before_line:
+			line_shift += delta
+	memo.span_header_end = span.header_end + shift
+	memo.span_line_left = span.line_left + line_shift if span.line_left >= 0.0 else -1.0
+	if memo.span_line_width < 0.0:
+		memo.span_line_width = span.line_field.get_width(row.event) if span.line_field else span.line_width
+
+
+# row's minimap span from the timeline's left: its memo's span shape placed in a row width wide.
+static func _place_span(row: DialogicTimelineRowModel.Row, width: float) -> Vector2:
+	var memo := row.memo
+	var span := memo.span_shape
+	var indent := get_indent_width(row.depth, row.is_group_starter())
+	if span == null:
+		return Vector2(indent, minf(width, memo.visible_width))
 	if span.end_inset >= 0.0:
 		return Vector2(indent + span.start, width - span.end_inset)
-	if line_width < 0.0:
-		line_width = span.line_width
 	# A hugging line ends at the header's end even past the view's edge; only its width is cut there.
 	var line_end := width - span.line_inset
 	if span.is_line:
-		return Vector2(line_end - line_width, line_end)
-	var end := indent + span.fixed_end
-	if span.line_left >= 0.0:
-		end = maxf(end, line_end if hug else indent + span.line_left + line_width)
+		return Vector2(line_end - memo.span_line_width, line_end)
+	var end := indent + maxf(memo.span_header_end, span.other_end)
+	if memo.span_line_left >= 0.0:
+		end = maxf(end, line_end if memo.hug else indent + memo.span_line_left + memo.span_line_width)
 	return Vector2(indent + span.start, end)
 
 

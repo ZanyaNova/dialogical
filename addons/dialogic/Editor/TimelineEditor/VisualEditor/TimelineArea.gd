@@ -648,6 +648,29 @@ func _update_scroll_bar() -> void:
 	var map_fits := settings.minimap and (rows == null or not minimap.is_scrolling(margin))
 	vertical_scroll_mode = SCROLL_MODE_SHOW_NEVER if map_fits else SCROLL_MODE_AUTO
 
+
+## Shortest the vertical scroll bar's grabber gets, in unscaled pixels. The grabber is as tall as
+## the view's share of the timeline plus its stylebox's minimum height, which in the editor theme
+## leaves a faint pill of a few pixels on a timeline long enough to need the bar.
+const MIN_GRABBER_HEIGHT := 48.0
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED:
+		_style_scroll_bar()
+
+
+# Gives the vertical scroll bar's grabbers MIN_GRABBER_HEIGHT. The styles come from this area's
+# theme, as the bar's own lookup would return these overrides and miss a theme change.
+func _style_scroll_bar() -> void:
+	var bar := get_v_scroll_bar()
+	var half := MIN_GRABBER_HEIGHT * DialogicUtil.get_editor_scale() / 2.0
+	for style_name: StringName in [&"grabber", &"grabber_highlight", &"grabber_pressed"]:
+		var style := get_theme_stylebox(style_name, &"VScrollBar").duplicate() as StyleBox
+		style.content_margin_top = maxf(style.get_margin(SIDE_TOP), half)
+		style.content_margin_bottom = maxf(style.get_margin(SIDE_BOTTOM), half)
+		bar.add_theme_stylebox_override(style_name, style)
+
 #endregion
 
 

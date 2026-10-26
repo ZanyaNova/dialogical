@@ -408,7 +408,7 @@ func get_content_span() -> Vector2:
 	if hugging:
 		var line_rect := hugging.get_global_rect()
 		return Vector2(line_rect.position.x, line_rect.end.x)
-	return Vector2(%IconPanel.get_global_rect().position.x, _get_fields_end([]))
+	return Vector2(%IconPanel.get_global_rect().position.x, _get_fields_end())
 
 
 # The dialogue field a right-hugging row's span is: the first one shown; null when none shows or
@@ -421,14 +421,14 @@ func _get_hugging_field() -> Control:
 	return null
 
 
-# Global x where the icon and the shown fields end, those in skip left out.
-func _get_fields_end(skip: Array[Control]) -> float:
+# Global x where the icon and the shown fields end.
+func _get_fields_end() -> float:
 	var end: float = %IconPanel.get_global_rect().end.x
 	var shown: Array[Control] = [_inline_edit, _inline_preview]
 	for info in field_list:
 		shown.append(info.node)
 	for node in shown:
-		if node != null and node.is_visible_in_tree() and not node in skip:
+		if node != null and node.is_visible_in_tree():
 			end = maxf(end, node.get_global_rect().end.x)
 	return end
 
@@ -456,7 +456,23 @@ func _sample_span(left: float, right: float) -> DialogicRowMetrics.SpanShape:
 	span.is_line = hugging != null
 	var line := hugging if hugging else _get_shown_line()
 	var line_nodes: Array[Control] = [_inline_edit, _inline_preview, _get_body_text_field()]
-	span.fixed_end = _get_fields_end(line_nodes) - left
+	span.header_end = %IconPanel.get_global_rect().end.x - left
+	for info in field_list:
+		var node: Control = info.node
+		if node == null or not node.is_visible_in_tree() or node in line_nodes:
+			continue
+		var end := node.get_global_rect().end.x - left
+		if info.location != DialogicEvent.Location.HEADER:
+			span.other_end = maxf(span.other_end, end)
+			continue
+		span.header_end = maxf(span.header_end, end)
+		var grown := DialogicRowMetrics.GrownField.of(node, info.get("property", ""))
+		if grown and line and line != _get_body_text_field():
+			grown.before_line = node.global_position.x < line.global_position.x
+		if grown and node == hugging:
+			span.line_field = grown
+		elif grown:
+			span.grown.append(grown)
 	if line:
 		var line_rect := line.get_global_rect()
 		span.line_left = line_rect.position.x - left
