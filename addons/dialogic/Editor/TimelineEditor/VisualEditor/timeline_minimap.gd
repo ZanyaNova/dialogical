@@ -196,6 +196,9 @@ static func build_bars(timeline: Container, map_width: float, map_scale: float) 
 		if entry == null or not entry.visible:
 			continue
 		var next: DialogicTimelineEntry = children[i + 1] if i + 1 < children.size() else null
+		# A parked pool block is no row's.
+		if next and next.row == null:
+			next = null
 		rows.append(measure(entry, next, timeline, y))
 		y += entry.size.y + separation
 	return stitch_bars(rows, map_width, timeline.size.x, map_scale)

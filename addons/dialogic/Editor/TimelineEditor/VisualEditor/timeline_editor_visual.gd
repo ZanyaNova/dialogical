@@ -114,8 +114,10 @@ var _top_spacer: Control = null
 var _bottom_spacer: Control = null
 var _gap_spacers: Array[Control] = []
 var _window_queued := false
-## Blocks the window let go of, kept out of the tree per kind for rows of the same kind: a rebind
-## costs a fraction of a build. At most this many per kind, about the rows a far jump lets go of.
+## Blocks the window let go of, kept per kind for rows of the same kind: a rebind costs a fraction
+## of a build. At most this many per kind, about the rows a far jump lets go of. They are parked as
+## hidden children of %Timeline (row null), as leaving and re-entering the tree costs more than
+## the rebind itself; hidden, they take no room, input or drawing.
 const POOL_SIZE := 80
 # A kind's blocks put aside: an event script's blocks, or the end markers of an opener script.
 class _Pool:
@@ -250,6 +252,8 @@ func clear_timeline_nodes() -> void:
 	_unlearned_rows.clear()
 	_pins.clear()
 	_focus_row = null
+	# First, so the loop below doesn't free the parked blocks a second time.
+	_drop_pools()
 	for child in %Timeline.get_children():
 		# A reload reuses its events, most of which never get a block again.
 		var entry := child as DialogicTimelineEntry
@@ -260,7 +264,6 @@ func clear_timeline_nodes() -> void:
 	if _top_spacer:
 		_top_spacer.hide()
 		_bottom_spacer.hide()
-	_drop_pools()
 
 
 # Frees the blocks put aside. Blocks color and theme themselves as they are built, so the
@@ -623,8 +626,9 @@ func _insert_event(event_resource: DialogicEvent, with_end: bool, at_index: int,
 func _sync_entries() -> void:
 	for child in %Timeline.get_children():
 		var entry := child as DialogicTimelineEntry
-		if entry and (entry.row == null or _row_model.get_row(entry.resource) != entry.row):
-			if entry.row and entry.row.entry == entry:
+		# Without a row it is a parked pool block (see POOL_SIZE).
+		if entry and entry.row and _row_model.get_row(entry.resource) != entry.row:
+			if entry.row.entry == entry:
 				_row_model.set_entry(entry.row, null)
 			_free_entry_node(entry)
 	_update_window()
@@ -649,7 +653,10 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	entry.resource = event_resource
 	entry.row = row
 	_row_model.set_entry(row, entry)
-	%Timeline.add_child(entry)
+	if entry.get_parent() == null:
+		%Timeline.add_child(entry)
+	else:
+		entry.show()
 	var block := entry as DialogicEventBlock
 	if block:
 		if reused:
@@ -743,7 +750,7 @@ func _free_entry(row: DialogicTimelineRowModel.Row) -> void:
 	_row_model.set_entry(row, null)
 	var pool := _get_pool(row)
 	if pool and pool.entries.size() < POOL_SIZE:
-		_release_entry(entry)
+		_release_entry(entry, true)
 		entry.row = null
 		pool.entries.append(entry)
 	else:
@@ -757,15 +764,19 @@ func _free_entry_node(entry: DialogicTimelineEntry) -> void:
 	entry.queue_free()
 
 
-# Takes entry out of the tree and off its event. It leaves the tree now; an edit to its event
-# before it is freed or reused mustn't reach it.
-func _release_entry(entry: DialogicTimelineEntry) -> void:
+# Takes entry off its event, and out of the tree, or with park hidden in %Timeline (see POOL_SIZE).
+# An edit to its event before it is freed or reused mustn't reach it.
+func _release_entry(entry: DialogicTimelineEntry, park := false) -> void:
 	if entry.resource and entry.resource.editor_node == entry:
 		entry.resource.editor_node = null
 	%TimelineArea.forget_hovered(entry)
 	if entry is DialogicEventBlock:
 		(entry as DialogicEventBlock).release()
-	if entry.get_parent():
+	if park:
+		entry.hide()
+		if entry.get_parent() == null:
+			%Timeline.add_child(entry)
+	elif entry.get_parent():
 		entry.get_parent().remove_child(entry)
 
 
