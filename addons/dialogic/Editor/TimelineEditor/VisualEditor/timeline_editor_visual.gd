@@ -114,6 +114,8 @@ var _top_spacer: Control = null
 var _bottom_spacer: Control = null
 var _gap_spacers: Array[Control] = []
 var _window_queued := false
+# Set during _update_window(): what its own builds and frees report is placed by the same pass.
+var _window_running := false
 ## Blocks the window let go of, kept per kind for rows of the same kind: a rebind costs a fraction
 ## of a build. At most this many per kind, about the rows a far jump lets go of. They are parked as
 ## hidden children of %Timeline (row null), as leaving and re-entering the tree costs more than
@@ -774,8 +776,11 @@ func _release_entry(entry: DialogicTimelineEntry, park := false) -> void:
 		(entry as DialogicEventBlock).release()
 	if park:
 		entry.hide()
+		# Last, so _place_entries() doesn't shift every built entry past it.
 		if entry.get_parent() == null:
 			%Timeline.add_child(entry)
+		else:
+			%Timeline.move_child(entry, -1)
 	elif entry.get_parent():
 		entry.get_parent().remove_child(entry)
 
@@ -792,7 +797,7 @@ func ensure_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 
 
 func _queue_window() -> void:
-	if not _window_queued:
+	if not _window_queued and not _window_running:
 		_window_queued = true
 		_update_window.call_deferred(true)
 
@@ -808,6 +813,7 @@ func _update_window(with_overscan := false) -> void:
 	if not is_inside_tree() or _top_spacer == null:
 		overscan_pending = false
 		return
+	_window_running = true
 	var area: DialogicTimelineArea = %TimelineArea
 	_row_model.separation = %Timeline.get_theme_constant("separation")
 	area.update_extent()
@@ -835,12 +841,16 @@ func _update_window(with_overscan := false) -> void:
 			if rows[index].is_shown():
 				wanted[rows[index]] = wanted.get(rows[index], false) or (index >= in_view.x and index <= in_view.y)
 	var kept := _get_kept_rows()
-	# Frees first, so the rows built next can take the blocks it puts aside.
+	# Frees first, so the rows built next can take the blocks it puts aside. Picked before any is
+	# freed: a free changes the offsets, and reading them again would re-sum them per free.
+	var leaving: Array[DialogicTimelineRowModel.Row] = []
 	for row in rows:
 		if row.entry and not (wanted.has(row) or kept.has(row) or builds_every_row):
 			var y := _row_model.get_offset(row)
 			if y > top + view * (1.0 + KEEP_OVERSCAN) or y + row.get_height() < top - view * KEEP_OVERSCAN:
-				_free_entry(row)
+				leaving.append(row)
+	for row in leaving:
+		_free_entry(row)
 	var overscan: Array[DialogicTimelineRowModel.Row] = []
 	for row in wanted:
 		if row.entry != null:
@@ -865,6 +875,7 @@ func _update_window(with_overscan := false) -> void:
 		if row.entry != null:
 			built.append(row)
 	_place_entries(built)
+	_window_running = false
 
 
 # How far row lies outside the view from top, view tall; 0 for a row in it.
@@ -1462,9 +1473,9 @@ func scroll_to_piece(piece_index:int) -> void:
 
 
 func _on_entry_resized(entry: DialogicTimelineEntry) -> void:
-	if entry.row:
-		entry.row.measured_height = entry.size.y
-		_row_model.mark_layout_changed()
+	# A width change alone moves no row.
+	if entry.row and entry.row.measured_height != entry.size.y:
+		_row_model.set_measured_height(entry.row, entry.size.y)
 	_queue_settle(entry)
 
 
@@ -1560,13 +1571,17 @@ func _settle_rows() -> void:
 		_row_model.forget_kept_heights()
 	var version := row_metrics.get_version()
 	var timeline_x: float = %Timeline.global_position.x
+	var spans_changed := false
 	for row: DialogicTimelineRowModel.Row in _unsettled_rows:
 		if row.entry == null or not row.entry.visible or _row_model.get_row(row.event) != row:
 			continue
-		row.measured_height = row.entry.size.y
+		if row.measured_height != row.entry.size.y:
+			_row_model.set_measured_height(row, row.entry.size.y)
 		var block := row.entry as DialogicEventBlock
 		if block:
-			row.measured_span = block.get_content_span() - Vector2.ONE * timeline_x
+			var span := block.get_content_span() - Vector2.ONE * timeline_x
+			spans_changed = spans_changed or span != row.measured_span
+			row.measured_span = span
 		if not learns_row_metrics:
 			continue
 		if width_moved:
@@ -1587,7 +1602,8 @@ func _settle_rows() -> void:
 	_predict_all = false
 	if targets:
 		predict_row_heights(targets)
-	_row_model.mark_layout_changed()
+	if spans_changed:
+		_row_model.mark_spans_changed()
 
 
 ## Lays out every entry from the row model: indent, visibility, groups and the filter. Only

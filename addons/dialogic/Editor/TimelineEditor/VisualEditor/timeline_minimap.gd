@@ -72,6 +72,8 @@ var _bar_style := StyleBoxFlat.new()
 # A scroll only moves the box; the bars redraw only when the map offset moves with it.
 var _viewport_box := ColorRect.new()
 var _drawn_offset := NAN
+# The process frame the bars last drew in; see _queue_redraw_once().
+var _drawn_frame := -1
 # DialogicUtil.get_color_palette(), which reads a file: read again only as the map shows, since the
 # palette is edited on the settings page, with the timeline hidden.
 var _palette := {}
@@ -91,7 +93,7 @@ func setup(timeline_area: DialogicTimelineArea, timeline: Control, rows: Dialogi
 	add_child(_viewport_box)
 	_scroll_bar.value_changed.connect(_place_viewport.unbind(1))
 	_scroll_bar.changed.connect(_place_viewport)
-	_rows.layout_changed.connect(queue_redraw)
+	_rows.layout_changed.connect(_queue_redraw_once)
 	resized.connect(queue_redraw)
 	resized.connect(_place_viewport)
 	mouse_entered.connect(_set_hovered.bind(true))
@@ -228,6 +230,7 @@ static func get_scroll_for_map_y(map_y: float, page: float, max_scroll: float, c
 func _draw() -> void:
 	var map_offset := _get_map_offset()
 	_drawn_offset = map_offset
+	_drawn_frame = Engine.get_process_frames()
 	if _rows.rows.is_empty():
 		return
 	var first := _rows.get_row_at_y(map_offset / MAP_SCALE).index
@@ -235,6 +238,15 @@ func _draw() -> void:
 	for bar in get_bars(first, last):
 		_bar_style.bg_color = bar.color
 		draw_style_box(_bar_style, Rect2(bar.rect.position - Vector2(0, map_offset), bar.rect.size))
+
+
+# Redraws at most once a frame: a scroll lays rows out over several passes in its frame, and each
+# draw walks every bar in the map. A change after this frame's draw shows on the next one.
+func _queue_redraw_once() -> void:
+	if Engine.get_process_frames() != _drawn_frame:
+		queue_redraw()
+	elif is_inside_tree() and not get_tree().process_frame.is_connected(queue_redraw):
+		get_tree().process_frame.connect(queue_redraw, CONNECT_ONE_SHOT)
 
 
 func _notification(what: int) -> void:
@@ -247,7 +259,7 @@ func _place_viewport() -> void:
 	var map_offset := _get_map_offset()
 	# Content taller than the map scrolls the map with the view, which moves the bars.
 	if map_offset != _drawn_offset:
-		queue_redraw()
+		_queue_redraw_once()
 	_viewport_box.position = Vector2(0, _scroll_bar.value * MAP_SCALE - map_offset)
 	_viewport_box.size = Vector2(size.x, _scroll_bar.page * MAP_SCALE)
 	_viewport_box.color = Color(1, 1, 1, VIEWPORT_ACTIVE_ALPHA if _hovered or _dragging else VIEWPORT_ALPHA)

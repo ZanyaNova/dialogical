@@ -245,10 +245,13 @@ var _rows_by_event: Dictionary[DialogicEvent, Row] = {}
 # Rows to predict again; see take_rows_to_predict().
 var _to_predict: Dictionary[Row, bool] = {}
 # Prefix sums of the shown rows' heights and separations: _offsets[i] is row i's top. Re-summed on
-# read after mark_layout_changed(); a full re-sum is cheap next to anything that changes a height.
+# read after mark_layout_changed(); one row's height change shifts those below instead (see
+# _shift_offsets()), as a scroll changes a few rows' heights over several layout passes a frame.
 var _offsets := PackedFloat32Array([0.0])
 var _content_height := 0.0
 var _offsets_dirty := true
+## Predictions of at most this many rows shift the offsets (see _shift_offsets()) rather than re-sum.
+const SHIFTED_PREDICTIONS := 8
 
 
 func get_row(event: DialogicEvent) -> Row:
@@ -361,6 +364,7 @@ func clear() -> void:
 ## dropped one leaves the row to be predicted again. A dropped block with its properties open
 ## leaves its height as kept_height.
 func set_entry(row: Row, entry: DialogicTimelineEntry) -> void:
+	var old_height := row.get_height()
 	row.kept_height = row.measured_height if entry == null and row.entry and row.properties_open else -1.0
 	row.entry = entry
 	row.measured_height = -1.0
@@ -369,7 +373,21 @@ func set_entry(row: Row, entry: DialogicTimelineEntry) -> void:
 		row._taken_signature = []
 	elif _rows_by_event.get(row.event) == row:
 		_to_predict[row] = true
-	mark_layout_changed()
+	_shift_offsets(row, old_height)
+	layout_changed.emit()
+
+
+## Sets row's measured_height, its block's laid out height.
+func set_measured_height(row: Row, height: float) -> void:
+	var old_height := row.get_height()
+	row.measured_height = height
+	_shift_offsets(row, old_height)
+	layout_changed.emit()
+
+
+## Reports a change that moves no row, only what the minimap draws: a row's span.
+func mark_spans_changed() -> void:
+	layout_changed.emit()
 
 
 ## Marks row to be predicted again: something its prediction reads changed that no signature tracks,
@@ -519,11 +537,22 @@ func predict_heights(metrics: DialogicRowMetrics, width: float, visible_width: f
 	for row in rows:
 		events.append(row.event)
 	var chips := DialogicChipContext.new(timeline, events)
+	# Shifting costs a pass over the rows below each one; past a few rows one re-sum is cheaper.
+	var shift := only.size() > 0 and only.size() <= SHIFTED_PREDICTIONS
+	var changed := false
 	for row in only if only else rows:
 		var next: Row = rows[row.index + 1] if row.index + 1 < rows.size() else null
-		row.predicted_height = metrics.predict(row, next, width, visible_width, settings, chips)
+		var height := metrics.predict(row, next, width, visible_width, settings, chips)
+		changed = changed or height != row.predicted_height or row.memo.span != row.predicted_span
+		var old_height := row.get_height()
+		row.predicted_height = height
 		row.predicted_span = row.memo.span
-	mark_layout_changed()
+		if shift:
+			_shift_offsets(row, old_height)
+	if changed and shift:
+		layout_changed.emit()
+	elif changed:
+		mark_layout_changed()
 
 
 ## Marks the offsets for a re-sum: a row's height or visibility changed, or the separation.
@@ -552,6 +581,22 @@ func get_row_at_y(y: float) -> Row:
 	_update_offsets()
 	# Hidden rows share the next shown row's top, and the bisect lands past them.
 	return rows[clampi(_offsets.bsearch(y, false) - 1, 0, rows.size() - 1)]
+
+
+# Moves the offsets below row by its height's change from old_height. Offsets already due a re-sum,
+# or a row no longer in rows, are left to the re-sum.
+func _shift_offsets(row: Row, old_height: float) -> void:
+	if _offsets_dirty or _offsets.size() != rows.size() + 1:
+		return
+	if row.index >= rows.size() or rows[row.index] != row:
+		_offsets_dirty = true
+		return
+	var delta := row.get_height() - old_height
+	if delta == 0.0:
+		return
+	for i in range(row.index + 1, _offsets.size()):
+		_offsets[i] += delta
+	_content_height += delta
 
 
 func _update_offsets() -> void:
