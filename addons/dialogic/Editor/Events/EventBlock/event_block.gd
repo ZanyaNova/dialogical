@@ -974,9 +974,10 @@ func _apply_field_style() -> void:
 			node.remove_theme_font_override("font")
 
 
-## Whether this block's dialogue hugs the right edge of its row, per the setting for its kind.
+## Whether this block's dialogue hugs the right edge of its row, per the setting for its kind. A
+## sticky copy's never does: its text follows the pill or indent, and its line preview takes the room.
 func _hugs_right() -> bool:
-	return DialogicRowMetrics.hugs_right(resource, settings)
+	return mirror_of == null and DialogicRowMetrics.hugs_right(resource, settings)
 
 
 ## A header dialogue field (a choice's text) takes the header's free room and sits at its right
