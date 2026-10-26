@@ -5,8 +5,9 @@ extends MarginContainer
 ## Holds a list of like things one indent level in, under a faint line that drops from the list's
 ## top and ends in a short stroke past its last item, the way the timeline draws a group.
 
-## Thickness of the line, in unscaled pixels; matches the timeline's hierarchy lines.
-const LINE_WIDTH := 3.0
+## Thickness of the line, in unscaled pixels: the default of DialogicVisualEditorSettings.line_width.
+## Fields get no visual settings, so it stays at the default when the setting changes.
+const LINE_WIDTH := 2.0
 ## Opacity of the line in line_color; matches an unselected timeline group line.
 const LINE_ALPHA := 0.25
 ## Length of the stroke the line ends with, from the line, in unscaled pixels.

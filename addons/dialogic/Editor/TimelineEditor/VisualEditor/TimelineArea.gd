@@ -16,8 +16,6 @@ const AUTO_SCROLL_MARGIN := 48.0
 ## Scroll speed with the mouse at or past the edge, in unscaled pixels per second.
 const AUTO_SCROLL_MAX_SPEED := 1200.0
 
-## Thickness of the hierarchy lines linking headers to their contents, in unscaled pixels.
-const LINE_WIDTH := 3.0
 ## Group lines stay fainter than their members' lines in both states, so a choice's own line
 ## reads apart from its group's. The unselected value also tints the group bar pill.
 const UNSELECTED_GROUP_LINE_ALPHA := 0.25
@@ -165,6 +163,7 @@ func _apply_settings() -> void:
 	var _scale := DialogicUtil.get_editor_scale()
 	minimap.visible = settings.minimap
 	minimap.min_compression = settings.minimap_min_compression
+	minimap.labels_pinned = settings.minimap_labels_pinned
 	_update_scroll_bar()
 	%Timeline.add_theme_constant_override("separation", int(settings.row_spacing * _scale))
 	queue_redraw()
@@ -463,7 +462,7 @@ func _auto_scroll(delta: float, mouse: Vector2) -> void:
 
 func _draw() -> void:
 	var _scale := DialogicUtil.get_editor_scale()
-	var line_width := LINE_WIDTH * _scale
+	var line_width := settings.line_width * _scale
 	var horizontal_line_length := BRANCH_STROKE_LENGTH * _scale
 
 	if rows == null or rows.rows.is_empty():
@@ -668,13 +667,15 @@ func _draw_group_line(starter: DialogicTimelineRowModel.Row, line_width: float) 
 #region MINIMAP
 ################################################################################
 
-## Puts the minimap beside this area, left of scroll_bar. _apply_settings() hides it when the
-## minimap setting is off; setup() gives it its rows.
+## Puts the minimap beside this area, left of scroll_bar, and its label strip left of it, over
+## this area. _apply_settings() hides it when the minimap setting is off; setup() gives it its rows.
 func _add_minimap() -> void:
 	minimap = DialogicTimelineMinimap.new()
 	minimap.name = "Minimap"
 	minimap.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	minimap.resized.connect(_update_scroll_bar)
+	minimap.label_strip.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
+	get_parent().add_child.call_deferred(minimap.label_strip)
 	get_parent().add_child.call_deferred(minimap)
 
 
@@ -698,7 +699,8 @@ const SCROLL_BAR_HIDE_MARGIN := 0.05
 # The scroll bar shows when the timeline outgrows the view, and with the minimap on only once it
 # outgrows the map at its smallest scale and the map scrolls. Its width narrows the rows,
 # re-predicting their heights, so near the threshold it hides again only once the map fits with
-# SCROLL_BAR_HIDE_MARGIN to spare. Then lays out, left to right: this area, the minimap, the bar.
+# SCROLL_BAR_HIDE_MARGIN to spare. Then lays out, left to right: this area, the minimap's label
+# strip, the minimap, the bar. The strip overlaps this area unless pinned.
 func _update_scroll_bar() -> void:
 	var margin := -minimap.size.y * SCROLL_BAR_HIDE_MARGIN if scroll_bar.visible else 0.0
 	var map_fits := settings.minimap and (rows == null or not minimap.is_scrolling(margin))
@@ -706,9 +708,12 @@ func _update_scroll_bar() -> void:
 	var bar_width := scroll_bar.get_combined_minimum_size().x if scroll_bar.visible else 0.0
 	var map_width := DialogicTimelineMinimap.WIDTH * DialogicUtil.get_editor_scale() if settings.minimap else 0.0
 	scroll_bar.offset_left = -bar_width
+	var strip_width := DialogicTimelineMinimap.get_label_strip_width() if settings.minimap else 0.0
 	minimap.offset_right = -bar_width
 	minimap.offset_left = -bar_width - map_width
-	offset_right = -bar_width - map_width
+	minimap.label_strip.offset_right = minimap.offset_left
+	minimap.label_strip.offset_left = minimap.offset_left - strip_width
+	offset_right = minimap.label_strip.offset_left if settings.minimap_labels_pinned else minimap.offset_left
 
 
 ## Shortest the vertical scroll bar's grabber gets, in unscaled pixels. The grabber is as tall as
