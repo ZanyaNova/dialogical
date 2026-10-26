@@ -333,6 +333,10 @@ func _ready() -> void:
 	%LabelMargin.add_theme_constant_override("margin_top", int(PALETTE_SECTION_GAP * DialogicUtil.get_editor_scale()))
 	%LabelSection.add_theme_constant_override("separation", int(PALETTE_SEPARATION * DialogicUtil.get_editor_scale()))
 	%LabelList.item_clicked.connect(_on_label_list_item_clicked)
+	_label_popout = DialogicLabelListPopout.new()
+	_label_popout.setup(%LabelList, %LabelScroll)
+	# Last, so it draws over the timeline beside the palette.
+	add_child(_label_popout)
 	%LabelList.minimum_size_changed.connect(_fit_label_section)
 	%EventPalette.resized.connect(_fit_label_section)
 	%EventPalette.draw.connect(_draw_palette_background)
@@ -512,6 +516,7 @@ func _jump_to_top() -> void:
 
 # The label rows %LabelList lists, in order: item i + 1 is _palette_label_rows[i], after TOP_ITEM.
 var _palette_label_rows: Array[DialogicTimelineRowModel.Row] = []
+var _label_popout: DialogicLabelListPopout
 # The %LabelList item _update_current_label() last highlighted, or -1.
 var _current_label_item := -1
 var _current_label_queued := false
@@ -546,14 +551,14 @@ func update_content_list() -> void:
 ## content list does. The section hides while there are none.
 func _list_palette_labels(label_rows: Array[DialogicTimelineRowModel.Row]) -> void:
 	%LabelList.clear()
-	%LabelList.set_item_tooltip(%LabelList.add_item(TOP_ITEM), TOP_ITEM)
+	# No tooltips: _label_popout shows the names the collapsed palette elides.
+	%LabelList.set_item_tooltip_enabled(%LabelList.add_item(TOP_ITEM), false)
 	_palette_label_rows.clear()
 	for row in label_rows:
 		var label: String = row.event.name
 		if label.is_empty():
 			continue
-		# The tooltip carries the name the collapsed palette elides.
-		%LabelList.set_item_tooltip(%LabelList.add_item(label), label)
+		%LabelList.set_item_tooltip_enabled(%LabelList.add_item(label), false)
 		_palette_label_rows.append(row)
 	%LabelMargin.visible = %LabelList.item_count > 1
 	%LabelList.force_update_list_size()
