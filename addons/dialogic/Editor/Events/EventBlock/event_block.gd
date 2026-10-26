@@ -479,8 +479,12 @@ func set_indent(indent: int) -> void:
 	var _scale := DialogicUtil.get_editor_scale()
 	add_theme_constant_override("margin_left", indent_size * (indent - bar_indent) * _scale)
 	%PanelIndent.add_theme_constant_override("margin_left", indent_size * bar_indent * _scale)
+	var moved := indent != current_indent_level
 	current_indent_level = indent
 	post_indent_update()
+	# The lines' room moves with the indent, and a hugging line's slot can hold the header's size.
+	if moved and is_inside_tree():
+		_layout_lines()
 
 
 func post_indent_update() -> void:
@@ -1370,10 +1374,16 @@ func _layout_body_text() -> void:
 
 ## Width a line starting at holder's left may take: the holder's, cut at the timeline's visible
 ## right edge, so a row too wide for the window (a long field elsewhere) can't push lines off it.
+## The edge also bounds a row its own hugging line widened, so holder's place comes from the row's
+## depth, not the last sort, which a new block, a new indent or a block given to another row hasn't
+## had yet.
 func _get_line_room(holder: Control) -> float:
 	var room := holder.size.x
 	if timeline_area:
-		room = minf(room, timeline_area.get_room_to_edge(holder.global_position.x))
+		var depth: int = row.depth if row else current_indent_level
+		var indent := DialogicRowMetrics.get_indent_width(depth, is_group_starter())
+		var x: float = global_position.x + indent + holder.global_position.x - %PanelContainer.global_position.x
+		room = minf(room, timeline_area.get_room_to_edge(x))
 	return maxf(room, 0.0)
 
 
