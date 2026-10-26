@@ -367,7 +367,9 @@ class StateShape:
 	var body_offset := -1.0
 	var rise := 0.0
 	var header_height := 0.0
-	## The header's fields of the first block seen; each row's grown fields resize them.
+	## The header's fields of the last block seen; each row's grown fields resize them. Not among
+	## get_values(): its pickers fit their text, so each new row's would move the version as rows
+	## scroll in. A row's own shape has its exact sizes.
 	var header_fields: HeaderFields = null
 	## The span with the line in the header (or without a line), and in the body; null until seen.
 	var span_inline: SpanShape = null
@@ -377,12 +379,11 @@ class StateShape:
 	var _base_rows: Dictionary[Vector2i, int] = {}
 	var _doubted: Dictionary[Vector2i, float] = {}
 
-	## The values whose change outdates predictions. Not the spans: they vary per row with its fields'
-	## widths, and only place the minimap's bars.
+	## The values whose change outdates predictions. Not the spans or header_fields: they vary per
+	## row with its fields' widths, and only place the minimap's bars or stand in for unseen rows.
 	func get_values() -> Array:
 		return [bases_inline.duplicate(), bases_body.duplicate(), header_offset, body_offset, rise,
-				header_height, header_fields.get_values() if header_fields else null, span_inline != null,
-				span_body != null]
+				header_height, span_inline != null, span_body != null]
 
 	## Takes height, shown by the row with instance id row_id, as the base for units. A row's own new
 	## sample replaces the base it set at once: an edit to it, or a stray first read. One from another
@@ -607,9 +608,7 @@ func _learn_state(type: TypeShape, state: StateShape, row: DialogicTimelineRowMo
 		state.span_inline = sample.span
 	else:
 		state.span_body = sample.span
-	# The first seen stands in, as header_offset does: its pickers fit their text, so each row's
-	# would move the version at every row learned. A row's own shape has its exact sizes.
-	if sample.header_fields and state.header_fields == null:
+	if sample.header_fields:
 		state.header_fields = sample.header_fields
 	if sample.inline_style == null:
 		return
