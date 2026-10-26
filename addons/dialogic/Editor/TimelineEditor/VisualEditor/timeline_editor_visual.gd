@@ -675,7 +675,9 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 		(entry as DialogicBranchEndBlock).add_end_control(row.opener.event._get_end_branch_control())
 	_row_model.mark_applied(row)
 	_apply_row_layout(row)
-	_draw_selection(row)
+	# rebind() drew the row's selection already.
+	if not (block and reused):
+		_draw_selection(row)
 	# A reused block may keep its size, so no resize reports it; its row is measured anyway.
 	_queue_settle(entry)
 	return entry

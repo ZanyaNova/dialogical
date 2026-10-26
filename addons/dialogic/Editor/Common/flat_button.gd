@@ -21,6 +21,9 @@ const CONTENT_MARGIN := 4.0
 ## neutral background.
 @export var tint := Color.TRANSPARENT:
 	set(value):
+		# A rebound event block sets its event's color again, most often the same one.
+		if value == tint:
+			return
 		tint = value
 		if is_node_ready():
 			apply_style(self, tint)
