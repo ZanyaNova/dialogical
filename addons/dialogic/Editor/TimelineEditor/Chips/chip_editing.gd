@@ -134,6 +134,8 @@ func has_unknown_chips() -> bool:
 func set_raw_text(raw: String) -> void:
 	_generation += 1
 	_info_cache.clear()
+	# The versions it names belong to the replaced buffer's history.
+	_refit_bases.clear()
 	if _popup:
 		_popup.hide()
 	_foreign_placeholders = _placeholder_regex.search(raw) != null

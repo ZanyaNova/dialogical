@@ -51,13 +51,15 @@ func _init() -> void:
 
 # return a control node that should show on the END BRANCH node
 func _get_end_branch_control() -> Control:
-	if _end_control_scene == null:
-		_end_control_scene = load(get_script().resource_path.get_base_dir().path_join('ui_condition_end.tscn'))
-	return _end_control_scene.instantiate()
+	var path: String = get_script().resource_path
+	if not _end_control_scenes.has(path):
+		_end_control_scenes[path] = load(path.get_base_dir().path_join('ui_condition_end.tscn'))
+	return _end_control_scenes[path].instantiate()
 
 
-# Held once loaded, so each end marker doesn't parse the scene again.
-static var _end_control_scene: PackedScene = null
+# Held once loaded, so each end marker doesn't parse the scene again. Keyed by script path: a
+# subclass in another folder shares this static but has its own scene.
+static var _end_control_scenes: Dictionary[String, PackedScene] = {}
 
 #endregion
 

@@ -4,7 +4,6 @@ extends DialogicSettingsPage
 ## Settings tab that holds dialogic editor settings.
 
 const _SETTING_IMAGE_PREVIEW_HEIGHT = "image_preview_height"
-const _SETTING_EVENT_BLOCK_MARGIN = "event_block_margin"
 const _SETTING_SHOW_EVENT_NAMES = "show_event_names"
 
 const _SETTING_EVENT_COLOR_PALETTE = "color_palette"
@@ -23,7 +22,6 @@ func _get_priority() -> int:
 func _refresh() -> void:
 	do_timeline_editor_refresh_on_close = false
 	%ImagePreviewHeight.value = DialogicUtil.get_editor_setting(_SETTING_IMAGE_PREVIEW_HEIGHT, 100)
-	%EventBlockMargin.value = DialogicUtil.get_editor_setting(_SETTING_EVENT_BLOCK_MARGIN, 0)
 	%ShowEventNames.set_pressed_no_signal(DialogicUtil.get_editor_setting(_SETTING_SHOW_EVENT_NAMES, false))
 
 	update_color_palette()
@@ -35,7 +33,6 @@ func _ready() -> void:
 	%ResetColorsButton.pressed.connect(_on_reset_colors_button)
 
 	%ImagePreviewHeight.value_changed.connect(_on_ImagePreviewHeight_value_changed)
-	%EventBlockMargin.value_changed.connect(_on_EventBlockMargin_value_changed)
 	%ShowEventNames.toggled.connect(_on_ShowEventNames_toggled)
 
 
@@ -156,11 +153,6 @@ func _on_reset_colors_button() -> void:
 
 func _on_ImagePreviewHeight_value_changed(value:float) -> void:
 	DialogicUtil.set_editor_setting(_SETTING_IMAGE_PREVIEW_HEIGHT, value)
-
-
-func _on_EventBlockMargin_value_changed(value:float) -> void:
-	DialogicUtil.set_editor_setting(_SETTING_EVENT_BLOCK_MARGIN, value)
-	do_timeline_editor_refresh_on_close = true
 
 
 func _on_ShowEventNames_toggled(toggled:bool) -> void:

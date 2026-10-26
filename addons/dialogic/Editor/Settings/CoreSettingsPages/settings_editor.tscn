@@ -90,27 +90,6 @@ update_on_text_changed = true
 suffix = "px"
 select_all_on_focus = true
 
-[node name="HBoxContainer2" type="HBoxContainer" parent="." unique_id=2053565497]
-layout_mode = 2
-
-[node name="Label" type="Label" parent="HBoxContainer2" unique_id=670998033]
-layout_mode = 2
-text = "Event block bottom margin"
-
-[node name="HintTooltip" parent="HBoxContainer2" unique_id=908718778 instance=ExtResource("2_ey6hj")]
-layout_mode = 2
-texture = null
-hint_text = "This adds extra space at the bottom of event blocks."
-
-[node name="EventBlockMargin" type="SpinBox" parent="HBoxContainer2" unique_id=70188244]
-unique_name_in_owner = true
-layout_mode = 2
-rounded = true
-allow_greater = true
-update_on_text_changed = true
-suffix = "px"
-select_all_on_focus = true
-
 [node name="HBoxContainer3" type="HBoxContainer" parent="." unique_id=1463499383]
 layout_mode = 2
 

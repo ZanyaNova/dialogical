@@ -168,11 +168,10 @@ func _notification(what:int) -> void:
 		save_timeline()
 	elif what == NOTIFICATION_PREDELETE:
 		_row_model.clear()
-		for pool: _Pool in _block_pools.values() + _end_pools.values():
-			for entry in pool.entries:
-				entry.free()
+		_drop_pools()
 	elif what == NOTIFICATION_THEME_CHANGED:
 		_forget_row_metrics()
+		_drop_pools()
 
 
 func load_timeline(resource:DialogicTimeline) -> void:
@@ -253,6 +252,17 @@ func clear_timeline_nodes() -> void:
 	if _top_spacer:
 		_top_spacer.hide()
 		_bottom_spacer.hide()
+	_drop_pools()
+
+
+# Frees the blocks put aside. Blocks color and theme themselves as they are built, so the
+# palette, which takes effect through a reload, and the theme mustn't reach reused ones.
+func _drop_pools() -> void:
+	for pool: _Pool in _block_pools.values() + _end_pools.values():
+		for entry in pool.entries:
+			entry.free()
+	_block_pools.clear()
+	_end_pools.clear()
 #endregion
 
 

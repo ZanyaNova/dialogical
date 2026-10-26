@@ -51,12 +51,12 @@ func _ready() -> void:
 	%ClearButton.visible = !hide_reset
 
 	%Field.set_drag_forwarding(Callable(), self._can_drop_data_fw, self._drop_data_fw)
-	%Field.placeholder_text = placeholder
 
 
 func _load_display_info(info:Dictionary) -> void:
 	file_filter = info.get('file_filter', '')
 	placeholder = info.get('placeholder', '')
+	%Field.placeholder_text = placeholder
 	resource_icon = info.get('icon', null)
 	if not is_node_ready():
 		await ready

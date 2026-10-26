@@ -173,10 +173,7 @@ func initialize_ui() -> void:
 	%PanelContainer.add_theme_stylebox_override("panel", _row_style)
 	# The bar sits outside the row's panel; matching its right margin lines its chevron up with the rows'.
 	%GroupBar.add_theme_constant_override("margin_right", int(_row_style.get_margin(SIDE_RIGHT)))
-	settings.changed.connect(_apply_settings.unbind(1))
-	# A row wider than the window keeps its size as the window does, but its lines' room changes.
-	if timeline_area:
-		timeline_area.resized.connect(_layout_lines)
+	_connect_editor_signals()
 
 	# Warning Icon
 	%Warning.texture = get_theme_icon("NodeWarning", "EditorIcons")
@@ -313,6 +310,18 @@ func _apply_icon_style() -> void:
 	%IconPanel.self_modulate = color
 	var icon_color := get_theme_color("icon_saturation", "Editor") if selected else get_theme_color("font_color", "Label")
 	%IconTexture.modulate = DialogicUtil.get_event_icon_tint(resource, icon_color)
+
+
+# Settings and the window's width, which a block put aside by release() stops following.
+func _connect_editor_signals() -> void:
+	settings.changed.connect(_on_settings_changed)
+	# A row wider than the window keeps its size as the window does, but its lines' room changes.
+	if timeline_area:
+		timeline_area.resized.connect(_layout_lines)
+
+
+func _on_settings_changed(_key: StringName) -> void:
+	_apply_settings()
 
 
 func _apply_settings() -> void:
@@ -1584,6 +1593,11 @@ func release() -> void:
 				(connection[0] as Signal).disconnect(connection[1])
 	if is_inside_tree() and get_tree().process_frame.is_connected(_on_redraw_frame):
 		get_tree().process_frame.disconnect(_on_redraw_frame)
+	# Out of the tree it can't lay out, and it catches up in rebind().
+	if settings.changed.is_connected(_on_settings_changed):
+		settings.changed.disconnect(_on_settings_changed)
+	if timeline_area and timeline_area.resized.is_connected(_layout_lines):
+		timeline_area.resized.disconnect(_layout_lines)
 	_hovered = false
 	_filter_context = false
 
@@ -1613,15 +1627,14 @@ func rebind(info: Array) -> void:
 		if field.node != null and field.has("info_index"):
 			_rebind_field(field, info[field.info_index])
 	_rebinding = false
-	# Laid out for the last row. A hugging line's slot takes the body editor's width as its minimum
-	# and the editor follows the room the row gives it, so a width once reached holds itself: start
-	# them from nothing, as in a fresh block, for the row's own width to size them once it sorts.
-	if _inline_slot:
-		_inline_slot.custom_minimum_size.x = 0.0
+	_connect_editor_signals()
+	# Laid out for the last row: start from nothing, as a fresh block does.
 	if _body_text_holder:
 		_body_text_holder.custom_minimum_size.y = 0.0
 		_body_text_holder.size = Vector2.ZERO
 		_get_body_text_field().size = Vector2.ZERO
+	if _inline_slot:
+		_inline_slot.custom_minimum_size.x = 0.0
 		resource.ui_update_needed.connect(_update_inline_text)
 		(_inline_edit as Node as DialogicVisualEditorField).event_resource = resource
 		# Setting the text drops the last event's undo history.
@@ -1630,8 +1643,8 @@ func rebind(info: Array) -> void:
 		_update_inline_text()
 	update_contain_ui()
 	recalculate_field_visibility()
-	if _body_text_holder:
-		_layout_body_text()
+	# Put aside, it missed setting changes; this also lays out its lines.
+	_apply_settings()
 	queue_redraw()
 
 

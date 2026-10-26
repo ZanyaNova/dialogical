@@ -44,9 +44,10 @@ var _max_height := 200 * DialogicUtil.get_editor_scale()
 ################################################################################
 
 func _set_value(value:Variant) -> void:
+	# A reused block's field may show the last event's error.
+	update_error_tooltip('')
 	if value == null or value.is_empty():
 		%Search.text = empty_text
-		update_error_tooltip('')
 	elif display_func.is_valid():
 		%Search.text = display_func.call(str(value))
 	else:
@@ -72,6 +73,7 @@ func _load_display_info(info:Dictionary) -> void:
 	display_func = info.get('display_func', display_func)
 	empty_text = info.get('empty_text', '')
 	placeholder_text = info.get('placeholder', 'Select Resource')
+	%Search.placeholder_text = placeholder_text
 	mode = info.get("mode", 0)
 	resource_icon = info.get('icon', null)
 	%Search.tooltip_text = info.get('tooltip_text', '')
@@ -104,7 +106,6 @@ func _ready() -> void:
 
 	%Search.text_changed.connect(_on_Search_text_changed)
 	%Search.text_submitted.connect(_on_Search_text_entered)
-	%Search.placeholder_text = placeholder_text
 	%Search.expand_to_text_length = fit_text_length
 
 	%SelectButton.icon = get_theme_icon("Collapse", "EditorIcons")
