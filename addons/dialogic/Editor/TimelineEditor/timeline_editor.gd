@@ -178,6 +178,8 @@ func _show_editor_mode() -> void:
 	slot.add_child(mode_bar)
 	mode_bar.show_mode(is_visual)
 	mode_switch.show_mode(is_visual)
+	# The palette lists labels in visual mode.
+	editors_manager.sidebar.set_content_list_enabled(not is_visual)
 	_update_collapse_controls()
 
 
@@ -336,7 +338,6 @@ func _ready() -> void:
 	mode_bar = DialogicTimelineModeBar.new_from_scene()
 	mode_bar.settings_requested.connect(%VisualEditor.toggle_settings_panel)
 	mode_bar.shortcuts_requested.connect(%ShortcutsPanel.open)
-	_show_editor_mode()
 
 	%SearchClose.icon = get_theme_icon("Close", "EditorIcons")
 	%SearchUp.icon = get_theme_icon("MoveUp", "EditorIcons")
