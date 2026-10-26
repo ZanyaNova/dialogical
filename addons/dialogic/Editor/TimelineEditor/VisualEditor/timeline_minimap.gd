@@ -42,10 +42,10 @@ const LABEL_RULE_HEIGHT := 1.0
 const LABEL_RULE_ALPHA := 0.3
 ## Label icons on label_strip, in unscaled pixels: half the timeline's icon, and the room either side.
 const LABEL_ICON_SIZE := DialogicUtil.EVENT_ICON_SIZE / 2.0
-const LABEL_STRIP_PADDING := 3.0
+const LABEL_STRIP_PADDING := 5.0
 ## Font size of the label names running down label_strip under their icons, in unscaled pixels:
 ## its line fits the strip's width. Names draw white at LABEL_NAME_ALPHA.
-const LABEL_NAME_FONT_SIZE := 10
+const LABEL_NAME_FONT_SIZE := 13
 const LABEL_NAME_ALPHA := 0.8
 
 
