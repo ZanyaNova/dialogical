@@ -263,27 +263,36 @@ static func pretty_name(file_path: String) -> String:
 const SETTING_HIDDEN_BUTTONS_DEFAULT := ["Setting", "History", "Save"]
 const SETTING_BUTTON_SECTION_ORDER := ["Main", "Flow", "Audio", "Visuals", "Logic", "Other"]
 
-static func set_editor_setting(setting:String, value:Variant) -> void:
-	var cfg := ConfigFile.new()
-	if FileAccess.file_exists("user://dialogic/editor_settings.cfg"):
-		cfg.load("user://dialogic/editor_settings.cfg")
+const EDITOR_SETTINGS_PATH := "user://dialogic/editor_settings.cfg"
 
+## The parsed editor settings file, loaded on first access. [method set_editor_setting]
+## is the only writer of the file, so it stays in sync by updating this in place.
+static var _editor_settings: ConfigFile
+
+
+static func _get_editor_settings_file() -> ConfigFile:
+	if _editor_settings == null:
+		_editor_settings = ConfigFile.new()
+		if FileAccess.file_exists(EDITOR_SETTINGS_PATH):
+			_editor_settings.load(EDITOR_SETTINGS_PATH)
+	return _editor_settings
+
+
+static func set_editor_setting(setting:String, value:Variant) -> void:
+	var cfg := _get_editor_settings_file()
 	cfg.set_value("DES", setting, value)
 
 	if not DirAccess.dir_exists_absolute("user://dialogic"):
 		DirAccess.make_dir_absolute("user://dialogic")
-	cfg.save("user://dialogic/editor_settings.cfg")
+	cfg.save(EDITOR_SETTINGS_PATH)
 
 
+## Containers come back as copies, so a caller editing one can't change the cache unsaved.
 static func get_editor_setting(setting:String, default:Variant=null) -> Variant:
-	var cfg := ConfigFile.new()
-	if not FileAccess.file_exists("user://dialogic/editor_settings.cfg"):
-		return default
-
-	if not cfg.load("user://dialogic/editor_settings.cfg") == OK:
-		return default
-
-	return cfg.get_value("DES", setting, default)
+	var value: Variant = _get_editor_settings_file().get_value("DES", setting, default)
+	if value is Dictionary or value is Array:
+		return value.duplicate(true)
+	return value
 
 
 static func get_color_palette(default:bool = false) -> Dictionary:
