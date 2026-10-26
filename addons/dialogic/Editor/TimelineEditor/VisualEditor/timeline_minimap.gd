@@ -3,14 +3,15 @@ class_name DialogicTimelineMinimap
 extends Control
 
 ## Code-editor style overview of the timeline, in place of its vertical scroll bar. Each visible
-## row is a rounded bar in its event color; a box marks the viewport; click or drag to scroll.
+## row is a rounded bar in its event color; a box marks the viewport. A click centers the view on
+## the row under it, for local hops; the scroll bar beside it is for long moves.
 ## Reads rows, offsets and spans from the row model, never from blocks.
 
 ## Width of the minimap, in unscaled pixels.
 const WIDTH := 90.0
 ## Map pixels per timeline pixel, vertically, at full scale. A timeline taller than the map at this
-## scale shrinks the scale to fit, down to min_compression of it; past that the map scrolls along
-## with the view.
+## scale shrinks the scale to fit, down to min_compression of it; past that the map scrolls to keep
+## the view at its center.
 const MAP_SCALE := 0.125
 ## Empty space kept between the map's edges and its bars, in unscaled pixels.
 const PADDING := 4.0
@@ -77,6 +78,11 @@ var _timeline: Control
 var _rows: DialogicTimelineRowModel
 var _scroll_bar: VScrollBar
 var _dragging := false
+# A drag past the threshold while the map scrolls; see _gui_input().
+var _panning := false
+var _press_position := Vector2.ZERO
+var _pan_scroll := 0.0
+var _restore_mouse_mode := Input.MOUSE_MODE_VISIBLE
 var _hovered := false
 var _bar_style := StyleBoxFlat.new()
 # A scroll only moves the box; the bars redraw only when the map offset moves with it.
@@ -254,24 +260,18 @@ static func bars_match(a: Array[Bar], b: Array[Bar]) -> bool:
 	return true
 
 
-## How far the map is scrolled: none while the content fits, else in step with the view so the
-## top and bottom of the content line up with the map's top and bottom at the scroll extremes.
-static func get_map_offset(scroll: float, max_scroll: float, content_height: float, map_height: float, map_scale: float) -> float:
+## How far the map is scrolled: none while the content fits, else so the view's center sits at the
+## map's center, clamped so the content's ends stay on the map's ends.
+static func get_map_offset(scroll: float, page: float, content_height: float, map_height: float, map_scale: float) -> float:
 	var overflow := content_height * map_scale - map_height
-	if overflow <= 0.0 or max_scroll <= 0.0:
+	if overflow <= 0.0:
 		return 0.0
-	return clampf(scroll / max_scroll, 0.0, 1.0) * overflow
+	return clampf((scroll + page / 2.0) * map_scale - map_height / 2.0, 0.0, overflow)
 
 
-## The scroll that centers the viewport box on map_y. The map offset moves with the scroll,
-## so this solves (scroll + page / 2) * map_scale - offset(scroll) = map_y for scroll.
-static func get_scroll_for_map_y(map_y: float, page: float, max_scroll: float, content_height: float, map_height: float, map_scale: float) -> float:
-	if max_scroll <= 0.0:
-		return 0.0
-	var overflow := maxf(content_height * map_scale - map_height, 0.0)
-	var offset_per_scroll := overflow / max_scroll
-	var scroll := (map_y - page / 2.0 * map_scale) / (map_scale - offset_per_scroll)
-	return clampf(scroll, 0.0, max_scroll)
+## The scroll that centers the view on the content drawn at map_y, under map_offset.
+static func get_scroll_for_map_y(map_y: float, map_offset: float, page: float, max_scroll: float, map_scale: float) -> float:
+	return clampf((map_y + map_offset) / map_scale - page / 2.0, 0.0, max_scroll)
 
 
 ## Rebuilds the bars on the next refresh pass, and redraws only if one moved by a pixel or more, or
@@ -317,6 +317,10 @@ func _draw() -> void:
 
 
 func _notification(what: int) -> void:
+	# Never leave the cursor captured; warping it back would pull it from another window.
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_EXIT_TREE \
+			or what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		_end_drag(false)
 	if what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree():
 		_palette = DialogicUtil.get_color_palette()
 		# The palette may have changed with no bar moving.
@@ -337,13 +341,20 @@ func _place_viewport() -> void:
 	_viewport_box.color = Color(1, 1, 1, VIEWPORT_ACTIVE_ALPHA if _hovered or _dragging else VIEWPORT_ALPHA)
 
 
+# A press jumps at once to the row under it. While the map scrolls, a drag past
+# DialogicTimelineArea.is_past_drag_threshold() then pans: the cursor hides and the content slides
+# under the box, 1 map pixel per mouse pixel; release puts the cursor back where it pressed. While
+# the map fits, a drag moves the box with the cursor.
 func _gui_input(event: InputEvent) -> void:
 	var button := event as InputEventMouseButton
 	if button != null:
 		if button.button_index == MOUSE_BUTTON_LEFT:
-			_dragging = button.pressed
-			if _dragging:
+			if button.pressed:
+				_dragging = true
+				_press_position = button.position
 				_scroll_to(button.position.y)
+			else:
+				_end_drag(true)
 			_place_viewport()
 			accept_event()
 		elif button.pressed and (button.button_index == MOUSE_BUTTON_WHEEL_UP or button.button_index == MOUSE_BUTTON_WHEEL_DOWN):
@@ -353,18 +364,49 @@ func _gui_input(event: InputEvent) -> void:
 			accept_event()
 		return
 	var motion := event as InputEventMouseMotion
-	if motion != null and _dragging:
+	if motion == null or not _dragging:
+		return
+	accept_event()
+	# A release this control never saw, such as one outside the window.
+	if not motion.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		_end_drag(true)
+		_place_viewport()
+	elif _panning:
+		_pan(motion.relative.y)
+	elif not is_scrolling():
 		_scroll_to(motion.position.y)
-		accept_event()
+	elif DialogicTimelineArea.is_past_drag_threshold(_press_position, motion.position):
+		_panning = true
+		_pan_scroll = _scroll_bar.value
+		_restore_mouse_mode = Input.mouse_mode
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_pan(motion.position.y - _press_position.y)
 
 
 func _scroll_to(map_y: float) -> void:
-	_timeline_area.scroll_vertical = int(get_scroll_for_map_y(map_y, _scroll_bar.page, _get_max_scroll(),
-			_timeline_area.get_scroll_extent(), size.y, get_map_scale()))
+	_timeline_area.scroll_vertical = roundi(get_scroll_for_map_y(map_y, _get_map_offset(), _scroll_bar.page,
+			_get_max_scroll(), get_map_scale()))
+
+
+# _pan_scroll keeps the fraction scroll_vertical drops, so slow pans don't drift.
+func _pan(map_dy: float) -> void:
+	_pan_scroll = clampf(_pan_scroll + map_dy / get_map_scale(), 0.0, _get_max_scroll())
+	_timeline_area.scroll_vertical = roundi(_pan_scroll)
+
+
+# Ends a press; a pan gives back the cursor, at the press when warp is set.
+func _end_drag(warp: bool) -> void:
+	_dragging = false
+	if not _panning:
+		return
+	_panning = false
+	Input.mouse_mode = _restore_mouse_mode
+	if warp:
+		warp_mouse(_press_position)
 
 
 func _get_map_offset() -> float:
-	return get_map_offset(_scroll_bar.value, _get_max_scroll(), _timeline_area.get_scroll_extent(), size.y, get_map_scale())
+	return get_map_offset(_scroll_bar.value, _scroll_bar.page, _timeline_area.get_scroll_extent(), size.y, get_map_scale())
 
 
 # The extent comes from the row model, not the scroll bar, which only knows what is built.
