@@ -18,7 +18,8 @@ var editor_reference
 var mirror_of: DialogicTimelineRowModel.Row = null
 ## Injected by whoever creates the block, before it enters the tree; previews keep the defaults.
 var settings := DialogicVisualEditorSettings.new()
-## Injected by the visual editor; a line's room ends at its visible right edge. Null in previews.
+## Injected by the visual editor and the sticky rows; the view's right edge ends the row's lines
+## and header fields. Null in previews.
 var timeline_area: DialogicTimelineArea = null
 ## Injected by the visual editor, which lays out collapses and folds. Null in previews and sticky
 ## copies, which collapse and fold only themselves.
@@ -154,6 +155,8 @@ var _no_contained_events: Array[DialogicEvent] = []
 ################################################################################
 
 func _ready() -> void:
+	# _process() runs only while a flash fades (see _apply_row_background()).
+	set_process(false)
 	if get_parent() is SubViewport:
 		return
 
@@ -165,11 +168,21 @@ func _ready() -> void:
 	initialize_logic()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED and is_node_ready():
+		_space_header_fields()
+
+
 func initialize_ui() -> void:
 	var _scale := DialogicUtil.get_editor_scale()
 
 	%PanelContainer.self_modulate = get_theme_color("accent_color", "Editor")
 	_row_style = ROW_STYLE.duplicate()
+	# The edge is a blended border; pinned content margins keep it from moving the row's content.
+	for side: Side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+		_row_style.set_content_margin(side, ROW_STYLE.get_margin(side))
+	_row_style.border_blend = true
+	_row_style.set_border_width_all(roundi(EDGE_WIDTH * _scale))
 	%PanelContainer.add_theme_stylebox_override("panel", _row_style)
 	# The bar sits outside the row's panel; matching its right margin lines its chevron up with the rows'.
 	%GroupBar.add_theme_constant_override("margin_right", int(_row_style.get_margin(SIDE_RIGHT)))
@@ -203,8 +216,8 @@ func initialize_ui() -> void:
 	# Focus Mode
 	set_focus_mode(1) # Allowing this node to grab focus
 
-	# Separation on the header
-	%Header.add_theme_constant_override("custom_constants/separation", 5 * _scale)
+	_space_header_fields()
+	%Header.sort_children.connect(_fit_header_fields)
 
 	# Collapse Button: a block built for a row collapsed before it had one starts collapsed.
 	%CollapseButton.toggled.connect(_on_collapse_toggled)
@@ -252,6 +265,44 @@ var _hovered := false
 ## Opacity of a row shown only as context for a filter match, while not hovered or selected.
 const FILTER_CONTEXT_OPACITY := 0.4
 var _filter_context := false
+## Background opacity a flashed row starts at (see flash_rows()), fading to its state's.
+const FLASH_ALPHA := 0.7
+## Seconds a flash takes to fade to the row's state.
+const FLASH_DURATION := 0.6
+## Width of the soft edge a hovered or selected row's background gets, in unscaled pixels.
+const EDGE_WIDTH := 12.0
+## The edge's opacity at the rim, times the background's; it blends into the background inward.
+const EDGE_ALPHA_SCALE := 1.6
+# The background opacity of the row's state, which a flash fades to.
+var _state_highlight := 0.0
+
+
+## Flashes the rows' backgrounds: rows just added or brought back, or the one a jump landed on. A
+## block built for one during the fade continues it; sticky copies, without a row, never flash.
+static func flash_rows(rows: Array[DialogicTimelineRowModel.Row]) -> void:
+	var flash := DialogicTimelineRowModel.Flash.new()
+	for row in rows:
+		row.flash = flash
+		var block := row.entry as DialogicEventBlock
+		if block:
+			block._apply_row_background()
+
+
+# How much of the flash is left, from 1 at its start to 0 once over: quadratic ease-out, so it
+# drops fast and settles gently.
+func _get_flash() -> float:
+	if row == null or row.flash == null:
+		return 0.0
+	var progress := (Time.get_ticks_msec() - row.flash.started_msec) / (FLASH_DURATION * 1000.0)
+	return pow(1.0 - progress, 2.0) if progress < 1.0 else 0.0
+
+
+# Runs only while a flash fades. Its clock restarts through the frame after the request, so the
+# work of an add (building blocks, settling rows) doesn't spend the fade before it shows.
+func _process(_delta: float) -> void:
+	if row.flash and Engine.get_process_frames() - row.flash.frame <= 1:
+		row.flash.started_msec = Time.get_ticks_msec()
+	_apply_row_background()
 
 
 func visual_select() -> void:
@@ -294,9 +345,19 @@ func _apply_row_state() -> void:
 	elif _hovered:
 		highlight = settings.row_highlight_hover
 		content = settings.row_content_hover
-	# Every state is a tint of the event's own color, so a row reads as its event.
-	_row_style.bg_color = Color(resource.event_color, highlight)
+	_state_highlight = highlight
+	_apply_row_background()
 	%VBox.modulate.a = content
+
+
+# Every state is a tint of the event's own color, so a row reads as its event. A hovered or
+# selected row's edge is a touch more opaque; a flash fades the whole box from FLASH_ALPHA.
+func _apply_row_background() -> void:
+	var edge := _state_highlight * EDGE_ALPHA_SCALE if selected or _hovered else _state_highlight
+	var flash := _get_flash()
+	_row_style.bg_color = Color(resource.event_color, lerpf(_state_highlight, FLASH_ALPHA, flash))
+	_row_style.border_color = Color(resource.event_color, lerpf(edge, FLASH_ALPHA, flash))
+	set_process(flash > 0.0)
 
 
 ## The icon on a block of the event's color, or, without icon backgrounds, the icon in that color.
@@ -335,6 +396,7 @@ func _apply_settings() -> void:
 
 
 func _layout_lines() -> void:
+	_fit_header_fields()
 	if _inline_slot:
 		_update_inline_text()
 	if _body_text_holder:
@@ -749,6 +811,9 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			_header_dialogue_field = editor_node
 		if placed == _body_text_holder:
 			_body_text_holder.resized.connect(_layout_body_text)
+			# A hugging body line ends where the header's slot does, which a header sort can move.
+			if _inline_slot:
+				_inline_slot.item_rect_changed.connect(_layout_body_text)
 			editor_node.text_changed.connect(_layout_body_text)
 			editor_node.minimum_size_changed.connect(_layout_body_text)
 
@@ -974,9 +1039,10 @@ func _apply_field_style() -> void:
 			node.remove_theme_font_override("font")
 
 
-## Whether this block's dialogue hugs the right edge of its row, per the setting for its kind.
+## Whether this block's dialogue hugs the right edge of its row, per the setting for its kind. A
+## sticky copy's never does: its text follows the pill or indent, and its line preview takes the room.
 func _hugs_right() -> bool:
-	return DialogicRowMetrics.hugs_right(resource, settings)
+	return mirror_of == null and DialogicRowMetrics.hugs_right(resource, settings)
 
 
 ## A header dialogue field (a choice's text) takes the header's free room and sits at its right
@@ -1271,7 +1337,8 @@ func _create_inline_text(p: Dictionary) -> void:
 
 ## Moves the line between header and body to match the room it has, then syncs both views.
 func _update_inline_text() -> void:
-	if not _inline_slot.is_inside_tree() or _get_header_room() <= 0.0:
+	# Not sorted yet: a header with no width has no room to decide by.
+	if not _inline_slot.is_inside_tree() or %Header.size.x <= 0.0:
 		return
 	var text := _get_inline_value()
 	var fits := DialogicRowMetrics.decide_inline(_may_inline(text), text_inline, _get_inline_width(text),
@@ -1307,9 +1374,10 @@ func _get_header_room() -> float:
 	return maxf(_get_line_room(%Header) - _get_header_others(), 0.0)
 
 
-# Width the header's fields other than the slot need, separations included.
+# Width the header's parts other than the slot need, separations included, with the fields on one
+# line: from their own widths, not their capped minimum, so fields that wrap leave the line no room.
 func _get_header_others() -> float:
-	return %Header.get_combined_minimum_size().x - _inline_slot.get_combined_minimum_size().x
+	return _get_header_fields_others() + _get_header_fields_width()
 
 
 ## Sizes what the slot shows to its text, at most the room and the max width. Hugging the right,
@@ -1318,7 +1386,7 @@ func _get_header_others() -> float:
 func _layout_inline() -> void:
 	var hug := _hugs_right()
 	var room := minf(_get_header_room(), _get_line_max_width())
-	%HeaderContent.alignment = BoxContainer.ALIGNMENT_END if hug else BoxContainer.ALIGNMENT_BEGIN
+	%HeaderContent.alignment = FlowContainer.ALIGNMENT_END if hug else FlowContainer.ALIGNMENT_BEGIN
 	%HeaderContent.size_flags_horizontal = SIZE_EXPAND_FILL if hug else SIZE_FILL
 	_inline_slot.size_flags_horizontal = SIZE_SHRINK_END if hug else SIZE_EXPAND_FILL
 	_inline_slot.custom_minimum_size.y = _inline_edit.get_combined_minimum_size().y
@@ -1329,7 +1397,7 @@ func _layout_inline() -> void:
 	if not text_inline:
 		var body_field := _get_body_text_field()
 		if not collapsed and body_field:
-			width = body_field.size.x
+			width = minf(body_field.size.x, room)
 		else:
 			width = minf(_get_inline_width(_inline_preview.text), room)
 	var slot_width := width if hug else 0.0
@@ -1352,10 +1420,10 @@ func _layout_inline() -> void:
 func _layout_body_text() -> void:
 	var field := _get_body_text_field()
 	var hug := _hugs_right()
+	var style := DialogicRowMetrics.TextStyle.of_text_edit(field)
 	var room := _get_line_room(_body_text_holder)
 	if hug and _inline_slot:
-		room = minf(room, _get_header_room())
-	var style := DialogicRowMetrics.TextStyle.of_text_edit(field)
+		room = DialogicRowMetrics.get_hug_room(room, _get_header_room(), style.get_min_rise_room())
 	# Empty, it shows its placeholder whole.
 	var shown := field.text if not field.text.is_empty() else field.placeholder_text
 	var width := style.get_body_width(shown, minf(room, _get_line_max_width()))
@@ -1382,25 +1450,108 @@ func _layout_body_text() -> void:
 	var header_min: float = %Header.get_combined_minimum_size().y
 	var header_height: float = header_min + %VBox.get_theme_constant("separation")
 	var rises: bool = _inline_slot != null and not text_inline and field.is_visible_in_tree() \
-			and DialogicRowMetrics.decide_rise(hug, room, style.get_min_rise_room(), field.size.y, header_min)
+			and DialogicRowMetrics.decide_rise(hug, minf(room, _get_header_room()), style.get_min_rise_room(),
+					field.size.y, header_min)
 	%Body.add_theme_constant_override("margin_top", -int(header_height) if rises else 0)
 	if _inline_slot:
 		_layout_inline()
 
 
-## Width a line starting at holder's left may take: the holder's, cut at the timeline's visible
-## right edge, so a row too wide for the window (a long field elsewhere) can't push lines off it.
-## The edge also bounds a row its own hugging line widened, so holder's place comes from the row's
-## depth, not the last sort, which a new block, a new indent or a block given to another row hasn't
-## had yet.
+## Width a part starting at holder's left may take: the holder's, cut where it would end in a row
+## as wide as the view, so no part sized from it widens its row past the view. The cut also
+## bounds a row its own content widened, so holder's place comes from the row's depth, not the
+## last sort, which a new block, a new indent or a block given to another row hasn't had yet.
 func _get_line_room(holder: Control) -> float:
 	var room := holder.size.x
 	if timeline_area:
 		var depth: int = row.depth if row else current_indent_level
 		var indent := DialogicRowMetrics.get_indent_width(depth, is_group_starter())
 		var x: float = global_position.x + indent + holder.global_position.x - %PanelContainer.global_position.x
-		room = minf(room, timeline_area.get_room_to_edge(x))
+		# Whole pixels, as containers place them: a fraction past the edge would widen the row a pixel.
+		room = minf(room, floorf(timeline_area.get_room_to_edge(x) - _get_right_margin()))
 	return maxf(room, 0.0)
+
+
+# Width between the row's right edge and its panel's content, which every part ends before. From
+# the margins, not the last sort: a sort can leave the block narrower than the part it holds.
+func _get_right_margin() -> float:
+	return get_theme_constant("margin_right") + %PanelIndent.get_theme_constant("margin_right") \
+			+ _row_style.get_margin(SIDE_RIGHT)
+
+
+## Caps the header fields' width at their room, so fields too wide for the row wrap onto further
+## lines rather than widening it. Their room leaves the line's slot out: a line that doesn't fit
+## beside them moves to the body (see _update_inline_text()) before they wrap. Without a timeline
+## area (a preview) there is no view to fit, and they keep one line.
+func _fit_header_fields() -> void:
+	var width := _get_header_fields_width()
+	if timeline_area:
+		# Before the first sort the room is 0, which leaves the fields at their widest one's width.
+		width = maxf(minf(width, floorf(_get_line_room(%Header) - _get_header_fields_others())), 0.0)
+	if %HeaderContent.custom_minimum_size.x != width:
+		%HeaderContent.custom_minimum_size.x = width
+
+
+# Width the header's parts beside its fields need, the line's slot left out, separations included:
+# the slot always shows, so the header keeps its separation even while the slot is 0 wide.
+func _get_header_fields_others() -> float:
+	var others: float = %Header.get_combined_minimum_size().x - %HeaderContent.get_combined_minimum_size().x
+	if _inline_slot:
+		others -= _inline_slot.get_combined_minimum_size().x
+	return others
+
+
+# Spaces the header fields as a box row, so fields on one line sit where a box would put them.
+func _space_header_fields() -> void:
+	%HeaderContent.add_theme_constant_override("h_separation", get_theme_constant("separation", "HBoxContainer"))
+
+
+# The header's fields for DialogicRowMetrics: each shown one's size, in order, the offset of their
+# room from the row's width, and what else sets the header's height. Not while the header hides.
+func _sample_header_fields(sample: DialogicRowMetrics.Sample, indent: float) -> void:
+	if not %Header.is_visible_in_tree():
+		return
+	var fields: HFlowContainer = %HeaderContent
+	var shape := DialogicRowMetrics.HeaderFields.new()
+	var properties := {}
+	for info in field_list:
+		if info.node:
+			properties[info.node] = info.get("property", "")
+	var one_line := 0
+	for child in fields.get_children():
+		var control := child as Control
+		if control == null or not control.visible or control.top_level:
+			continue
+		var grown := DialogicRowMetrics.GrownField.of(control, properties.get(control, ""))
+		if grown:
+			shape.grown[shape.sizes.size()] = grown
+		shape.sizes.append(Vector2i(control.get_combined_minimum_size()))
+		shape.spanned.append(properties.has(control))
+		one_line = maxi(one_line, shape.sizes[-1].y)
+	shape.h_separation = fields.get_theme_constant("h_separation")
+	shape.v_separation = fields.get_theme_constant("v_separation")
+	shape.offset = size.x - indent - (%Header.size.x - _get_header_fields_others())
+	shape.left = fields.global_position.x - global_position.x - indent
+	for child in %Header.get_children():
+		var control := child as Control
+		if control and control != fields and control.visible:
+			shape.others_height = maxf(shape.others_height, control.get_combined_minimum_size().y)
+	sample.header_fields = shape
+	sample.header_extra = maxf(shape.others_height, fields.get_combined_minimum_size().y) \
+			- maxf(shape.others_height, one_line)
+
+
+## Width the header fields take on one line, as their HFlowContainer adds them: whole pixels each.
+func _get_header_fields_width() -> float:
+	var fields: HFlowContainer = %HeaderContent
+	var width := 0
+	var count := 0
+	for child in fields.get_children():
+		var control := child as Control
+		if control and control.visible and not control.top_level:
+			width += int(control.get_combined_minimum_size().x)
+			count += 1
+	return width + maxi(count - 1, 0) * fields.get_theme_constant("h_separation")
 
 
 ## Widest a line grows before it wraps, from DialogicVisualEditorSettings.dialogue_max_width.
@@ -1415,12 +1566,12 @@ func sample_metrics() -> DialogicRowMetrics.Sample:
 	sample.properties_open = %PropertiesPanel.visible
 	var indent := DialogicRowMetrics.get_indent_width(current_indent_level, is_group_starter())
 	sample.span = _sample_span(global_position.x + indent, global_position.x + size.x)
+	_sample_header_fields(sample, indent)
 	if _inline_slot == null:
 		return sample
 	var header_min: float = %Header.get_combined_minimum_size().y
 	# Offsets from the unclipped rooms: the visible edge clips them only in a row wider than the view.
 	sample.header_offset = size.x - indent - (%Header.size.x - _get_header_others())
-	sample.right_margin = get_global_rect().end.x - %Header.get_global_rect().end.x
 	sample.header_height = header_min
 	sample.rise = int(header_min + %VBox.get_theme_constant("separation"))
 	sample.inline_style = DialogicRowMetrics.TextStyle.of_line_edit(_inline_edit)
@@ -1626,6 +1777,7 @@ func release() -> void:
 		timeline_area.resized.disconnect(_layout_lines)
 	_hovered = false
 	_filter_context = false
+	set_process(false)
 
 
 ## Shows resource and row, given to a block put aside by release(), as a fresh build of them
@@ -1657,6 +1809,7 @@ func rebind(info: Array) -> void:
 	# Laid out for the last row: start from nothing, as a fresh block does. A header at its old width
 	# would decide inline-or-body against the last row's room before the first sort.
 	%Header.size = Vector2.ZERO
+	%HeaderContent.custom_minimum_size.x = 0.0
 	if _body_text_holder:
 		_body_text_holder.custom_minimum_size.y = 0.0
 		_body_text_holder.size = Vector2.ZERO

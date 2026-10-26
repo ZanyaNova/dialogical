@@ -30,7 +30,14 @@ const PALETTE_EXPANDED_DEFAULT_OFFSET := 150.0
 ## Space between the palette's edge and its event buttons, in unscaled pixels.
 const PALETTE_MARGIN := 8.0
 ## Gap between palette event buttons, across and down, and between sections, in unscaled pixels.
+## Sections sit PALETTE_SECTION_GAP further apart.
 const PALETTE_SEPARATION := 6.0
+## Extra gap above each palette section after the first, dividing them, in unscaled pixels.
+const PALETTE_SECTION_GAP := 18.0
+## Share of the palette's height the label section takes at most; past it, its list scrolls.
+const PALETTE_LABELS_MAX_SHARE := 0.25
+## The content list's first item, which jumps to the timeline's top.
+const TOP_ITEM := "~ Top"
 ## Whether the settings panel is open, per user.
 const SETTINGS_PANEL_OPEN_SETTING := "dialogic/editor/visual_settings_panel_open"
 ## Seconds the settings panel takes to slide in from the left or back out.
@@ -99,7 +106,8 @@ var _width_timer := Timer.new()
 const OVERSCAN := 1.0
 const KEEP_OVERSCAN := 1.5
 ## Time a frame spends building, in microseconds, past which the overscan's rows wait for the next
-## frame. The view's rows are built regardless, so none shows blank.
+## frame. The view's rows are built regardless, so none shows blank. A build can't be split, so after
+## the frame's first overscan build, one expected to end past the budget waits too.
 const BUILD_BUDGET_USEC := 8000
 ## Whether overscan rows are still waiting for a frame's budget; see _update_window().
 var overscan_pending := false
@@ -130,6 +138,9 @@ const POOL_SIZE := 80
 # A kind's blocks put aside: an event script's blocks, or the end markers of an opener script.
 class _Pool:
 	var entries: Array[DialogicTimelineEntry] = []
+	# How long the kind's last fresh build and last rebind took, in microseconds.
+	var build_usec := 0
+	var rebind_usec := 0
 var _block_pools: Dictionary[Script, _Pool] = {}
 var _end_pools: Dictionary[Script, _Pool] = {}
 # The row whose field last had focus, and the frame its focus was found released, or -1; see
@@ -262,6 +273,13 @@ func clear_timeline_nodes() -> void:
 	_settled_widths = -Vector2.ONE
 	_pins.clear()
 	_focus_row = null
+	# Rows held past this frame leave with the model: deferred calls would read their old offsets.
+	_list_palette_labels([])
+	_holds_label = false
+	_held_label = null
+	_filter_matches.clear()
+	_search_matches.clear()
+	_search_index = -1
 	# First, so the loop below doesn't free the parked blocks a second time.
 	_drop_pools()
 	for child in %Timeline.get_children():
@@ -300,9 +318,27 @@ func _ready() -> void:
 	_branch_end_scene = load("res://addons/dialogic/Editor/Events/BranchEnd.tscn")
 	%StickyHeaders.setup(self, %TimelineArea, event_node, settings)
 	var palette_margin := int(PALETTE_MARGIN * DialogicUtil.get_editor_scale())
-	for side: String in ["left", "top", "right", "bottom"]:
+	for side: String in ["top", "bottom"]:
 		%PaletteMargin.add_theme_constant_override("margin_" + side, palette_margin)
-	%EventContainer.add_theme_constant_override("separation", int(PALETTE_SEPARATION * DialogicUtil.get_editor_scale()))
+	# The strip %PaletteScroll reserves for its bar is split across both sides, so buttons center
+	# on the palette's width. The label section sits outside that scroll, so it takes the buttons'
+	# whole inset on both sides, and section titles align.
+	var half_bar := int(%PaletteScroll.get_v_scroll_bar().get_combined_minimum_size().x / 2.0)
+	%PaletteMargin.add_theme_constant_override("margin_left", palette_margin + half_bar)
+	%PaletteMargin.add_theme_constant_override("margin_right", maxi(palette_margin - half_bar, 0))
+	for side: String in ["left", "right"]:
+		%LabelMargin.add_theme_constant_override("margin_" + side, palette_margin + half_bar)
+	%EventContainer.add_theme_constant_override("separation",
+			int((PALETTE_SEPARATION + PALETTE_SECTION_GAP) * DialogicUtil.get_editor_scale()))
+	%LabelMargin.add_theme_constant_override("margin_top", int(PALETTE_SECTION_GAP * DialogicUtil.get_editor_scale()))
+	%LabelSection.add_theme_constant_override("separation", int(PALETTE_SEPARATION * DialogicUtil.get_editor_scale()))
+	%LabelList.item_clicked.connect(_on_label_list_item_clicked)
+	_label_popout = DialogicLabelListPopout.new()
+	_label_popout.setup(%LabelList, %LabelScroll)
+	# Last, so it draws over the timeline beside the palette.
+	add_child(_label_popout)
+	%LabelList.minimum_size_changed.connect(_fit_label_section)
+	%EventPalette.resized.connect(_fit_label_section)
 	%EventPalette.draw.connect(_draw_palette_background)
 	%TimelineArea.sticky_headers = %StickyHeaders
 	%TimelineArea.set_settings(settings)
@@ -324,6 +360,10 @@ func _ready() -> void:
 	_row_model.layout_changed.connect(_queue_window)
 	%TimelineArea.get_v_scroll_bar().value_changed.connect(_queue_window.unbind(1))
 	%TimelineArea.resized.connect(_queue_window)
+	%TimelineArea.get_v_scroll_bar().value_changed.connect(_queue_current_label.unbind(1))
+	%TimelineArea.resized.connect(_queue_current_label)
+	_row_model.layout_changed.connect(_queue_current_label)
+	%StickyHeaders.stack_changed.connect(_queue_current_label)
 
 	await find_parent('EditorView').ready
 	timeline_editor.editors_manager.sidebar.content_item_activated.connect(_on_content_item_clicked)
@@ -442,20 +482,49 @@ func _make_event_button(button_scene: PackedScene, event_resource: DialogicEvent
 #region CONTENT LIST
 ################################################################################
 
+# The sidebar's content list names its label; the first label of that name is jumped to.
 func _on_content_item_clicked(label:String) -> void:
-	if label == "~ Top":
-		_row_model.deselect_all()
-		if _row_model.rows:
-			select_row(_row_model.rows[0])
-		%TimelineArea.scroll_vertical = 0
+	if label == TOP_ITEM:
+		_jump_to_top()
 		return
-
 	for row in _row_model.rows:
 		if row.event is DialogicLabelEvent and row.event.name == label:
-			_row_model.deselect_all()
-			select_row(row)
-			scroll_to_piece(row.index)
+			jump_to_label_row(row)
 			return
+
+
+## Selects the label row and jumps to it (see DialogicTimelineArea.JUMP_FRACTION), out of any
+## collapsed branch or folded group around it. The palette highlights it until the view moves.
+func jump_to_label_row(row: DialogicTimelineRowModel.Row) -> void:
+	# A caller's row may have left the model since it was handed out.
+	if _row_model.get_row(row.event) != row:
+		return
+	_reveal_row(row)
+	_row_model.deselect_all()
+	select_row(row)
+	%TimelineArea.jump_to_row(row)
+	_hold_current_label(row)
+
+
+func _jump_to_top() -> void:
+	_row_model.deselect_all()
+	if _row_model.rows:
+		select_row(_row_model.rows[0])
+	%TimelineArea.scroll_vertical = 0
+	_hold_current_label(null)
+
+
+# The label rows %LabelList lists, in order: item i + 1 is _palette_label_rows[i], after TOP_ITEM.
+var _palette_label_rows: Array[DialogicTimelineRowModel.Row] = []
+var _label_popout: DialogicLabelListPopout
+# The %LabelList item _update_current_label() last highlighted, or -1.
+var _current_label_item := -1
+var _current_label_queued := false
+# The label a jump landed on (null for TOP_ITEM), highlighted while it sits where the jump left it
+# in the view, _held_label_view_y below the view's top; see _hold_current_label().
+var _holds_label := false
+var _held_label: DialogicTimelineRowModel.Row
+var _held_label_view_y := 0.0
 
 
 func update_content_list() -> void:
@@ -464,15 +533,135 @@ func update_content_list() -> void:
 
 	var channels: PackedStringArray = []
 	var labels: PackedStringArray = []
+	var label_rows: Array[DialogicTimelineRowModel.Row] = []
 
 	for row in _row_model.rows:
 		if row.event is DialogicLabelEvent:
 			labels.append(row.event.name)
+			label_rows.append(row)
 		if row.event is DialogicAudioEvent and not row.event.channel_name in channels:
 			channels.append(row.event.channel_name)
 
 	timeline_editor.update_label_cache(labels)
 	timeline_editor.update_audio_channel_cache(channels)
+	_list_palette_labels(label_rows)
+
+
+## Lists the named label rows in the palette's label section, after TOP_ITEM, as the sidebar's
+## content list does. The section hides while there are none.
+func _list_palette_labels(label_rows: Array[DialogicTimelineRowModel.Row]) -> void:
+	%LabelList.clear()
+	# No tooltips: _label_popout shows the names the collapsed palette elides.
+	%LabelList.set_item_tooltip_enabled(%LabelList.add_item(TOP_ITEM), false)
+	_palette_label_rows.clear()
+	for row in label_rows:
+		var label: String = row.event.name
+		if label.is_empty():
+			continue
+		%LabelList.set_item_tooltip_enabled(%LabelList.add_item(label), false)
+		_palette_label_rows.append(row)
+	%LabelMargin.visible = %LabelList.item_count > 1
+	%LabelList.force_update_list_size()
+	_current_label_item = -1
+	_queue_current_label()
+
+
+func _on_label_list_item_clicked(index: int, _at_position: Vector2, mouse_button_index: int) -> void:
+	if mouse_button_index == MOUSE_BUTTON_LEFT:
+		if index == 0:
+			_jump_to_top()
+		else:
+			jump_to_label_row(_palette_label_rows[index - 1])
+		# The click selected its item; the highlight goes back to the label landed in.
+		_current_label_item = -1
+		_update_current_label()
+
+
+# A jump clamped at either end of the scroll leaves its label off the line _update_current_label()
+# measures at, where the label before it, or the first label, would read as current. The jump's
+# label stays current instead until the view moves off it; null holds TOP_ITEM.
+func _hold_current_label(row: DialogicTimelineRowModel.Row) -> void:
+	_holds_label = true
+	_held_label = row
+	_held_label_view_y = _get_view_y(row)
+	_queue_current_label()
+
+
+# row's top below the view's top, or the content's top for null.
+func _get_view_y(row: DialogicTimelineRowModel.Row) -> float:
+	return (_row_model.get_offset(row) if row else 0.0) - %TimelineArea.scroll_vertical
+
+
+# Deferred: an edit moves rows before update_content_list() lists them again, and the list's
+# scroll takes its new height on the next sort.
+func _queue_current_label() -> void:
+	if not _current_label_queued:
+		_current_label_queued = true
+		_update_current_label.call_deferred()
+
+
+## Highlights the label of the section being read and centers it in %LabelScroll: the last label
+## row at or above the line a jump puts its row on (see DialogicTimelineArea.JUMP_FRACTION), so a
+## jump lands in the label it names, or TOP_ITEM above the first; a jump's label while it holds
+## (see _hold_current_label()). Bisects the rows' offsets, so a scroll frame stays cheap, and
+## touches the list only when the label changes.
+func _update_current_label() -> void:
+	_current_label_queued = false
+	if not %LabelMargin.visible:
+		return
+	var low := _get_held_label_item()
+	if low < 0:
+		low = _get_label_item_at_line()
+	if low == _current_label_item:
+		return
+	_current_label_item = low
+	%LabelList.select(low)
+	var item_center: float = %LabelList.get_item_rect(low).get_center().y
+	%LabelScroll.scroll_vertical = roundi(item_center - %LabelScroll.size.y / 2.0)
+
+
+# The held label's item, or -1 once the view moved off it (rows kept in place by
+# DialogicTimelineArea.anchor_row() stay within a pixel) or its row is no longer listed.
+func _get_held_label_item() -> int:
+	if not _holds_label:
+		return -1
+	var item := _palette_label_rows.find(_held_label) + 1 if _held_label else 0
+	# An unlisted row finds item 0, which only TOP_ITEM's null holds.
+	if (item > 0 or _held_label == null) and absf(_get_view_y(_held_label) - _held_label_view_y) < 1.0:
+		return item
+	_holds_label = false
+	return -1
+
+
+# The item of the last label row at or above the line a jump puts its row on; TOP_ITEM is item 0.
+func _get_label_item_at_line() -> int:
+	var area: DialogicTimelineArea = %TimelineArea
+	var stack: float = %StickyHeaders.get_stack_height()
+	# In row offsets; a jump rounds its row's top to the pixel.
+	var line := area.scroll_vertical - area.get_content_top() + stack \
+			+ DialogicTimelineArea.JUMP_FRACTION * (area.size.y - stack) + 1.0
+	var low := 0
+	var high := _palette_label_rows.size()
+	while low < high:
+		@warning_ignore("integer_division")
+		var middle := (low + high) / 2
+		if _row_model.get_offset(_palette_label_rows[middle]) <= line:
+			low = middle + 1
+		else:
+			high = middle
+	return low
+
+
+## Sizes the label list to its items, keeping the whole section within PALETTE_LABELS_MAX_SHARE of
+## the palette's height but at least one item tall; %PaletteScroll takes the rest.
+func _fit_label_section() -> void:
+	var list_height: float = %LabelList.get_combined_minimum_size().y
+	var chrome: float = %LabelMargin.get_theme_constant("margin_top")
+	if %LabelHeader.visible:
+		chrome += %LabelHeader.get_combined_minimum_size().y + %LabelSection.get_theme_constant("separation")
+	var one_item := list_height / maxi(%LabelList.item_count, 1)
+	var cap := maxf(%EventPalette.size.y * PALETTE_LABELS_MAX_SHARE - chrome, one_item)
+	%LabelScroll.custom_minimum_size.y = minf(list_height, cap)
 
 
 #endregion
@@ -620,7 +809,9 @@ func _insert_event(event_resource: DialogicEvent, with_end: bool, at_index: int,
 	if at_index == -1:
 		var selection := _row_model.get_selected()
 		at_index = selection[0].index + 1 if selection else _row_model.rows.size()
-	var row: DialogicTimelineRowModel.Row = _row_model.insert_events(at_index, [event_resource], with_end)[0]
+	var added := _row_model.insert_events(at_index, [event_resource], with_end)
+	DialogicEventBlock.flash_rows(added)
+	var row := added[0]
 	_sync_entries()
 	if auto_select:
 		# The writer sees and edits it next, wherever it went.
@@ -648,6 +839,7 @@ func _sync_entries() -> void:
 # or gives it one of its kind put aside by _free_entry(). _place_entries() moves it to its place
 # among the built rows.
 func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
+	var started := Time.get_ticks_usec()
 	var event_resource := row.event
 	if not row.is_end() and event_resource['event_node_ready'] == false:
 		if event_resource['event_node_as_text'] != "":
@@ -689,7 +881,21 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 		_draw_selection(row)
 	# A reused block may keep its size, so no resize reports it; its row is measured anyway.
 	_queue_settle(entry)
+	var pool := _get_pool(row)
+	if pool and reused:
+		pool.rebind_usec = Time.get_ticks_usec() - started
+	elif pool:
+		pool.build_usec = Time.get_ticks_usec() - started
 	return entry
+
+
+# What building row's block is expected to cost, in microseconds: its kind's last rebind if one is
+# parked, else its last fresh build; 0 for a kind not built yet.
+func _get_build_cost(row: DialogicTimelineRowModel.Row) -> int:
+	var pool := _get_pool(row)
+	if pool == null:
+		return 0
+	return pool.rebind_usec if pool.entries and not row.event.created_by_button else pool.build_usec
 
 
 # A new entry for row's kind, wired to this editor for as long as it lives, whichever row it shows.
@@ -874,7 +1080,8 @@ func _update_window(with_overscan := false) -> void:
 		return _get_view_distance(a, top, view) < _get_view_distance(b, top, view))
 	var waiting := overscan.size()
 	for row in overscan:
-		if not with_overscan or Time.get_ticks_usec() >= _budget_end_usec:
+		var cost := _get_build_cost(row) if waiting < overscan.size() else 0
+		if not with_overscan or Time.get_ticks_usec() + cost >= _budget_end_usec:
 			break
 		_build_entry(row)
 		waiting -= 1
@@ -1071,6 +1278,8 @@ func add_events_indexed(indexed_events:Dictionary) -> void:
 		# An end marker's suffix names its branch; the model pairs by position, which matches it.
 		events_by_index[event_idx] = event_resource
 	var rows := _row_model.insert_events_at(events_by_index)
+	# A paste, a duplicate, or rows an undo or redo brings back.
+	DialogicEventBlock.flash_rows(rows)
 
 	_sync_entries()
 	_row_model.select(rows)
@@ -1473,15 +1682,16 @@ func offset_rows_by_index(rows: Array[DialogicTimelineRowModel.Row], offset: int
 #region VISIBILITY/VISUALS
 ################################################################################
 
-## Scrolls the row at piece_index (or the last row past the end) to the top of the view, unless
-## its top is already in view. Waits a frame, for the layout of an edit made just before.
+## Jumps to the row at piece_index (or the last row past the end), unless it already shows (see
+## DialogicTimelineArea.shows_row()).
+## Waits a frame, for the layout of an edit made just before.
 func scroll_to_piece(piece_index:int) -> void:
 	await get_tree().process_frame
 	if _row_model.rows.is_empty():
 		return
-	var height := _row_model.get_offset(_row_model.rows[mini(piece_index, _row_model.rows.size() - 1)])
-	if height < %TimelineArea.scroll_vertical or height > %TimelineArea.scroll_vertical+%TimelineArea.size.y:
-		%TimelineArea.scroll_vertical = int(height)
+	var row := _row_model.rows[mini(piece_index, _row_model.rows.size() - 1)]
+	if not %TimelineArea.shows_row(row):
+		%TimelineArea.jump_to_row(row)
 
 
 func _on_entry_resized(entry: DialogicTimelineEntry) -> void:
@@ -1513,8 +1723,8 @@ func predict_row_heights(only: Array[DialogicTimelineRowModel.Row] = []) -> void
 	_row_model.predict_heights(row_metrics, widths.x, widths.y, settings, timeline_editor.current_resource, only)
 
 
-## The width rows lay out in, and how much of it shows: cut at the area's visible right edge, as at
-## no horizontal scroll.
+## The width rows lay out in, and how much of it shows: cut at the view's right edge (see
+## DialogicTimelineArea.get_room_to_edge()).
 func get_row_widths() -> Vector2:
 	var width: float = %Timeline.size.x
 	return Vector2(width, minf(width, %TimelineArea.get_room_to_edge(%Timeline.global_position.x)))
@@ -1545,13 +1755,13 @@ func _on_width_held() -> void:
 	_queue_settle()
 
 
-# Whether rows laid out at widths a lay out differently at b. The timeline's width follows its widest
-# row, so it changes as rows are built and freed, but a line's room is cut at the visible edge:
-# past it by a row's right margin, the width no longer reaches any line (see
-# DialogicRowMetrics.predict()). Wrapping non-line fields (a Choice's multiline cues) wrap at the
-# full row width and are measured, not predicted per width.
+# Whether rows laid out at widths a lay out differently at b. The timeline is as wide as the view
+# and a row whose minimum passes it is wider alone, but every part's room is cut at the visible
+# edge, so past it the width reaches none (see DialogicRowMetrics.predict()). Wrapping non-line
+# fields (a Choice's multiline cues) wrap at the full row width and are measured, not predicted per
+# width.
 func _moves_layout(a: Vector2, b: Vector2) -> bool:
-	return a.y != b.y or a.x != b.x and minf(a.x, b.x) < b.y + row_metrics.get_max_right_margin()
+	return a.y != b.y or a.x != b.x and minf(a.x, b.x) < b.y
 
 
 # Settles entry's row, if any, on the next _process(): after the deferred sorts that follow a
@@ -1639,6 +1849,7 @@ func _settle_rows() -> void:
 ## entries whose row changed are touched.
 func indent_events() -> void:
 	_row_model.rebuild()
+	%StickyHeaders.forget_preview_lines()
 	_save_fold_state()
 	_refit_after_structural_change()
 	_apply_filter()
@@ -1951,13 +2162,14 @@ func _draw_palette_background() -> void:
 	%EventPalette.draw_style_box(background, Rect2(Vector2.ZERO, %EventPalette.size))
 
 
-## Collapsed, each event is its icon on a block of its color, named by its tooltip, evenly spaced
-## across sections. Expanded adds names and section titles.
+## Collapsed, each event is its icon on a block of its color, named by its tooltip, with sections
+## parted by PALETTE_SECTION_GAP. Expanded adds names and section titles.
 func _apply_palette_collapsed() -> void:
 	%PaletteToggle.icon = get_theme_icon("Forward" if palette_collapsed else "Back", "EditorIcons")
 	%PaletteToggle.tooltip_text = "Show event names" if palette_collapsed else "Hide event names"
 	%View.split_offset = DialogicUtil.get_editor_setting(_get_palette_offset_setting(),
 			0.0 if palette_collapsed else PALETTE_EXPANDED_DEFAULT_OFFSET * DialogicUtil.get_editor_scale())
+	%LabelHeader.visible = not palette_collapsed
 	for section in %EventContainer.get_children():
 		for con in section.get_children():
 			if con.get_child_count() == 0:
@@ -1967,6 +2179,7 @@ func _apply_palette_collapsed() -> void:
 			elif con.get_child(0) is Button:
 				for button in con.get_children():
 					button.toggle_name(not palette_collapsed)
+	_fit_label_section()
 
 #endregion
 
@@ -2071,6 +2284,7 @@ func _input(event:InputEvent) -> void:
 				if prev != selection[0]:
 					_row_model.deselect_all()
 					select_row(prev)
+					%TimelineArea.scroll_to_row(prev)
 				get_viewport().set_input_as_handled()
 
 		"Down": #select next
@@ -2080,6 +2294,7 @@ func _input(event:InputEvent) -> void:
 				if next != selection[0]:
 					_row_model.deselect_all()
 					select_row(next)
+					%TimelineArea.scroll_to_row(next)
 				get_viewport().set_input_as_handled()
 
 		"Delete":
@@ -2250,7 +2465,7 @@ func select_next_filter_match(backwards: bool) -> void:
 		_filter_match_index = wrapi(_filter_match_index + (-1 if backwards else 1), 0, _filter_matches.size())
 	var row := _filter_matches[_filter_match_index]
 	select_row(row, false)
-	%TimelineArea.ensure_row_visible(row)
+	%TimelineArea.scroll_to_row(row)
 
 
 ## Called by indent_events() before it applies the rows: sets each row's filter state and
@@ -2422,6 +2637,7 @@ func _refit_chips() -> void:
 		var block := _row_model.rows[index].entry as DialogicEventBlock
 		if block:
 			block.refit_chips()
+	%StickyHeaders.forget_preview_lines()
 	_chip_refit_from = -1
 
 
@@ -2690,13 +2906,14 @@ func search_navigate(navigate_up := false) -> void:
 		index = wrapi(index + (-1 if navigate_up else 1), 0, count)
 
 
-# Reveals found's row out of collapsed branches and folded groups, selects it and scrolls it into
-# view, then opens its text field and selects the match there.
+# Reveals found's row out of collapsed branches and folded groups, selects it and jumps to it unless
+# it shows (see DialogicTimelineArea.shows_row()), then opens its text field and selects the match.
 func _select_search_match(found: SearchMatch) -> void:
 	_reveal_row(found.row)
 	if not found.row.selected:
 		select_row(found.row, false)
-	%TimelineArea.ensure_row_visible(found.row)
+	if not %TimelineArea.shows_row(found.row):
+		%TimelineArea.jump_to_row(found.row)
 	var block := ensure_entry(found.row) as DialogicEventBlock
 	# A block built collapsed may not have built its body yet.
 	if block.get_field_node("text") == null:

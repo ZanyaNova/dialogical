@@ -22,6 +22,10 @@ var group_mode: GroupMode = GroupMode.TYPE
 
 var custom_right_click_options := {}
 
+## Whether %ContentListSection may show; the visual timeline editor lists labels in its palette
+## instead. Set through set_content_list_enabled().
+var content_list_enabled := true
+
 
 
 func _ready() -> void:
@@ -504,8 +508,13 @@ func _on_search_text_submitted(_new_text: String) -> void:
 
 #region CONTENT LIST
 
+func set_content_list_enabled(enabled: bool) -> void:
+	content_list_enabled = enabled
+	update_content_list()
+
+
 func update_content_list() -> void:
-	if not editors_manager.get_current_editor():
+	if not content_list_enabled or not editors_manager.get_current_editor():
 		%ContentListSection.hide()
 		return
 

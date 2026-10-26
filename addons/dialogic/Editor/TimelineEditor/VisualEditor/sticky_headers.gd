@@ -1,6 +1,6 @@
 @tool
 class_name DialogicStickyHeaders
-extends VBoxContainer
+extends DialogicTimelineRows
 
 ## Context rows pinned over the top of the visual timeline: one row per branch the topmost
 ## visible event sits inside. A grouped branch (a Choice) shows its group's pill and its own
@@ -12,8 +12,11 @@ extends VBoxContainer
 ## Most rows shown; the innermost context is kept.
 const MAX_ROWS := 4
 ## A row leaving the context is hidden and kept for this many row-set changes, so scrolling back
-## shows it again without rebuilding its copies, which costs tens of milliseconds.
+## shows it again without building or rebinding its copies.
 const CACHE_CHANGES := 16
+## A row evicted from the cache is parked hidden, up to this many per kind, and given to the next
+## new row of its kind: rebinding its copies costs a fraction of building them.
+const POOL_SIZE := 8
 ## Height of the shadow fading out below the rows, in unscaled pixels.
 const SHADOW_HEIGHT := 8.0
 ## Shadow opacity where it meets the rows; it fades to 0 at the bottom.
@@ -27,6 +30,9 @@ const PREVIEW_OPACITY := 0.4
 ## Gap between a row's header and its preview, and after the preview, in unscaled pixels.
 const PREVIEW_MARGIN := 12.0
 const PREVIEW_SEPARATOR := "  ·  "
+
+## refresh() showed other rows or changed the stack's height.
+signal stack_changed
 
 ## One sticky row. A branch row shows branch's header, after its group's pill when it is a
 ## grouped event. A group row shows only the pill of starter's group, for when the run's own
@@ -60,8 +66,20 @@ var _rows: Array[Row] = []
 var _branch_rows: Dictionary[DialogicTimelineRowModel.Row, Row] = {}
 var _group_rows: Dictionary[DialogicTimelineRowModel.Row, Row] = {}
 var _change_count := 0
+# Evicted rows put aside for new rows of their kind; see POOL_SIZE.
+class _Pool:
+	var rows: Array[Row] = []
+# Keyed by _get_kind().
+var _pools: Dictionary[Array, _Pool] = {}
+# A spoken line's preview, kept while its raw line holds; see forget_preview_lines().
+class _PreviewLine:
+	var raw := ""
+	var shown := ""
+var _preview_lines: Dictionary[DialogicEvent, _PreviewLine] = {}
 # The stack height the background was last queued at; see refresh().
 var _drawn_stack_height := 0.0
+# Whether fit_to_scroll() changed the shown rows since refresh() last drew them.
+var _fitted_unshown := false
 var _drop_line: ColorRect
 # A left press on a row part that is still a click: no drag yet, not released.
 var _press_armed := false
@@ -100,7 +118,8 @@ func refresh() -> void:
 	# The rows cover what is under them, so the context is that of the first row below them.
 	# One retry settles it: the new rows' height decides which row that is.
 	var top_row: DialogicTimelineRowModel.Row = null
-	var changed := false
+	var changed := _fitted_unshown
+	_fitted_unshown = false
 	for _pass in 2:
 		var stack_bottom := get_stack_height()
 		top_row = _get_top_row(stack_bottom)
@@ -115,6 +134,7 @@ func refresh() -> void:
 	if changed or stack_height != _drawn_stack_height:
 		_drawn_stack_height = stack_height
 		queue_redraw()
+		stack_changed.emit()
 
 
 ## Scrolling fires before the scroll area moves its content, so measuring then reads stale
@@ -134,8 +154,29 @@ func clear_rows() -> void:
 		for row: Row in rows_by_key.values():
 			row.container.queue_free()
 		rows_by_key.clear()
+	_drop_pools()
+	forget_preview_lines()
 	_rows = []
 	queue_redraw()
+
+
+## Chip labels read the rows around their line, so a structural change or a chip refit outdates
+## every kept preview line. An edit to a line's own text or speaker is caught by its raw line.
+func forget_preview_lines() -> void:
+	_preview_lines.clear()
+
+
+func _notification(what: int) -> void:
+	# Copies theme and colour themselves only when built, so parked ones would keep the old theme.
+	if what == NOTIFICATION_THEME_CHANGED:
+		_drop_pools()
+
+
+func _drop_pools() -> void:
+	for pool: _Pool in _pools.values():
+		for row in pool.rows:
+			row.container.queue_free()
+	_pools.clear()
 
 
 ## From minimum sizes: rows added this frame aren't laid out until the container sorts.
@@ -198,18 +239,20 @@ func show_drop_line(global_y: float) -> void:
 	_drop_line.show()
 
 
-## Scrolls so row is the first thing under the sticky rows, as if its sticky row slid back into
-## the timeline. Used for a drag that dwells on a sticky row and after collapsing or folding from one.
-func reveal(row: DialogicTimelineRowModel.Row) -> void:
-	# Each scroll changes which rows show, and so their height; settle in a few rounds.
-	# The rows reposition on the next frame, so measure after it.
-	for _round in 3:
-		var height := get_stack_height()
-		_timeline_area.scroll_vertical += int(_timeline_area.get_row_top(row) - height)
-		await get_tree().process_frame
-		refresh()
-		if is_equal_approx(height, get_stack_height()):
-			return
+## Shows the rows the view would have scrolled shift past where it is laid out, settled as
+## refresh() settles them, and returns their height. Unchanged while a row is being edited. The
+## queued refresh() then draws them, as a scroll that is clamped or doesn't happen queues none.
+func fit_to_scroll(shift: float) -> float:
+	if _has_focused_row():
+		return get_stack_height()
+	for _pass in 2:
+		var stack_bottom := get_stack_height()
+		if _apply(_get_context(_get_top_row(stack_bottom + shift), stack_bottom + shift)):
+			_fitted_unshown = true
+		if is_equal_approx(stack_bottom, get_stack_height()):
+			break
+	_queue_refresh()
+	return get_stack_height()
 
 
 func _draw() -> void:
@@ -286,10 +329,12 @@ func _apply(wanted: Array[Row]) -> bool:
 		var row: Row = rows_by_key.get(key)
 		# A branch regrouped since its row was built needs a different row.
 		if row != null and row.starter != want.starter:
-			row.container.queue_free()
+			_park_row(row)
 			row = null
 		if row == null:
-			row = _create_row(want.branch, want.starter)
+			row = _take_pooled(want.branch, want.starter)
+			if row == null:
+				row = _create_row(want.branch, want.starter)
 			rows_by_key[key] = row
 		elif not row.container.visible:
 			_sync_cached_row(row)
@@ -313,7 +358,7 @@ func _apply(wanted: Array[Row]) -> bool:
 	return true
 
 
-## Frees cached rows unused for CACHE_CHANGES row-set changes, or whose timeline row was deleted.
+## Parks (see _park_row()) cached rows unused for CACHE_CHANGES row-set changes, or whose timeline row was deleted.
 func _evict_cached_rows() -> void:
 	for rows_by_key: Dictionary[DialogicTimelineRowModel.Row, Row] in [_branch_rows, _group_rows]:
 		for key: DialogicTimelineRowModel.Row in rows_by_key.keys():
@@ -323,7 +368,7 @@ func _evict_cached_rows() -> void:
 			var deleted := row.header_copy != null and _is_removed(row.branch) \
 					or row.bar_copy != null and _is_removed(row.starter)
 			if deleted or _change_count - row.last_used > CACHE_CHANGES:
-				row.container.queue_free()
+				_park_row(row)
 				rows_by_key.erase(key)
 
 
@@ -342,6 +387,59 @@ func _sync_cached_row(row: Row) -> void:
 		row.header_copy.show_as_mirror(false)
 		if row.starter:
 			row.header_copy.set_indent(0)
+
+
+# The event scripts of a row's group pill and header: rows of one kind have the same copies.
+static func _get_kind(branch: DialogicTimelineRowModel.Row, starter: DialogicTimelineRowModel.Row) -> Array:
+	return [starter.event.get_script() if starter else null, branch.event.get_script() if branch else null]
+
+
+# Puts a row out of use aside, hidden, for _take_pooled(), or frees it when its pool is full.
+func _park_row(row: Row) -> void:
+	var kind := _get_kind(row.branch, row.starter)
+	if not _pools.has(kind):
+		_pools[kind] = _Pool.new()
+	var pool := _pools[kind]
+	if pool.rows.size() >= POOL_SIZE:
+		row.container.queue_free()
+		return
+	row.container.hide()
+	# An edit to its events before it is reused mustn't reach it.
+	for copy: DialogicEventBlock in [row.bar_copy, row.header_copy]:
+		if copy:
+			copy.release()
+	pool.rows.append(row)
+
+
+# A row put aside by _park_row(), rebound to branch and starter, or null.
+func _take_pooled(branch: DialogicTimelineRowModel.Row, starter: DialogicTimelineRowModel.Row) -> Row:
+	var pool: _Pool = _pools.get(_get_kind(branch, starter))
+	if pool == null or pool.rows.is_empty():
+		return null
+	var bar_info: Array = starter.event.get_event_editor_info() if starter else []
+	var header_info: Array = branch.event.get_event_editor_info() if branch else []
+	var row: Row = pool.rows.back()
+	if row.bar_copy and not row.bar_copy.matches_editor_info(bar_info) \
+			or row.header_copy and not row.header_copy.matches_editor_info(header_info):
+		# The info changed shape (a setting did); none of these rows fit any more.
+		for stale in pool.rows:
+			stale.container.queue_free()
+		pool.rows.clear()
+		return null
+	pool.rows.pop_back()
+	# Shown first, like the view's pooled blocks: rebind() lays out only what is visible in the tree.
+	row.container.show()
+	row.branch = branch
+	row.starter = starter
+	if row.bar_copy:
+		_rebind_copy(row.bar_copy, starter, bar_info, true)
+	if row.header_copy:
+		_rebind_copy(row.header_copy, branch, header_info, false)
+		if starter:
+			row.header_copy.set_indent(0)
+		row.preview_text = ""
+		row.preview.queue_redraw()
+	return row
 
 
 func _create_row(branch: DialogicTimelineRowModel.Row, starter: DialogicTimelineRowModel.Row) -> Row:
@@ -391,11 +489,23 @@ func _update_previews(top: DialogicTimelineRowModel.Row) -> void:
 		for index in range(row.branch.index + 1, limit):
 			var line_row := timeline_rows[index]
 			if line_row.parent == row.branch and line_row.event is DialogicTextEvent:
-				lines.append(row.header_copy.get_display_text(get_spoken_line(line_row.event), line_row.event))
+				lines.append(_get_preview_line(row.header_copy, line_row.event))
 		var text := PREVIEW_SEPARATOR.join(lines)
 		if text != row.preview_text:
 			row.preview_text = text
 			row.preview.queue_redraw()
+
+
+# text_event's spoken line as copy shows it, chips as their labels.
+func _get_preview_line(copy: DialogicEventBlock, text_event: DialogicTextEvent) -> String:
+	var raw := get_spoken_line(text_event)
+	var line: _PreviewLine = _preview_lines.get(text_event)
+	if line == null or line.raw != raw:
+		line = _PreviewLine.new()
+		line.raw = raw
+		line.shown = copy.get_display_text(raw, text_event)
+		_preview_lines[text_event] = line
+	return line.shown
 
 
 ## "Speaker: line" on one line, or just the line when no one speaks it.
@@ -448,13 +558,25 @@ func _create_copy(row: Row, real: DialogicTimelineRowModel.Row, group_bar_only: 
 	copy.resource = real.event
 	copy.mirror_of = real
 	copy.settings = _settings
+	# Its header wraps at the view's edge, as the row's does.
+	copy.timeline_area = _timeline_area
 	copy.chip_context_source = _editor.get_chip_context
 	row.container.add_child(copy)
 	copy.build_editor(true, false)
 	copy.show_as_mirror(group_bar_only)
-	copy.content_changed.connect(_editor.on_row_edited_elsewhere.bind(real))
-	copy.chip_context_changed.connect(_editor.on_row_chip_context_edited_elsewhere.bind(real))
+	# Through mirror_of, which _rebind_copy() changes.
+	copy.content_changed.connect(func() -> void: _editor.on_row_edited_elsewhere(copy.mirror_of))
+	copy.chip_context_changed.connect(func() -> void: _editor.on_row_chip_context_edited_elsewhere(copy.mirror_of))
 	return copy
+
+
+# Gives a copy put aside by _park_row() real's event; info is its editor info, which
+# matches_editor_info() accepted.
+func _rebind_copy(copy: DialogicEventBlock, real: DialogicTimelineRowModel.Row, info: Array, group_bar_only: bool) -> void:
+	copy.resource = real.event
+	copy.mirror_of = real
+	copy.rebind(info)
+	copy.show_as_mirror(group_bar_only)
 
 
 ## Only text editing counts: clicking a row also focuses its block, and that must not freeze it.
@@ -463,8 +585,9 @@ func _has_focused_row() -> bool:
 	return (focus is LineEdit or focus is TextEdit) and is_ancestor_of(focus)
 
 
-## A click selects the timeline row a part stands for; pressing and moving past DRAG_THRESHOLD
-## drags it instead. A right-click opens its context menu.
+## A click selects the timeline row a part stands for and jumps to it, to the view's top under the
+## rows of its own context, where its sticky row would unpin; pressing
+## and moving past DRAG_THRESHOLD drags it instead. A right-click opens its context menu.
 func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
 	var timeline_row := row.starter if on_pill else row.branch
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
@@ -473,9 +596,12 @@ func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
 			_press_position = get_global_mouse_position()
 			_press_armed = true
 		elif _press_armed:
-			# Only the chevrons collapse; a click elsewhere selects.
+			# Only the chevrons collapse; a click elsewhere selects and jumps. A selected row stays
+			# selected: select_row() would toggle a lone selection off.
 			_press_armed = false
-			_editor.select_row(timeline_row, false)
+			if not timeline_row.selected:
+				_editor.select_row(timeline_row, false)
+			_timeline_area.scroll_to_row(timeline_row, 0.0)
 	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_RIGHT and event.pressed:
 		accept_event()
 		# The menu acts on a block, which ensure_entry() gives the row.
@@ -504,4 +630,5 @@ func _close_and_reveal(row: Row, on_pill: bool) -> void:
 	# indent_events() lays the timeline out over the next two frames.
 	await get_tree().process_frame
 	await get_tree().process_frame
-	reveal(timeline_row)
+	# Scrolls the closed row back out from under the rows, as if its sticky row slid into the timeline.
+	_timeline_area.scroll_to_row(timeline_row)

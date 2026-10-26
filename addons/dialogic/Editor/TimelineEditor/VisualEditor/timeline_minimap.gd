@@ -3,14 +3,16 @@ class_name DialogicTimelineMinimap
 extends Control
 
 ## Code-editor style overview of the timeline, in place of its vertical scroll bar. Each visible
-## row is a rounded bar in its event color; a box marks the viewport; click or drag to scroll.
+## row is a rounded bar in its event color; a box marks the viewport. A click centers the view on
+## the row under it, for local hops; the scroll bar beside it is for long moves. A rule across the
+## map marks each label, and label_strip names them and jumps to them.
 ## Reads rows, offsets and spans from the row model, never from blocks.
 
 ## Width of the minimap, in unscaled pixels.
 const WIDTH := 90.0
 ## Map pixels per timeline pixel, vertically, at full scale. A timeline taller than the map at this
-## scale shrinks the scale to fit, down to min_compression of it; past that the map scrolls along
-## with the view.
+## scale shrinks the scale to fit, down to min_compression of it; past that the map scrolls to keep
+## the view at its center.
 const MAP_SCALE := 0.125
 ## Empty space kept between the map's edges and its bars, in unscaled pixels.
 const PADDING := 4.0
@@ -35,6 +37,16 @@ const COLLAPSED_LINE_HEIGHT := 1.0
 ## Opacity of the viewport box at rest, and while hovered or dragged.
 const VIEWPORT_ALPHA := 0.08
 const VIEWPORT_ACTIVE_ALPHA := 0.16
+## The rule across the map at each label row: its thickness, in unscaled pixels, and its opacity.
+const LABEL_RULE_HEIGHT := 1.0
+const LABEL_RULE_ALPHA := 0.3
+## Label icons on label_strip, in unscaled pixels: half the timeline's icon, and the room either side.
+const LABEL_ICON_SIZE := DialogicUtil.EVENT_ICON_SIZE / 2.0
+const LABEL_STRIP_PADDING := 3.0
+## Font size of the label names running down label_strip under their icons, in unscaled pixels:
+## its line fits the strip's width. Names draw white at LABEL_NAME_ALPHA.
+const LABEL_NAME_FONT_SIZE := 10
+const LABEL_NAME_ALPHA := 0.8
 
 
 ## One row's bar, in map space before the map's own scroll offset.
@@ -45,6 +57,134 @@ class Bar:
 	func _init(bar_rect: Rect2, bar_color: Color) -> void:
 		rect = bar_rect
 		color = bar_color
+
+
+## A shown label row on the map: its rule, and its icon on label_strip.
+class LabelMark:
+	var row: DialogicTimelineRowModel.Row
+	## The row's top, in map pixels after the map's scroll offset.
+	var y: float
+
+	func _init(mark_row: DialogicTimelineRowModel.Row, mark_y: float) -> void:
+		row = mark_row
+		y = mark_y
+
+
+## The labels' icons in a column left of the map, at their rules' heights, each named by its
+## tooltip; a click jumps to its label, and the wheel scrolls scroll_bar. An icon closer than its
+## size to the one above is skipped, so neighbours stay whole; its rule still shows it. Each
+## icon's name runs down under it, rotated to read top to bottom, elided before the next icon.
+class LabelStrip extends Control:
+	signal label_pressed(row: DialogicTimelineRowModel.Row)
+
+	class Icon:
+		var rect: Rect2
+		var row: DialogicTimelineRowModel.Row
+		var color: Color
+		## The label's name, elided to the room under the icon; null without room.
+		var name_line: TextLine
+
+	## The timeline's scroll bar, set by the map.
+	var scroll_bar: VScrollBar
+	var _icons: Array[Icon] = []
+
+	## Lays out the icons of marks, top to bottom; palette colors them as the map's bars.
+	func set_marks(marks: Array[LabelMark], palette: Dictionary) -> void:
+		_icons.clear()
+		var side := LABEL_ICON_SIZE * DialogicUtil.get_editor_scale()
+		var last_bottom := -INF
+		for mark in marks:
+			# An unnamed label has no name to jump to.
+			if mark.row.event.name.is_empty():
+				continue
+			# Kept whole at the strip's ends.
+			var top := clampf(mark.y - side / 2.0, 0.0, maxf(size.y - side, 0.0))
+			if top < last_bottom:
+				continue
+			last_bottom = top + side
+			var icon := Icon.new()
+			icon.rect = Rect2((size.x - side) / 2.0, top, side, side)
+			icon.row = mark.row
+			icon.color = DialogicTimelineMinimap._get_event_color(mark.row.event, palette)
+			_icons.append(icon)
+		_lay_out_names()
+		queue_redraw()
+
+	# Each name runs from LABEL_STRIP_PADDING below its icon to LABEL_STRIP_PADDING above the
+	# next icon, or the strip's bottom.
+	func _lay_out_names() -> void:
+		var _scale := DialogicUtil.get_editor_scale()
+		var padding := LABEL_STRIP_PADDING * _scale
+		var font := get_theme_font("main", "EditorFonts")
+		var font_size := int(LABEL_NAME_FONT_SIZE * _scale)
+		for i in _icons.size():
+			var icon := _icons[i]
+			var end := _icons[i + 1].rect.position.y - padding if i + 1 < _icons.size() else size.y
+			var room := end - icon.rect.end.y - padding
+			icon.name_line = null
+			if room < font_size:
+				continue
+			icon.name_line = TextLine.new()
+			icon.name_line.add_string(icon.row.event.name, font, font_size)
+			icon.name_line.width = room
+			icon.name_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+	## Where each drawn name starts and runs to, top to bottom, in the strip's space: x is the
+	## strip's center, y its start and end.
+	func get_name_spans() -> Array[Vector3]:
+		var spans: Array[Vector3] = []
+		var padding := LABEL_STRIP_PADDING * DialogicUtil.get_editor_scale()
+		for icon in _icons:
+			if icon.name_line:
+				var top := icon.rect.end.y + padding
+				spans.append(Vector3(size.x / 2.0, top, top + icon.name_line.get_line_width()))
+		return spans
+
+	## The label row whose icon is at local, or null.
+	func get_label_at(local: Vector2) -> DialogicTimelineRowModel.Row:
+		for icon in _icons:
+			if icon.rect.has_point(local):
+				return icon.row
+		return null
+
+	## The drawn icons' rects, top to bottom.
+	func get_icon_rects() -> Array[Rect2]:
+		var rects: Array[Rect2] = []
+		for icon in _icons:
+			rects.append(icon.rect)
+		return rects
+
+	func _get_tooltip(at_position: Vector2) -> String:
+		var row := get_label_at(at_position)
+		return row.event.name if row else ""
+
+	func _draw() -> void:
+		draw_rect(Rect2(Vector2.ZERO, size), get_theme_color("base_color", "Editor"))
+		for icon in _icons:
+			var event := icon.row.event
+			draw_texture_rect(DialogicUtil.get_event_icon(event), icon.rect, false,
+					DialogicUtil.get_event_icon_tint(event, icon.color))
+		# Turned a quarter clockwise, the line's top faces right: its box spans the strip's center.
+		var padding := LABEL_STRIP_PADDING * DialogicUtil.get_editor_scale()
+		var name_color := Color(1, 1, 1, LABEL_NAME_ALPHA)
+		for icon in _icons:
+			if icon.name_line:
+				var origin := Vector2((size.x + icon.name_line.get_size().y) / 2.0, icon.rect.end.y + padding)
+				draw_set_transform(origin, PI / 2.0)
+				icon.name_line.draw(get_canvas_item(), Vector2.ZERO, name_color)
+		draw_set_transform_matrix(Transform2D.IDENTITY)
+
+	func _gui_input(event: InputEvent) -> void:
+		var button := event as InputEventMouseButton
+		if button == null or not button.pressed:
+			return
+		if DialogicTimelineMinimap.scroll_by_wheel(scroll_bar, button):
+			accept_event()
+			return
+		var row := get_label_at(button.position) if button.button_index == MOUSE_BUTTON_LEFT else null
+		if row:
+			accept_event()
+			label_pressed.emit(row)
 
 
 ## What the map draws for one shown row, in timeline pixels.
@@ -72,12 +212,29 @@ var min_compression := 1.0:
 		refresh()
 		_place_viewport()
 
+## Whether label_strip shows always rather than only while it or the map is hovered; set from
+## DialogicVisualEditorSettings.minimap_labels_pinned. DialogicTimelineArea lays the strip out.
+var labels_pinned := false:
+	set(value):
+		labels_pinned = value
+		_update_label_strip()
+## The labels' icons beside the map; DialogicTimelineArea adds it and places it left of the map.
+var label_strip := LabelStrip.new()
+
 var _timeline_area: DialogicTimelineArea
 var _timeline: Control
 var _rows: DialogicTimelineRowModel
 var _scroll_bar: VScrollBar
 var _dragging := false
+# A drag past the threshold while the map scrolls; see _gui_input().
+var _panning := false
+var _press_position := Vector2.ZERO
+var _pan_scroll := 0.0
+var _restore_mouse_mode := Input.MOUSE_MODE_VISIBLE
 var _hovered := false
+var _strip_hovered := false
+# The shown label rows in the map's visible range, whose rules _draw() draws; see _refresh().
+var _label_marks: Array[LabelMark] = []
 var _bar_style := StyleBoxFlat.new()
 # A scroll only moves the box; the bars redraw only when the map offset moves with it.
 var _viewport_box := ColorRect.new()
@@ -111,6 +268,13 @@ func setup(timeline_area: DialogicTimelineArea, timeline: Control, rows: Dialogi
 	resized.connect(_place_viewport)
 	mouse_entered.connect(_set_hovered.bind(true))
 	mouse_exited.connect(_set_hovered.bind(false))
+	label_strip.name = "MinimapLabels"
+	label_strip.mouse_entered.connect(_set_strip_hovered.bind(true))
+	label_strip.mouse_exited.connect(_set_strip_hovered.bind(false))
+	label_strip.resized.connect(_place_label_icons)
+	label_strip.scroll_bar = _scroll_bar
+	label_strip.label_pressed.connect(timeline_area.visual_editor.jump_to_label_row)
+	_update_label_strip()
 
 
 ## The bars of the shown rows from first to last - 1.
@@ -254,24 +418,18 @@ static func bars_match(a: Array[Bar], b: Array[Bar]) -> bool:
 	return true
 
 
-## How far the map is scrolled: none while the content fits, else in step with the view so the
-## top and bottom of the content line up with the map's top and bottom at the scroll extremes.
-static func get_map_offset(scroll: float, max_scroll: float, content_height: float, map_height: float, map_scale: float) -> float:
+## How far the map is scrolled: none while the content fits, else so the view's center sits at the
+## map's center, clamped so the content's ends stay on the map's ends.
+static func get_map_offset(scroll: float, page: float, content_height: float, map_height: float, map_scale: float) -> float:
 	var overflow := content_height * map_scale - map_height
-	if overflow <= 0.0 or max_scroll <= 0.0:
+	if overflow <= 0.0:
 		return 0.0
-	return clampf(scroll / max_scroll, 0.0, 1.0) * overflow
+	return clampf((scroll + page / 2.0) * map_scale - map_height / 2.0, 0.0, overflow)
 
 
-## The scroll that centers the viewport box on map_y. The map offset moves with the scroll,
-## so this solves (scroll + page / 2) * map_scale - offset(scroll) = map_y for scroll.
-static func get_scroll_for_map_y(map_y: float, page: float, max_scroll: float, content_height: float, map_height: float, map_scale: float) -> float:
-	if max_scroll <= 0.0:
-		return 0.0
-	var overflow := maxf(content_height * map_scale - map_height, 0.0)
-	var offset_per_scroll := overflow / max_scroll
-	var scroll := (map_y - page / 2.0 * map_scale) / (map_scale - offset_per_scroll)
-	return clampf(scroll, 0.0, max_scroll)
+## The scroll that centers the view on the content drawn at map_y, under map_offset.
+static func get_scroll_for_map_y(map_y: float, map_offset: float, page: float, max_scroll: float, map_scale: float) -> float:
+	return clampf((map_y + map_offset) / map_scale - page / 2.0, 0.0, max_scroll)
 
 
 ## Rebuilds the bars on the next refresh pass, and redraws only if one moved by a pixel or more, or
@@ -297,31 +455,74 @@ func _refresh() -> void:
 	var map_scale := get_map_scale()
 	var map_offset := _get_map_offset()
 	var bars: Array[Bar] = []
+	var marks: Array[LabelMark] = []
 	if not _rows.rows.is_empty():
 		var first := _rows.get_row_at_y(map_offset / map_scale).index
 		var last := _rows.get_row_at_y((map_offset + size.y) / map_scale).index + 1
 		bars = get_bars(first, last)
 		for bar in bars:
 			bar.rect.position.y -= map_offset
-	if bars_match(bars, _drawn_bars):
+		marks = get_label_marks(first, last)
+	if bars_match(bars, _drawn_bars) and marks_match(marks, _label_marks):
 		return
 	_drawn_bars = bars
+	_label_marks = marks
 	_drawn_offset = map_offset
 	queue_redraw()
+	_place_label_icons()
+	_update_label_strip()
+
+
+## The shown label rows from first to last - 1, at their map y after the map's scroll offset.
+func get_label_marks(first: int, last: int) -> Array[LabelMark]:
+	var map_scale := get_map_scale()
+	var map_offset := _get_map_offset()
+	var marks: Array[LabelMark] = []
+	for i in range(first, last):
+		var row := _rows.rows[i]
+		if row.event is DialogicLabelEvent and row.is_shown():
+			marks.append(LabelMark.new(row, _rows.get_offset(row) * map_scale - map_offset))
+	return marks
+
+
+## Whether a and b mark the same rows within a pixel: drawing a would show no change.
+static func marks_match(a: Array[LabelMark], b: Array[LabelMark]) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		if a[i].row != b[i].row or absf(a[i].y - b[i].y) >= 1.0:
+			return false
+	return true
+
+
+## label_strip's width, in pixels.
+static func get_label_strip_width() -> float:
+	return (LABEL_ICON_SIZE + 2.0 * LABEL_STRIP_PADDING) * DialogicUtil.get_editor_scale()
 
 
 func _draw() -> void:
 	for bar in _drawn_bars:
 		_bar_style.bg_color = bar.color
 		draw_style_box(_bar_style, bar.rect)
+	# Over the bars, along the top of each label row, kept on the map at its ends.
+	var thick := maxf(LABEL_RULE_HEIGHT * DialogicUtil.get_editor_scale(), 1.0)
+	var rule_color := Color(1, 1, 1, LABEL_RULE_ALPHA)
+	for mark in _label_marks:
+		draw_rect(Rect2(0.0, clampf(mark.y - thick / 2.0, 0.0, size.y - thick), size.x, thick), rule_color)
 
 
 func _notification(what: int) -> void:
+	# Never leave the cursor captured; warping it back would pull it from another window.
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_EXIT_TREE \
+			or what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
+		_end_drag(false)
 	if what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree():
 		_palette = DialogicUtil.get_color_palette()
 		# The palette may have changed with no bar moving.
 		_drawn_bars.clear()
 		refresh()
+	if what == NOTIFICATION_VISIBILITY_CHANGED:
+		_update_label_strip()
 
 
 func _place_viewport() -> void:
@@ -337,34 +538,79 @@ func _place_viewport() -> void:
 	_viewport_box.color = Color(1, 1, 1, VIEWPORT_ACTIVE_ALPHA if _hovered or _dragging else VIEWPORT_ALPHA)
 
 
+# A press jumps at once to the row under it. While the map scrolls, a drag past
+# DialogicTimelineArea.is_past_drag_threshold() then pans: the cursor hides and the content slides
+# under the box, 1 map pixel per mouse pixel; release puts the cursor back where it pressed. While
+# the map fits, a drag moves the box with the cursor.
 func _gui_input(event: InputEvent) -> void:
 	var button := event as InputEventMouseButton
 	if button != null:
 		if button.button_index == MOUSE_BUTTON_LEFT:
-			_dragging = button.pressed
-			if _dragging:
+			if button.pressed:
+				_dragging = true
+				_press_position = button.position
 				_scroll_to(button.position.y)
+			else:
+				_end_drag(true)
 			_place_viewport()
 			accept_event()
-		elif button.pressed and (button.button_index == MOUSE_BUTTON_WHEEL_UP or button.button_index == MOUSE_BUTTON_WHEEL_DOWN):
-			# Wheel over the map scrolls the timeline like wheel over the timeline does.
-			var direction := -1.0 if button.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
-			_scroll_bar.value += direction * _scroll_bar.page / 8.0
+		elif button.pressed and scroll_by_wheel(_scroll_bar, button):
 			accept_event()
 		return
 	var motion := event as InputEventMouseMotion
-	if motion != null and _dragging:
+	if motion == null or not _dragging:
+		return
+	accept_event()
+	# A release this control never saw, such as one outside the window.
+	if not motion.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		_end_drag(true)
+		_place_viewport()
+	elif _panning:
+		_pan(motion.relative.y)
+	elif not is_scrolling():
 		_scroll_to(motion.position.y)
-		accept_event()
+	elif DialogicTimelineArea.is_past_drag_threshold(_press_position, motion.position):
+		_panning = true
+		_pan_scroll = _scroll_bar.value
+		_restore_mouse_mode = Input.mouse_mode
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		_pan(motion.position.y - _press_position.y)
+
+
+## Scrolls scroll_bar for a wheel press, as wheel over the timeline does; returns whether button
+## was one.
+static func scroll_by_wheel(scroll_bar: VScrollBar, button: InputEventMouseButton) -> bool:
+	if button.button_index != MOUSE_BUTTON_WHEEL_UP and button.button_index != MOUSE_BUTTON_WHEEL_DOWN:
+		return false
+	var direction := -1.0 if button.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0
+	scroll_bar.value += direction * scroll_bar.page / 8.0
+	return true
 
 
 func _scroll_to(map_y: float) -> void:
-	_timeline_area.scroll_vertical = int(get_scroll_for_map_y(map_y, _scroll_bar.page, _get_max_scroll(),
-			_timeline_area.get_scroll_extent(), size.y, get_map_scale()))
+	_timeline_area.scroll_vertical = roundi(get_scroll_for_map_y(map_y, _get_map_offset(), _scroll_bar.page,
+			_get_max_scroll(), get_map_scale()))
+
+
+# _pan_scroll keeps the fraction scroll_vertical drops, so slow pans don't drift.
+func _pan(map_dy: float) -> void:
+	_pan_scroll = clampf(_pan_scroll + map_dy / get_map_scale(), 0.0, _get_max_scroll())
+	_timeline_area.scroll_vertical = roundi(_pan_scroll)
+
+
+# Ends a press; a pan gives back the cursor, at the press when warp is set.
+func _end_drag(warp: bool) -> void:
+	_dragging = false
+	if not _panning:
+		return
+	_panning = false
+	Input.mouse_mode = _restore_mouse_mode
+	if warp:
+		warp_mouse(_press_position)
 
 
 func _get_map_offset() -> float:
-	return get_map_offset(_scroll_bar.value, _get_max_scroll(), _timeline_area.get_scroll_extent(), size.y, get_map_scale())
+	return get_map_offset(_scroll_bar.value, _scroll_bar.page, _timeline_area.get_scroll_extent(), size.y, get_map_scale())
 
 
 # The extent comes from the row model, not the scroll bar, which only knows what is built.
@@ -375,3 +621,21 @@ func _get_max_scroll() -> float:
 func _set_hovered(hovered: bool) -> void:
 	_hovered = hovered
 	_place_viewport()
+	_update_label_strip.call_deferred()
+
+
+# Deferred like _set_hovered(): leaving the map onto the strip keeps the strip shown.
+func _set_strip_hovered(hovered: bool) -> void:
+	_strip_hovered = hovered
+	_update_label_strip.call_deferred()
+
+
+# Shown wherever DialogicTimelineArea reserves its width: with the map, while pinned, labels or
+# none. Unpinned, a strip with no labels in the map's range stays hidden, off the rows under it.
+func _update_label_strip() -> void:
+	label_strip.visible = visible and (labels_pinned
+			or (_hovered or _strip_hovered) and not _label_marks.is_empty())
+
+
+func _place_label_icons() -> void:
+	label_strip.set_marks(_label_marks, _palette)

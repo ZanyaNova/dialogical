@@ -98,7 +98,8 @@ func _get_property_original_translation(property_name:String) -> String:
 ################################################################################
 
 func build_event_editor() -> void:
-	add_header_edit('name', ValueType.SINGLELINE_TEXT, {'left_text':'Label', 'autofocus':true})
+	# A heading: the icon names the event.
+	add_header_edit('name', ValueType.SINGLELINE_TEXT, {'autofocus':true, 'font_scale':1.5})
 	add_body_edit('display_name', ValueType.SINGLELINE_TEXT, {'left_text':'Display Name:'})
 
 #endregion

@@ -17,7 +17,8 @@ var icon_color := Color.WHITE
 ## Called with the open DialogicTimeline, after the editor saved it, and the selected event's
 ## index (timeline_editor.gd get_selected_event_index(), -1 for none). May await.
 var run: Callable
-## Where the button sits: START is the leftmost toolbar button, AFTER_PLAY is right of the play button.
+## Where the button sits: START follows the timeline's name and Collapse/Expand all, AFTER_PLAY is
+## right of the play button.
 var placement := Placement.AFTER_PLAY
 ## Optional; called with the open DialogicTimeline as the pointer enters the button. A
 ## non-empty String it returns is added to the tooltip, such as how much work is waiting.
