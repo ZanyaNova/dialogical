@@ -36,6 +36,7 @@ Unbuilt rows still need heights for the scroll extent, Collapse, and the minimap
 - Layout decisions are static functions both the block and the prediction call: `hugs_right()`, `decide_inline()`, `decide_rise()`, `get_hug_room()`, `get_body_extent()`, `get_indent_width()`. What fonts can't tell (a type's header, panel and body chrome) is learned from built blocks with `learn()`, keyed by the row state that changes it, and per layout unit from `_get_editor_layout_units()`.
 - Each row's span, the part of its width its content covers, is predicted the same way and drawn by the minimap.
 - **Change a block's layout through those shared functions, never beside them,** because a block that decides differently from its prediction makes rows jump as they build and the minimap lie. A setting that changes row size joins `LAYOUT_SETTINGS`, so learned shapes are cleared when it moves.
+- **A new block's first height is read by `_settle_rows()`, the frame after it builds,** never from `resized` mid-build, because a block passes through part-built and last-row layouts while it builds and sorts, and the minimap draws the first layout change of a frame. Later resizes report at once, so the scroll anchor follows them.
 - Proof is the real-content probe's `metrics` and `spans` modes (see Verifying changes): predicted against built heights and spans, at several widths.
 
 ### Scrolling and jumps

@@ -1695,8 +1695,10 @@ func scroll_to_piece(piece_index:int) -> void:
 
 
 func _on_entry_resized(entry: DialogicTimelineEntry) -> void:
+	# A new block's first height is _settle_rows()'s, read once its sorts are done: building and
+	# sorting, it passes through part-built and last-row layouts that the minimap would draw.
 	# A width change alone moves no row.
-	if entry.row and entry.row.measured_height != entry.size.y:
+	if entry.row and entry.row.measured_height >= 0.0 and entry.row.measured_height != entry.size.y:
 		_row_model.set_measured_height(entry.row, entry.size.y)
 	_queue_settle(entry)
 
