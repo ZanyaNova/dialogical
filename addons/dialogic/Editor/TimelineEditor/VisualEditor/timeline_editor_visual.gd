@@ -2415,6 +2415,7 @@ func _refit_chips() -> void:
 	# Rows never built predict from their own chip layout, which the same context change outdates.
 	for index in range(_chip_refit_from, mini(_chip_refit_to, _row_model.rows.size())):
 		row_metrics.forget_chip_layout(_row_model.rows[index])
+		row_metrics.forget_row_span(_row_model.rows[index])
 		_row_model.mark_for_prediction(_row_model.rows[index])
 	_queue_settle()
 	for index in range(_chip_refit_from, mini(_chip_refit_to, _row_model.rows.size())):

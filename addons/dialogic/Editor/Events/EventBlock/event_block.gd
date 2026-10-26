@@ -467,6 +467,8 @@ func _sample_span(left: float, right: float) -> DialogicRowMetrics.SpanShape:
 			continue
 		span.header_end = maxf(span.header_end, end)
 		var grown := DialogicRowMetrics.GrownField.of(node, info.get("property", ""))
+		if grown and line and line != _get_body_text_field():
+			grown.before_line = node.global_position.x < line.global_position.x
 		if grown and node == hugging:
 			span.line_field = grown
 		elif grown:
