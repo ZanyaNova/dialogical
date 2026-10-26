@@ -30,7 +30,14 @@ const PALETTE_EXPANDED_DEFAULT_OFFSET := 150.0
 ## Space between the palette's edge and its event buttons, in unscaled pixels.
 const PALETTE_MARGIN := 8.0
 ## Gap between palette event buttons, across and down, and between sections, in unscaled pixels.
+## Sections sit PALETTE_SECTION_GAP further apart.
 const PALETTE_SEPARATION := 6.0
+## Extra gap above each palette section after the first, dividing them, in unscaled pixels.
+const PALETTE_SECTION_GAP := 6.0
+## Share of the palette's height the label section takes at most; past it, its list scrolls.
+const PALETTE_LABELS_MAX_SHARE := 0.25
+## The content list's first item, which jumps to the timeline's top.
+const TOP_ITEM := "~ Top"
 ## Whether the settings panel is open, per user.
 const SETTINGS_PANEL_OPEN_SETTING := "dialogic/editor/visual_settings_panel_open"
 ## Seconds the settings panel takes to slide in from the left or back out.
@@ -304,9 +311,21 @@ func _ready() -> void:
 	_branch_end_scene = load("res://addons/dialogic/Editor/Events/BranchEnd.tscn")
 	%StickyHeaders.setup(self, %TimelineArea, event_node, settings)
 	var palette_margin := int(PALETTE_MARGIN * DialogicUtil.get_editor_scale())
-	for side: String in ["left", "top", "right", "bottom"]:
+	for side: String in ["top", "bottom"]:
 		%PaletteMargin.add_theme_constant_override("margin_" + side, palette_margin)
-	%EventContainer.add_theme_constant_override("separation", int(PALETTE_SEPARATION * DialogicUtil.get_editor_scale()))
+	# The strip %PaletteScroll reserves for its bar is split across both sides, so buttons center
+	# on the palette's width. The label section matches, so section titles align.
+	var half_bar := int(%PaletteScroll.get_v_scroll_bar().get_combined_minimum_size().x / 2.0)
+	for margin: MarginContainer in [%PaletteMargin, %LabelMargin]:
+		margin.add_theme_constant_override("margin_left", palette_margin + half_bar)
+		margin.add_theme_constant_override("margin_right", maxi(palette_margin - half_bar, 0))
+	%EventContainer.add_theme_constant_override("separation",
+			int((PALETTE_SEPARATION + PALETTE_SECTION_GAP) * DialogicUtil.get_editor_scale()))
+	%LabelMargin.add_theme_constant_override("margin_top", int(PALETTE_SECTION_GAP * DialogicUtil.get_editor_scale()))
+	%LabelSection.add_theme_constant_override("separation", int(PALETTE_SEPARATION * DialogicUtil.get_editor_scale()))
+	%LabelList.item_clicked.connect(_on_label_list_item_clicked)
+	%LabelList.minimum_size_changed.connect(_fit_label_section)
+	%EventPalette.resized.connect(_fit_label_section)
 	%EventPalette.draw.connect(_draw_palette_background)
 	%TimelineArea.sticky_headers = %StickyHeaders
 	%TimelineArea.set_settings(settings)
@@ -447,7 +466,7 @@ func _make_event_button(button_scene: PackedScene, event_resource: DialogicEvent
 ################################################################################
 
 func _on_content_item_clicked(label:String) -> void:
-	if label == "~ Top":
+	if label == TOP_ITEM:
 		_row_model.deselect_all()
 		if _row_model.rows:
 			select_row(_row_model.rows[0])
@@ -477,6 +496,37 @@ func update_content_list() -> void:
 
 	timeline_editor.update_label_cache(labels)
 	timeline_editor.update_audio_channel_cache(channels)
+	_list_palette_labels(labels)
+
+
+## Lists labels in the palette's label section, after TOP_ITEM, as the sidebar's content list does.
+## The section hides while there are none.
+func _list_palette_labels(labels: PackedStringArray) -> void:
+	%LabelList.clear()
+	for label: String in [TOP_ITEM] + Array(labels):
+		if label.is_empty():
+			continue
+		# The tooltip carries the name the collapsed palette elides.
+		%LabelList.set_item_tooltip(%LabelList.add_item(label), label)
+	%LabelMargin.visible = %LabelList.item_count > 1
+	%LabelList.force_update_list_size()
+
+
+func _on_label_list_item_clicked(index: int, _at_position: Vector2, mouse_button_index: int) -> void:
+	if mouse_button_index == MOUSE_BUTTON_LEFT:
+		_on_content_item_clicked(%LabelList.get_item_text(index))
+
+
+## Sizes the label list to its items, keeping the whole section within PALETTE_LABELS_MAX_SHARE of
+## the palette's height but at least one item tall; %PaletteScroll takes the rest.
+func _fit_label_section() -> void:
+	var list_height: float = %LabelList.get_combined_minimum_size().y
+	var chrome: float = %LabelMargin.get_theme_constant("margin_top")
+	if %LabelHeader.visible:
+		chrome += %LabelHeader.get_combined_minimum_size().y + %LabelSection.get_theme_constant("separation")
+	var one_item := list_height / maxi(%LabelList.item_count, 1)
+	var cap := maxf(%EventPalette.size.y * PALETTE_LABELS_MAX_SHARE - chrome, one_item)
+	%LabelScroll.custom_minimum_size.y = minf(list_height, cap)
 
 
 #endregion
@@ -1972,13 +2022,14 @@ func _draw_palette_background() -> void:
 	%EventPalette.draw_style_box(background, Rect2(Vector2.ZERO, %EventPalette.size))
 
 
-## Collapsed, each event is its icon on a block of its color, named by its tooltip, evenly spaced
-## across sections. Expanded adds names and section titles.
+## Collapsed, each event is its icon on a block of its color, named by its tooltip, with sections
+## parted by PALETTE_SECTION_GAP. Expanded adds names and section titles.
 func _apply_palette_collapsed() -> void:
 	%PaletteToggle.icon = get_theme_icon("Forward" if palette_collapsed else "Back", "EditorIcons")
 	%PaletteToggle.tooltip_text = "Show event names" if palette_collapsed else "Hide event names"
 	%View.split_offset = DialogicUtil.get_editor_setting(_get_palette_offset_setting(),
 			0.0 if palette_collapsed else PALETTE_EXPANDED_DEFAULT_OFFSET * DialogicUtil.get_editor_scale())
+	%LabelHeader.visible = not palette_collapsed
 	for section in %EventContainer.get_children():
 		for con in section.get_children():
 			if con.get_child_count() == 0:
@@ -1988,6 +2039,7 @@ func _apply_palette_collapsed() -> void:
 			elif con.get_child(0) is Button:
 				for button in con.get_children():
 					button.toggle_name(not palette_collapsed)
+	_fit_label_section()
 
 #endregion
 

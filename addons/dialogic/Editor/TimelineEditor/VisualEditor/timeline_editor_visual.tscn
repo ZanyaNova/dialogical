@@ -64,6 +64,7 @@ script = ExtResource("7_flat")
 icon_alignment = 1
 
 [node name="PaletteScroll" type="ScrollContainer" parent="Body/View/EventPalette" unique_id=269152096]
+unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
 horizontal_scroll_mode = 0
@@ -80,6 +81,42 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
+
+[node name="LabelMargin" type="MarginContainer" parent="Body/View/EventPalette"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="LabelSection" type="VBoxContainer" parent="Body/View/EventPalette/LabelMargin"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="LabelHeader" type="HBoxContainer" parent="Body/View/EventPalette/LabelMargin/LabelSection"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 2
+
+[node name="Title" type="Label" parent="Body/View/EventPalette/LabelMargin/LabelSection/LabelHeader"]
+layout_mode = 2
+size_flags_horizontal = 0
+theme_type_variation = &"DialogicSection"
+text = "Labels"
+
+[node name="Line" type="HSeparator" parent="Body/View/EventPalette/LabelMargin/LabelSection/LabelHeader"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="LabelScroll" type="ScrollContainer" parent="Body/View/EventPalette/LabelMargin/LabelSection"]
+unique_name_in_owner = true
+layout_mode = 2
+horizontal_scroll_mode = 0
+
+[node name="LabelList" type="ItemList" parent="Body/View/EventPalette/LabelMargin/LabelSection/LabelScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"ItemListSecondary"
+auto_height = true
 
 [node name="TimelineRow" type="HBoxContainer" parent="Body/View"]
 layout_mode = 2
