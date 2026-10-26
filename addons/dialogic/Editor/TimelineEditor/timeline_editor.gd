@@ -8,7 +8,7 @@ enum EditorMode {VISUAL, TEXT}
 
 var current_editor_mode := EditorMode.VISUAL
 var play_timeline_button: Button = null
-## The timeline's identifier, moved into the Dialogic toolbar left of play_timeline_button.
+## The timeline's identifier, moved into the Dialogic toolbar as its leftmost element.
 @onready var timeline_title: Label = %TimelineName
 ## Settings and shortcuts; _show_editor_mode() moves it into the active mode's slot.
 var mode_bar: DialogicTimelineModeBar = null
@@ -16,7 +16,9 @@ var mode_bar: DialogicTimelineModeBar = null
 var mode_switch: DialogicTimelineModeSwitch = null
 ## One toolbar button per DialogicChipRegistry.get_timeline_actions(), beside play_timeline_button.
 var timeline_action_buttons: Array[Button] = []
-## Collapse all, Expand all and the separator after them, leftmost in the toolbar; visual mode only.
+## Parts the START timeline actions from play_timeline_button; shown while there are any.
+var _start_actions_separator: VSeparator = null
+## Collapse all, Expand all and the separator after them, right of timeline_title; visual mode only.
 var collapse_controls: Array[Control] = []
 
 
@@ -40,7 +42,7 @@ func _register() -> void:
 	add_timeline_button.shortcut.events[0].ctrl_pressed = true
 	add_timeline_button.shortcut.events[0].command_or_control_autoremap = true
 
-	# Added first, so the title sits left of the play button.
+	# Added first, so the title leads the toolbar.
 	editors_manager.toolbar.add_control(timeline_title)
 	visibility_changed.connect(_update_title)
 
@@ -190,6 +192,8 @@ func _update_title() -> void:
 	for button in timeline_action_buttons:
 		button.visible = visible
 		button.disabled = current_resource == null
+	if _start_actions_separator:
+		_start_actions_separator.visible = visible
 	timeline_title.visible = visible and current_resource != null
 	if current_resource == null:
 		return
@@ -210,7 +214,7 @@ func _add_timeline_action_buttons() -> void:
 				button.add_theme_color_override(state, action.icon_color)
 		var toolbar_row := button.get_parent()
 		if action.placement == DialogicTimelineAction.Placement.START:
-			toolbar_row.move_child(button, start_count)
+			toolbar_row.move_child(button, timeline_title.get_index() + 1 + start_count)
 			start_count += 1
 		else:
 			toolbar_row.move_child(button, play_timeline_button.get_index() + 1 + after_play_count)
@@ -219,9 +223,14 @@ func _add_timeline_action_buttons() -> void:
 		if action.status.is_valid():
 			button.mouse_entered.connect(_update_action_tooltip.bind(button, action, tooltip))
 		timeline_action_buttons.append(button)
+	if start_count > 0:
+		_start_actions_separator = VSeparator.new()
+		editors_manager.toolbar.add_control(_start_actions_separator)
+		_start_actions_separator.get_parent().move_child(_start_actions_separator,
+				timeline_title.get_index() + 1 + start_count)
 
 
-## Fork-owned, so they lead the toolbar ahead of every timeline action, START ones included.
+## Fork-owned, so they follow the title ahead of every timeline action, START ones included.
 func _add_collapse_buttons() -> void:
 	var collapse: Button = editors_manager.add_button(get_theme_icon("CollapseTree", "EditorIcons"), "", "Collapse all", self)
 	collapse.pressed.connect(func() -> void: %VisualEditor.collapse_all(true))
@@ -231,7 +240,7 @@ func _add_collapse_buttons() -> void:
 	editors_manager.toolbar.add_control(separator)
 	collapse_controls.assign([collapse, expand, separator])
 	for i in collapse_controls.size():
-		collapse_controls[i].get_parent().move_child(collapse_controls[i], i)
+		collapse_controls[i].get_parent().move_child(collapse_controls[i], timeline_title.get_index() + 1 + i)
 	visibility_changed.connect(_update_collapse_controls)
 
 

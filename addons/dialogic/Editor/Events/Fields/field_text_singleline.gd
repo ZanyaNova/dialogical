@@ -11,6 +11,8 @@ var placeholder := "":
 
 # Whether the field grows with its text; see _ready().
 var _grows := false
+# Its font size over the theme's, from display_info "font_scale" (a Label's name reads as a heading).
+var _font_scale := 1.0
 
 
 #region MAIN METHODS
@@ -22,11 +24,15 @@ func _ready() -> void:
 	# owner turned growth off (the inline dialogue line) is sized by that owner.
 	_grows = self.expand_to_text_length
 	self.expand_to_text_length = false
+	# The theme is read in the tree. Row metrics learn the size from the built field.
+	if _font_scale != 1.0:
+		add_theme_font_size_override("font_size", roundi(get_theme_font_size("font_size") * _font_scale))
 	_fit_width()
 
 
 func _load_display_info(info:Dictionary) -> void:
 	self.placeholder = info.get('placeholder', '')
+	_font_scale = info.get('font_scale', 1.0)
 
 
 func _set_value(value:Variant) -> void:

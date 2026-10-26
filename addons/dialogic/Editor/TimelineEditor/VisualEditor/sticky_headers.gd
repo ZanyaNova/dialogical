@@ -31,6 +31,9 @@ const PREVIEW_OPACITY := 0.4
 const PREVIEW_MARGIN := 12.0
 const PREVIEW_SEPARATOR := "  ·  "
 
+## refresh() showed other rows or changed the stack's height.
+signal stack_changed
+
 ## One sticky row. A branch row shows branch's header, after its group's pill when it is a
 ## grouped event. A group row shows only the pill of starter's group, for when the run's own
 ## members are at the top.
@@ -128,6 +131,7 @@ func refresh() -> void:
 	if changed or stack_height != _drawn_stack_height:
 		_drawn_stack_height = stack_height
 		queue_redraw()
+		stack_changed.emit()
 
 
 ## Scrolling fires before the scroll area moves its content, so measuring then reads stale
@@ -232,18 +236,17 @@ func show_drop_line(global_y: float) -> void:
 	_drop_line.show()
 
 
-## Scrolls so row is the first thing under the sticky rows, as if its sticky row slid back into
-## the timeline. Used for a drag that dwells on a sticky row and after collapsing or folding from one.
-func reveal(row: DialogicTimelineRowModel.Row) -> void:
-	# Each scroll changes which rows show, and so their height; settle in a few rounds.
-	# The rows reposition on the next frame, so measure after it.
-	for _round in 3:
-		var height := get_stack_height()
-		_timeline_area.scroll_vertical += int(_timeline_area.get_row_top(row) - height)
-		await get_tree().process_frame
-		refresh()
-		if is_equal_approx(height, get_stack_height()):
-			return
+## Shows the rows the view would have scrolled shift past where it is laid out, settled as
+## refresh() settles them, and returns their height. Unchanged while a row is being edited.
+func fit_to_scroll(shift: float) -> float:
+	if _has_focused_row():
+		return get_stack_height()
+	for _pass in 2:
+		var stack_bottom := get_stack_height()
+		_apply(_get_context(_get_top_row(stack_bottom + shift), stack_bottom + shift))
+		if is_equal_approx(stack_bottom, get_stack_height()):
+			break
+	return get_stack_height()
 
 
 ## Scrolls at once so row sits at the view's top under the rows of its own context, where its
@@ -631,4 +634,5 @@ func _close_and_reveal(row: Row, on_pill: bool) -> void:
 	# indent_events() lays the timeline out over the next two frames.
 	await get_tree().process_frame
 	await get_tree().process_frame
-	reveal(timeline_row)
+	# Scrolls the closed row back out from under the rows, as if its sticky row slid into the timeline.
+	_timeline_area.scroll_to_row(timeline_row)
