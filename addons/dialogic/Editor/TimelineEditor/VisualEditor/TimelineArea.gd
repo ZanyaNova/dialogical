@@ -35,6 +35,11 @@ const DROP_LINE_WIDTH := 1.5
 ## Seconds a drag must hover a sticky row before the timeline scrolls to that row's header, or a
 ## collapsed branch or folded group before it opens.
 const DRAG_DWELL := 0.4
+## How far down the room below the sticky rows a jump puts its row's top, from 0 (just below them)
+## to 1 (the view's bottom); see scroll_to_row().
+const JUMP_FRACTION := 0.3
+## scroll_to_row()'s fraction for scrolling the least that shows the row.
+const KEEP_VISIBLE := -1.0
 
 
 ## The row a drop point is over, and which half of it. A sticky row's row may have no block.
@@ -200,21 +205,46 @@ func get_rows_between(local_top: float, local_bottom: float) -> Vector2i:
 			rows.get_row_at_y(local_bottom - timeline_y).index)
 
 
-## Scrolls the least that shows row whole, or its top when it is taller than the view.
-func ensure_row_visible(row: DialogicTimelineRowModel.Row) -> void:
+## Scrolls row into the room below the sticky rows it will have there, then holds it while rows
+## built on the way correct their predicted heights (see anchor_row()). A fraction from 0 to 1 puts
+## row's top that far down the room (a jump, JUMP_FRACTION); KEEP_VISIBLE scrolls the least that
+## shows row whole, or its top when it is taller than the room.
+func scroll_to_row(row: DialogicTimelineRowModel.Row, fraction := KEEP_VISIBLE) -> void:
 	# A reveal grows the content before the deferred extent update; the scroll bar would clamp.
 	var extent := get_scroll_extent()
 	%Timeline.custom_minimum_size.y = extent
 	var bar := get_v_scroll_bar()
 	bar.max_value = maxf(bar.max_value, extent)
+	var max_scroll := maxi(int(extent - size.y), 0)
+	# The content's y at the view's top as laid out; a scroll set this frame isn't laid out yet.
+	var layout_scroll: float = global_position.y - %Timeline.global_position.y
 	var top := rows.get_offset(row)
 	var bottom := top + row.get_height()
-	if bottom > scroll_vertical + size.y:
-		scroll_vertical = int(bottom - size.y)
-	if top < scroll_vertical:
-		scroll_vertical = int(top)
-	# Rows built between the old view and row may measure taller than predicted; row stays put.
+	# The sticky rows depend on the scroll, and the scroll on their height; settle in a few passes.
+	var target := scroll_vertical
+	for _pass in 3:
+		var stack := sticky_headers.fit_to_scroll(target - layout_scroll) if sticky_headers else 0.0
+		var wanted := scroll_vertical
+		if fraction >= 0.0:
+			wanted = roundi(top - stack - fraction * (size.y - stack))
+		else:
+			if bottom > wanted + size.y:
+				wanted = ceili(bottom - size.y)
+			if top < wanted + stack:
+				wanted = floori(top - stack)
+		wanted = clampi(wanted, 0, max_scroll)
+		if wanted == target:
+			break
+		target = wanted
+	scroll_vertical = target
 	anchor_row(row)
+
+
+## Whether row shows whole below the sticky rows.
+func shows_row_whole(row: DialogicTimelineRowModel.Row) -> bool:
+	var top := rows.get_offset(row)
+	var stack := sticky_headers.get_stack_height() if sticky_headers else 0.0
+	return top >= scroll_vertical + stack and top + row.get_height() <= scroll_vertical + size.y
 
 
 ## Highlights the row whose whole rect holds the mouse. Tracked here from every mouse motion,
@@ -370,7 +400,7 @@ func _dwell(delta: float, hit: DropHit) -> void:
 	_dwell_hit = null
 	var row := hit.row
 	if hit.from_sticky_row:
-		sticky_headers.reveal(row)
+		scroll_to_row(row)
 	elif row.is_group_folded():
 		visual_editor.fold_group(row, false)
 		_drag_opened.append(DragOpenedSection.new(row, true))
