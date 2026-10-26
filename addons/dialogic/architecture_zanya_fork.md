@@ -1,0 +1,105 @@
+# Zanya Fork of Dialogic
+
+This is Dialogic forked for the Zanya games (nlr1, lewd-vn), branch `zanya` of `C:\Coding Projects\dialogical`. Upstream's timeline editor did not scale to timelines of thousands of events, and the developer wants free rein on editor UX, so the fork rebuilds the visual timeline editor and adds editor extension points. Paths below are relative to `addons/dialogic/`.
+
+## Ground rules
+
+- **Formats and public names stay upstream's.** `.dtl` and `.dch` files, event shortcodes and public class names do not change, so timelines open in either version and upstream patches can still be taken.
+- **Project styling never lives here.** Colors, fonts and game look belong to the project's theme or its `dialogic_additions`, because anything in this folder is overwritten by the next sync and shared by every game.
+- **Fork code never statically names a game or suite class.** The game's Dialogic extensions extend fork classes (`DialogicEvent`, `DialogicIndexer`, `DialogicSubsystem`), so a fork script that names one of theirs closes a cycle, and a cycle in GDScript's class registration leaves classes unregistered and the editor full of parse errors. The fork inverts instead:
+  - fork virtuals on its own bases, which game events override: `DialogicEvent._get_editor_layout_units()`, `DialogicEvent._get_editor_shortcut()`;
+  - fork abstracts a project registers through its indexer: `DialogicChipProvider` via `DialogicIndexer._get_chip_providers()` (`Core/index_class.gd`), `DialogicChoiceRequirements` (`Modules/Choice/subsystem_choice_requirements.gd`) via `_get_subsystems()` under `SUBSYSTEM_NAME`.
+  - `ZUtils` (the suite's `addons/zutils/`, used by `Modules/Choice/`) is the one exception: it is a dependency-free leaf every Zanya project carries, so naming it can't close a cycle.
+
+## Visual timeline editor
+
+`Editor/TimelineEditor/VisualEditor/timeline_editor_visual.gd` (`DialogicVisualTimelineEditor`) is the orchestrator: it loads the timeline into the row model, builds and frees blocks around the view, and owns undo, the palette and the label section. Read the files below for the parts it composes.
+
+### Row model
+
+`timeline_row_model.gd` (`DialogicTimelineRowModel`) holds the timeline as data: order, nesting (`parent`, `end`, `opener`), choice groups, collapse and group fold, the filter, selection, flashes, and each row's offset. It never touches nodes, so it runs ahead of what is built and can be tested alone. Rows are keyed by event: `get_row(event)`.
+
+- Outside code goes through row APIs, never `%Timeline` child indexes: `get_row()`, `get_row_at_y()`, `get_offset()`, `DialogicTimelineArea.get_rows_between()`, and `DialogicVisualTimelineEditor.ensure_entry()` when a node is truly needed (focus a field, select text). Child order is not timeline order, because pooled blocks park at the end.
+- A `Row` held across frames may have left the model (undo, reload, `clear()`), so a holder checks `rows.get_row(row.event) == row` before use, and code that clears the model also drops the rows it held (the palette's label rows, search matches, the scroll anchor).
+- State a block shows but must survive the block's freeing (`properties_open`, `collapsed`, `flash`) lives on the `Row`, because blocks come and go with the scroll.
+
+### Virtualization
+
+Only rows near the view have blocks. `_update_window()` builds the view's rows first, then an overscan nearest-first inside `BUILD_BUDGET_USEC` a frame, and frees blocks past `KEEP_OVERSCAN`; rows pinned by `ensure_entry()` or a focused field stay built. A freed block goes to a pool per event script (`_free_entry()`), and the next row of that type takes it with `_take_pooled()` and `DialogicEventBlock.rebind()`; `release()` detaches it from its event first, so a late edit can't reach the wrong row. A block for an event just added by a button is built fresh, for autofocus.
+
+`%Timeline` is a `DialogicTimelineRows` (`timeline_rows.gd`): a VBox-like stack that leaves row widths out of its minimum, so one too-wide row overflows alone instead of widening every row.
+
+### Height and span prediction
+
+Unbuilt rows still need heights for the scroll extent, Collapse, and the minimap. `row_metrics.gd` (`DialogicRowMetrics`) predicts them.
+
+- Layout decisions are static functions both the block and the prediction call: `hugs_right()`, `decide_inline()`, `decide_rise()`, `get_hug_room()`, `get_body_extent()`, `get_indent_width()`. What fonts can't tell (a type's header, panel and body chrome) is learned from built blocks with `learn()`, keyed by the row state that changes it, and per layout unit from `_get_editor_layout_units()`.
+- Each row's span, the part of its width its content covers, is predicted the same way and drawn by the minimap.
+- **Change a block's layout through those shared functions, never beside them,** because a block that decides differently from its prediction makes rows jump as they build and the minimap lie. A setting that changes row size joins `LAYOUT_SETTINGS`, so learned shapes are cleared when it moves.
+- `EventFields` in the row model parses each event script's editor info once, so rows and blocks agree on which fields show without a block built.
+- Proof is the real-content probe's `metrics` and `spans` modes (see Verifying changes): predicted against built heights and spans, at several widths.
+
+### Scrolling and jumps
+
+`TimelineArea.gd` (`DialogicTimelineArea`) is the scroll container; it also draws branch lines and runs drags.
+
+- `scroll_to_row(row, fraction)` scrolls a row into the room below the sticky rows, solving with the sticky stack, whose height depends on the scroll. `KEEP_VISIBLE` scrolls the least; `jump_to_row()` puts the row `JUMP_FRACTION` down the room and flashes it, so the eye finds where it landed.
+- `anchor_row()` holds a row still in the view while rows above it swap predicted for measured heights; every scroll re-anchors at the view's top. That is what keeps virtualized scrolling from drifting.
+- The timeline is never wider than the view: `horizontal_scroll_mode` is off and a block's `%HeaderContent` is an `HFlowContainer`, so header fields wrap. Horizontal scrolling would hide the right-hugging dialogue the layout is built around.
+
+### Sticky headers
+
+`sticky_headers.gd` (`DialogicStickyHeaders`) pins one row per branch around the topmost visible event, up to `MAX_ROWS`. Each is a real `DialogicEventBlock` whose `mirror_of` names the timeline row it copies, so it looks the same and stays editable; edits route back through the editor. Copies leaving the context are cached for `CACHE_CHANGES` row-set changes and pooled after, because building a choice copy costs a scroll frame. A click jumps to the row. Everything reads the row model, so a sticky row shows whether or not its source is built.
+
+### Minimap
+
+`timeline_minimap.gd` (`DialogicTimelineMinimap`) replaces the vertical scroll bar with a code-editor style overview of bars in event colors and a viewport box. Past the height that fits, it compresses down to `minimap_min_compression`, then scrolls so the view stays at the map's center. A press jumps to the row under it, a drag pans; the real scroll bar beside it is for long moves. Label rows draw as rules across the map, and `LabelStrip` names and jumps to them. It reads rows, offsets and spans from the row model, never from blocks, and draws only the bars in range (`get_bars()`).
+
+### Palette and labels
+
+The palette's label section (`#region CONTENT LIST` in `timeline_editor_visual.gd`) lists the named labels; a click calls `jump_to_label_row()`, which opens collapses and folds around it. `_update_current_label()` highlights the label being read by bisecting row offsets, so it stays cheap per scroll frame; `_hold_current_label()` keeps a jumped-to label current when the scroll clamps. `label_list_popout.gd` (`DialogicLabelListPopout`) redraws names the collapsed palette elides at full length while hovered.
+
+### Visual settings
+
+`visual_editor_settings.gd` (`DialogicVisualEditorSettings`) is the per-user look, saved as one Dictionary under `SETTING`. To add a setting, add a `Definition` to `DEFINITIONS` (label, section, tooltip, kind, range) and a var whose setter calls `_changed()`; `DialogicVisualEditorSettingsPanel` builds its row. Consumers listen to `changed(key)` and skip keys they don't read, because every slider tick emits.
+
+### Feedback
+
+`Editor/Events/EventBlock/event_block.gd` (`DialogicEventBlock`) draws the row background: a soft edge gradient on hovered and selected rows (`EDGE_ALPHA_SCALE`), and a flash on added, restored and jumped-to rows through `flash_rows()`. The flash lives on the `Row`, so a block built mid-fade continues it.
+
+## Extension points
+
+- **Chips** (`Editor/TimelineEditor/Chips/`): a `DialogicChipProvider` claims shortcode commands (`get_commands()`), describes each chip (`describe()` returning `DialogicChipInfo`), and fills the search popup (`search()`, `create()` for create rows). `DialogicChipContext` says where a chip sits (timeline, events, index, property). Optional hooks cover new-event prefill, events to insert before a chip, field problems, cast lists and voice binding. `get_timeline_actions()` adds toolbar buttons (`DialogicTimelineAction`; `Placement.START` sits after the timeline name, `AFTER_PLAY` beside Play). `DialogicChipRegistry` loads the providers once per editor session; `DialogicChipEditing` shows chips inside a `CodeEdit`. Without a provider, shortcodes stay plain text.
+- **Event editor hooks** on `DialogicEvent` (`Resources/event.gd`): `_get_editor_layout_units()` for bodies that repeat a part per item, so heights predict from the count; `_get_editor_shortcut()` for a key that adds the event, listed in the shortcut panel.
+- **`display_info` keys** read by `event_block.gd` and fields: `autofocus`, `font_scale` (`field_text_singleline.gd`), `inline_when_fits`, `content`, `dialogue`, `indicator`, `indicator_label`, `indicator_leads`, `group_starter_only`, `read_only`, `tooltip`, `placeholder`. `event_text.gd` and `event_label.gd` show typical use.
+- **Custom fields:** `ValueType.CUSTOM` with `display_info.path` to a scene whose root extends `DialogicVisualEditorField` (`Editor/Events/event_field.gd`).
+- **Runtime:** `DialogicChoiceRequirements` decides choice requirements by UID; the Text subsystem's `text_restored` signal (`Modules/Text/subsystem_text.gd`) lets a game layer rewrite a line after a load or style change.
+
+## Performance principles
+
+Measurements behind each live in nlr1 `documentation/optimization_journal_editor.md`.
+
+- **Hold what a hot getter loads,** because `load()` caches only while something holds the resource, so a getter over an unheld file re-parses it on every call. Hold it at the source; a cache in the reader fixes one caller and adds invalidation.
+- **Pooled blocks park hidden in `%Timeline`,** because leaving and re-entering the tree costs milliseconds per block while a hidden child costs almost nothing. A hidden holder node doesn't help: moving into it is a reparent.
+- **Per-frame work is O(visible), never O(rows),** because the target timelines have thousands of rows. Read offsets and spans from the row model, bisect, and draw in range.
+- **Settings reads are cached,** because the editor settings file was parsed on every read and that alone cost a scroll frame. `DialogicUtil._get_editor_settings_file()` parses once and `set_editor_setting()` updates it in place.
+
+## Verifying changes
+
+Judge on real content, because stub timelines miss the shapes (long dialogue, dense choices, relationship rows) where predictions and frame costs go wrong.
+
+- `C:\Coding Projects\dialogical_probe_virt` and its copies `dialogical_probe_chips` and `dialogical_probe_pal` are probe projects that run the developer's real huge timeline headless in the editor (`real_probe.gd`, timeline from nlr1 `content/sandbox/huge_timeline/`). Each has its own user dir, so they run in parallel; one agent per probe at a time.
+- `scratch/run2.ps1 -Name x -Flags "--real --real-metrics"` runs one mode; `scratch/b1_regress.ps1` copies an addon in and runs the six regression modes; `_pal`'s `scratch/regress_batch.ps1 -Tag x -Source <addon>` runs them in one launch and splits the logs.
+- Modes: `metrics` (predicted against built heights), `scroll` and `grow` (traces while scrolling and building), `rel` (relationship rows), `spans` (minimap spans), `bar` (scroll bar and extent). Feature probes (`k1`, `o1`, `p1`, `l1`, `chips`, ...) are listed in `real_probe.gd`.
+- **Rescan the class cache after copying in an addon with new class names** (`run2.ps1 -Scan`), because the probe scripts fail to parse against a stale cache and every mode then silently times out.
+- **A probe that flips an editor setting restores it,** because all Dialogic editor settings share `user://dialogic/editor_settings.cfg` and a flipped one changes every later mode's results.
+
+## Syncing into the game projects
+
+Game projects take a pinned `zanya` commit, never a working tree another agent is in.
+
+1. Close the project's Godot editor, because a live editor saves stale state over the copy.
+2. `git archive` the pinned commit's `addons/dialogic` to a temp folder, then `robocopy <temp> <project>\addons\dialogic /MIR /XF *.import`, so the project keeps its own import files.
+3. Back up `project_time_tracker.json` before and restore it after, because the headless runs write to it.
+4. Run two `--headless --editor --import` scans. The first after a new class name shows one-time compile errors while the class cache catches up; the second must be clean.
+5. In nlr1, run GUT. Commit the sync naming the fork commit.
