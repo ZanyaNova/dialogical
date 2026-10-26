@@ -253,6 +253,12 @@ func scroll_to_row(row: DialogicTimelineRowModel.Row, fraction := KEEP_VISIBLE) 
 	anchor_row(row)
 
 
+## Jumps to row (see JUMP_FRACTION) and flashes it, so the eye finds where it landed.
+func jump_to_row(row: DialogicTimelineRowModel.Row) -> void:
+	scroll_to_row(row, JUMP_FRACTION)
+	DialogicEventBlock.flash_rows([row])
+
+
 ## Whether row shows below the sticky rows: whole, or, when it is taller than the room there, from
 ## a top inside the room or above it down past the room's bottom. Stepping through a long row then
 ## never jumps back to its top.
