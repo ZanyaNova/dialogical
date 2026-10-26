@@ -139,6 +139,7 @@ grow_vertical = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 theme_override_styles/panel = SubResource("StyleBoxEmpty_phyjj")
+horizontal_scroll_mode = 0
 script = ExtResource("3_sap1x")
 
 [node name="Timeline" type="VBoxContainer" parent="Body/View/TimelineRow/TimelinePane/TimelineArea" unique_id=1887371894]

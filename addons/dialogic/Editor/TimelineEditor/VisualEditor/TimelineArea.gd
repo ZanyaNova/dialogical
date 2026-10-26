@@ -169,11 +169,13 @@ func _apply_settings() -> void:
 	queue_redraw()
 
 
-## Width from global_x in the timeline to the view's right edge, as at no horizontal scroll: lines
-## are cut there, and a horizontal scroll must not re-wrap them. The minimap and scroll bar sit
-## beyond that edge, outside this area.
+## Width from global_x in the timeline to the view's right edge, where rows end: the area doesn't
+## scroll sideways, so the timeline is exactly as wide as the view. The view's width is the one the
+## anchors give, which a row's minimum width can't move: a room taken from this area's own width
+## would grow with a row that outgrew it. The minimap and scroll bar sit beyond it.
 func get_room_to_edge(global_x: float) -> float:
-	return get_global_rect().end.x - global_x - scroll_horizontal
+	var view_width := get_parent_control().size.x - offset_left + offset_right
+	return global_position.x + view_width - global_x
 
 
 ## Redraws what shows selection: the lines, and the minimap's bars, which a scroll never redraws.

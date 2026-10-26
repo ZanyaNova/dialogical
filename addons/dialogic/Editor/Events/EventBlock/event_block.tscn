@@ -149,7 +149,7 @@ offset_right = 12.1
 offset_bottom = 6.6
 stretch_mode = 5
 
-[node name="HeaderContent" type="HBoxContainer" parent="Layout/PanelIndent/PanelContainer/VBox/Header" unique_id=450894660]
+[node name="HeaderContent" type="HFlowContainer" parent="Layout/PanelIndent/PanelContainer/VBox/Header" unique_id=450894660]
 unique_name_in_owner = true
 layout_mode = 2
 
