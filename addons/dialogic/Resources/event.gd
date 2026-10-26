@@ -493,10 +493,18 @@ func _enter_visual_editor(_timeline_editor:DialogicEditor) -> void:
 
 
 ## To be overridden by events whose block body repeats a part per item (a list field's rows):
-## how many it shows now. Each must add the same height; the visual editor learns it from built
-## blocks and predicts rows it hasn't built from the count.
+## how many it shows now, 0 or more. Each must add the same height; the empty body (0) may differ
+## from that step, and is learned on its own. The visual editor learns them from built blocks and
+## predicts rows it hasn't built from the count.
 func _get_editor_layout_units() -> int:
 	return 0
+
+
+## To be overridden by events the visual editor adds on a key press, as Ctrl+T adds a text event:
+## the key, matched with InputEventKey.is_match() and listed in the shortcut panel. Set
+## command_or_control_autoremap for Ctrl that is Command on macOS. null for none.
+func _get_editor_shortcut() -> InputEventKey:
+	return null
 
 #endregion
 

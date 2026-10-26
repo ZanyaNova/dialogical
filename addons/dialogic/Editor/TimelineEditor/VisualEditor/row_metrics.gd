@@ -220,7 +220,9 @@ class StateShape:
 	## The span with the line in the header (or without a line), and in the body; null until seen.
 	var span_inline: SpanShape = null
 	var span_body: SpanShape = null
-	# Bases a sample disagreed with, by (inline, units); see learn_base().
+	# By (inline, units): the instance id of the row that set each base, and bases a sample from
+	# another row disagreed with; see learn_base().
+	var _base_rows: Dictionary[Vector2i, int] = {}
 	var _doubted: Dictionary[Vector2i, float] = {}
 
 	## The values whose change outdates predictions. Not the spans: they vary per row with its fields'
@@ -229,37 +231,47 @@ class StateShape:
 		return [bases_inline.duplicate(), bases_body.duplicate(), header_offset, body_offset, right_margin,
 				rise, header_height, span_inline != null, span_body != null]
 
-	## Takes height as the base for units. One that disagrees with the base learned replaces it only
-	## once a second sample agrees: a block read mid-change (sub-nodes freed at the frame's end) shows
-	## one stray height, which would move every prediction reading it, twice.
-	func learn_base(inline: bool, units: int, height: float) -> void:
+	## Takes height, shown by the row with instance id row_id, as the base for units. A row's own new
+	## sample replaces the base it set at once: an edit to it, or a stray first read. One from another
+	## row that disagrees replaces it only once a second sample agrees: a block read mid-change
+	## (sub-nodes freed at the frame's end) shows one stray height, which would move every prediction
+	## reading it, twice.
+	func learn_base(inline: bool, units: int, height: float, row_id: int) -> void:
 		var bases := bases_inline if inline else bases_body
-		var doubt := Vector2i(int(inline), units)
-		if bases.has(units) and bases[units] != height and _doubted.get(doubt, NAN) != height:
-			_doubted[doubt] = height
+		var key := Vector2i(int(inline), units)
+		if bases.has(units) and bases[units] != height and _base_rows.get(key, 0) != row_id \
+				and _doubted.get(key, NAN) != height:
+			_doubted[key] = height
 			return
 		bases[units] = height
-		_doubted.erase(doubt)
+		_base_rows[key] = row_id
+		_doubted.erase(key)
 
-	## The base for units: as seen, else along the line through the two nearest counts seen, or the
-	## nearest one at step a unit (NAN: none known); -1 while none was seen.
+	## The base for units: as seen, else along the line through the two nearest counts of at least one
+	## seen, or the nearest one at step a unit (NAN: none known); -1 while none was seen. A count of 0
+	## predicts only itself, and unseen takes the smallest count's base: an empty body need not differ
+	## from one unit by a unit's step.
 	func get_base(inline: bool, units: int, step: float) -> float:
 		var bases := bases_inline if inline else bases_body
 		if bases.has(units) or bases.is_empty():
 			return bases.get(units, -1.0)
-		var counts := bases.keys()
+		var counts := bases.keys().filter(func(count: int) -> bool: return count >= 1)
+		if counts.is_empty():
+			return bases[0]
 		counts.sort_custom(func(a: int, b: int) -> bool: return absi(a - units) < absi(b - units))
 		var near: int = counts[0]
+		if units == 0:
+			return bases[near]
 		if counts.size() > 1:
 			step = (bases[counts[1]] - bases[near]) / (counts[1] - near)
 		return bases[near] + (units - near) * (0.0 if is_nan(step) else step)
 
-	## Height a unit adds, from two counts seen; NAN before.
+	## Height a unit adds, from two counts of at least one seen; NAN before.
 	func get_step(inline: bool) -> float:
 		var bases := bases_inline if inline else bases_body
-		if bases.size() < 2:
+		var counts := bases.keys().filter(func(count: int) -> bool: return count >= 1)
+		if counts.size() < 2:
 			return NAN
-		var counts := bases.keys()
 		return (bases[counts[1]] - bases[counts[0]]) / (counts[1] - counts[0])
 
 
@@ -415,7 +427,7 @@ func _learn_row_shape(row: DialogicTimelineRowModel.Row, sample: Sample) -> void
 
 func _learn_state(type: TypeShape, state: StateShape, row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
 	var inline := sample.inline_style == null or row.text_inline
-	state.learn_base(inline, _get_units(row), sample.height - sample.text_height)
+	state.learn_base(inline, _get_units(row), sample.height - sample.text_height, row.get_instance_id())
 	if not is_nan(state.get_step(inline)):
 		type.unit_step = state.get_step(inline)
 	if inline:
@@ -441,15 +453,6 @@ func _learn_state(type: TypeShape, state: StateShape, row: DialogicTimelineRowMo
 		state.body_offset = sample.body_offset
 		if type.body_offset < 0.0:
 			type.body_offset = sample.body_offset
-
-
-## Whether a built block of row's type has shown the state row is in.
-func knows(row: DialogicTimelineRowModel.Row) -> bool:
-	var type: TypeShape = _types.get(_get_type_key(row))
-	var state: StateShape = type.states.get(_get_key(row)) if type else null
-	if state == null:
-		return false
-	return state.get_base(row.text_inline or type.inline_style == null, _get_units(row), type.unit_step) >= 0.0
 
 
 ## Whether row's last prediction read a type or state whose learned values changed since. A change to
@@ -689,8 +692,15 @@ func _get_key(row: DialogicTimelineRowModel.Row) -> String:
 
 
 # The repeated parts row's body shows, which its height grows with; see
-# DialogicEvent._get_editor_layout_units(). None while collapsed, which hides the body.
+# DialogicEvent._get_editor_layout_units(). None while collapsed or folded, which hide the body.
 static func _get_units(row: DialogicTimelineRowModel.Row) -> int:
-	return 0 if row.is_end() or row.collapsed else row.event._get_editor_layout_units()
+	if row.is_end() or row.collapsed or row.is_group_folded():
+		return 0
+	var units := row.event._get_editor_layout_units()
+	if units < 0:
+		push_error("[Dialogic] %s._get_editor_layout_units() returned %d; it counts parts, so 0 or more."
+				% [row.event.event_name, units])
+		return 0
+	return units
 
 #endregion

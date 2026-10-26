@@ -1547,7 +1547,8 @@ func _on_width_held() -> void:
 # Whether rows laid out at widths a lay out differently at b. The timeline's width follows its widest
 # row, so it changes as rows are built and freed, but a line's room is cut at the visible edge:
 # past it by a row's right margin, the width no longer reaches any line (see
-# DialogicRowMetrics.predict()).
+# DialogicRowMetrics.predict()). Wrapping non-line fields (a Choice's multiline cues) wrap at the
+# full row width and are measured, not predicted per width.
 func _moves_layout(a: Vector2, b: Vector2) -> bool:
 	return a.y != b.y or a.x != b.x and minf(a.x, b.x) < b.y + row_metrics.get_max_right_margin()
 
@@ -2041,6 +2042,9 @@ func _input(event:InputEvent) -> void:
 			play_from_here()
 			get_viewport().set_input_as_handled()
 
+	if event is InputEventKey and not get_viewport().is_input_handled():
+		_add_event_by_shortcut(event)
+
 	## Some shortcuts should be disabled when writing text.
 	var focus_owner: Control = get_viewport().gui_get_focus_owner()
 	if focus_owner is TextEdit or focus_owner is LineEdit or (focus_owner is Button and focus_owner.get_parent_control().name == "Spin"):
@@ -2142,6 +2146,19 @@ func _input(event:InputEvent) -> void:
 				offset_rows_by_index(selection, +1)
 
 				get_viewport().set_input_as_handled()
+
+
+# Adds a fresh event of the type whose DialogicEvent._get_editor_shortcut() key is pressed, as the
+# Add Event buttons do.
+func _add_event_by_shortcut(key: InputEventKey) -> void:
+	for cached: DialogicEvent in DialogicResourceUtil.get_event_cache():
+		var shortcut := cached._get_editor_shortcut()
+		if shortcut and shortcut.is_match(key):
+			get_viewport().set_input_as_handled()
+			var resource: DialogicEvent = cached.duplicate()
+			resource._load_custom_defaults()
+			_add_event_button_pressed(resource, true)
+			return
 
 
 func get_previous_character(double_previous := false) -> DialogicCharacter:

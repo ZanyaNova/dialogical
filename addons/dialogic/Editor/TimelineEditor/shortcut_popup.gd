@@ -75,7 +75,15 @@ func reload_shortcuts() -> void:
 		i.queue_free()
 
 	var is_text_editor: bool = %TextEditor.visible
-	for i in _process_shortcuts_for_platform(shortcuts):
+	# Events with their own key (DialogicEvent._get_editor_shortcut()) follow the built-in Add ones.
+	var listed := shortcuts.duplicate()
+	var at := listed.find({"shortcut":"Ctrl+L", "text":"Add Label event", "editor":"VisualEditor"}) + 1
+	for event: DialogicEvent in DialogicResourceUtil.get_event_cache():
+		var key := event._get_editor_shortcut()
+		if key:
+			listed.insert(at, {"shortcut":key.as_text(), "text":"Add %s event" % event.event_name, "editor":"VisualEditor"})
+			at += 1
+	for i in _process_shortcuts_for_platform(listed):
 		if i.is_empty():
 			%ShortcutList.add_child(HSeparator.new())
 			%ShortcutList.add_child(HSeparator.new())
