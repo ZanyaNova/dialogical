@@ -180,9 +180,9 @@ class GrownField:
 		grown.width = field.size.x
 		return grown
 
-	## Its width showing event's value.
-	func get_width(event: DialogicEvent) -> float:
-		return DialogicRowMetrics.get_grown_field_width(style, str(event.get(property)), placeholder)
+	## Its width showing text.
+	func get_width(text: String) -> float:
+		return DialogicRowMetrics.get_grown_field_width(style, text, placeholder)
 
 
 ## Where a row's minimap span (DialogicEventBlock.get_content_span()) lies, past its indent unless
@@ -269,6 +269,11 @@ class Memo:
 	## The raw line layout_text was built for; empty when a chip refit outdated it.
 	var raw_text := ""
 	var layout_text := ""
+	## What the prediction read of the row's event that no learning changes, as reading it again can
+	## cost (a getter loading a resource): its shown conditions (see _get_key()), -1 until read, and
+	## its grown fields' text by property. See forget_event_reads().
+	var shown_fields := -1
+	var field_texts: Dictionary[String, String] = {}
 
 
 # What a type's blocks showed in one state (see _get_key()): its fixed height and line geometry.
@@ -460,6 +465,7 @@ func get_max_right_margin() -> float:
 ## Each shape's version moves only when its values change, so a settle that teaches nothing new
 ## outdates no prediction.
 func learn(row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
+	forget_event_reads(row)
 	var key := _get_key(row)
 	_learn_row_shape(row, sample, key)
 	if sample.properties_open:
@@ -600,6 +606,15 @@ func forget_chip_layout(row: DialogicTimelineRowModel.Row) -> void:
 		row.memo.inputs = []
 
 
+## Drops what row's prediction read of its event, for when it may have changed: an edit, a block
+## that showed it, or a row state change. A prediction that only learning outdated reads it again
+## from the memo.
+func forget_event_reads(row: DialogicTimelineRowModel.Row) -> void:
+	if row.memo:
+		row.memo.shown_fields = -1
+		row.memo.field_texts.clear()
+
+
 ## Drops the minimap span row keeps, for an edit made while it has no block: its fields' widths
 ## may have changed.
 func forget_row_span(row: DialogicTimelineRowModel.Row) -> void:
@@ -615,6 +630,8 @@ func forget_row_span(row: DialogicTimelineRowModel.Row) -> void:
 ## the memoized height.
 func predict(row: DialogicTimelineRowModel.Row, width: float, visible_width: float,
 		settings: DialogicVisualEditorSettings, chips: DialogicChipContext) -> float:
+	if row.memo == null:
+		row.memo = Memo.new()
 	var type_key := _get_type_key(row)
 	var type: TypeShape = _types.get(type_key)
 	var key := _get_key(row)
@@ -631,12 +648,10 @@ func predict(row: DialogicTimelineRowModel.Row, width: float, visible_width: flo
 			line_bound, visible_width, row.text_inline, row.entry == null, hug, settings.dialogue_max_width,
 			DialogicUtil.get_editor_scale(), units]
 	var geometry := _get_stand_in(type, key) if type else null
-	if row.memo and row.memo.inputs == inputs:
+	if row.memo.inputs == inputs:
 		if row.memo.width != width:
 			respan(row, width)
 		return row.memo.height
-	if row.memo == null:
-		row.memo = Memo.new()
 	# The line's width and the height it adds in the body.
 	var line := Vector2(-1.0, 0.0)
 	if has_line:
@@ -737,14 +752,23 @@ static func _size_span(row: DialogicTimelineRowModel.Row) -> void:
 	var shift := 0.0
 	var line_shift := 0.0
 	for field in span.grown:
-		var delta := ceilf(field.get_width(row.event)) - field.width
+		var delta := ceilf(field.get_width(_get_field_text(row, field.property))) - field.width
 		shift += delta
 		if field.before_line:
 			line_shift += delta
 	memo.span_header_end = span.header_end + shift
 	memo.span_line_left = span.line_left + line_shift if span.line_left >= 0.0 else -1.0
 	if memo.span_line_width < 0.0:
-		memo.span_line_width = span.line_field.get_width(row.event) if span.line_field else span.line_width
+		memo.span_line_width = span.line_field.get_width(_get_field_text(row, span.line_field.property)) \
+				if span.line_field else span.line_width
+
+
+# row's event's value of property as text, read once until forget_event_reads().
+static func _get_field_text(row: DialogicTimelineRowModel.Row, property: String) -> String:
+	var texts := row.memo.field_texts
+	if not texts.has(property):
+		texts[property] = str(row.event.get(property))
+	return texts[property]
 
 
 # row's minimap span from the timeline's left: its memo's span shape placed in a row width wide.
@@ -806,8 +830,13 @@ func _get_key(row: DialogicTimelineRowModel.Row) -> String:
 		return ""
 	var contained := not row.contained_events.is_empty()
 	var end_margin := row.end != null and (contained == row.collapsed)
-	# Which conditional fields show: a speaker field, say, sets the header height.
-	var shown_fields := DialogicTimelineRowModel.get_event_fields(row.event).get_shown_conditions(row.event)
+	# Which conditional fields show: a speaker field, say, sets the header height. Read once per row
+	# until forget_event_reads().
+	var shown_fields := row.memo.shown_fields if row.memo else -1
+	if shown_fields < 0:
+		shown_fields = DialogicTimelineRowModel.get_event_fields(row.event).get_shown_conditions(row.event)
+		if row.memo:
+			row.memo.shown_fields = shown_fields
 	return "%d%d%d%d %d" % [int(row.is_group_starter()), int(row.is_group_folded()), int(row.collapsed),
 			int(end_margin), shown_fields]
 

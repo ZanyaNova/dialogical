@@ -1620,8 +1620,10 @@ func _settle_rows() -> void:
 		set_process(true)
 	var learned := row_metrics.get_version() != version
 	var due: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
+	# A marked row's event or state may have changed; any other only reads learning that moved.
 	for row in _row_model.take_rows_to_predict():
 		due[row] = true
+		row_metrics.forget_event_reads(row)
 	var targets: Array[DialogicTimelineRowModel.Row] = []
 	for row in _row_model.rows:
 		if row.entry and row.measured_height >= 0.0:
