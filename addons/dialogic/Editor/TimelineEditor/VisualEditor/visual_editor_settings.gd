@@ -47,6 +47,8 @@ static var DEFINITIONS: Array[Definition] = [
 	Definition.new(&"minimap_min_compression", "Minimap min compression", LAYOUT,
 			"How far the minimap shrinks a long timeline to fit it whole, as a fraction of its full scale. Lower fits more before the map scrolls and the scroll bar returns; higher keeps short rows apart.",
 			Kind.FLOAT, 0.1, 1.0, 0.05),
+	Definition.new(&"minimap_labels_pinned", "Pin minimap labels", LAYOUT,
+			"Label icons stay in a column beside the minimap, which narrows the rows; off, they show over the rows while the mouse is on the map. Click an icon to jump to its label."),
 	Definition.new(&"dialogue_right_justified", "Dialogue right-justified", LAYOUT,
 			"Spoken lines hug the right edge of their row; off, they follow the speaker."),
 	Definition.new(&"choices_right_justified", "Choices right-justified", LAYOUT,
@@ -62,6 +64,9 @@ static var DEFINITIONS: Array[Definition] = [
 			"Vertical gap between timeline rows, in pixels.", Kind.FLOAT, 0.0, 24.0, 1.0),
 	Definition.new(&"line_opacity", "Line opacity", THEME,
 			"Opacity of hierarchy lines whose event isn't selected. Group lines stay fainter.", Kind.FLOAT),
+	Definition.new(&"line_width", "Line width", THEME,
+			"Thickness of the hierarchy lines down from branch, group and list icons, in pixels. Thinner reads quieter beside the rows; thicker finds a branch's end at a glance.",
+			Kind.FLOAT, 1.0, 6.0, 0.5),
 	Definition.new(&"icon_backgrounds", "Use icon backgrounds", THEME,
 			"Event icons sit on a block of the event's color; off, the icon itself takes the color."),
 	Definition.new(&"row_highlight_unfocused", "Row highlight, unfocused", THEME,
@@ -91,6 +96,8 @@ var minimap := true:
 ## Fraction of DialogicTimelineMinimap.MAP_SCALE the map may shrink to; 1 never shrinks it.
 var minimap_min_compression := 0.35:
 	set(value): minimap_min_compression = value; _changed(&"minimap_min_compression")
+var minimap_labels_pinned := false:
+	set(value): minimap_labels_pinned = value; _changed(&"minimap_labels_pinned")
 var dialogue_right_justified := true:
 	set(value): dialogue_right_justified = value; _changed(&"dialogue_right_justified")
 var choices_right_justified := true:
@@ -107,6 +114,9 @@ var row_spacing := 7.0:
 	set(value): row_spacing = value; _changed(&"row_spacing")
 var line_opacity := 0.14:
 	set(value): line_opacity = value; _changed(&"line_opacity")
+## In unscaled pixels.
+var line_width := 2.0:
+	set(value): line_width = value; _changed(&"line_width")
 var icon_backgrounds := false:
 	set(value): icon_backgrounds = value; _changed(&"icon_backgrounds")
 var row_highlight_unfocused := 0.05:
