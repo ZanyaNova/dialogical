@@ -42,6 +42,9 @@ var hotkey_behaviour := HotkeyBehaviour.NONE
 
 enum InvalidChoiceBehaviour {NOTHING, AUTO_SKIP}
 var invalid_choice_behaviour := InvalidChoiceBehaviour.AUTO_SKIP
+
+## What questions whose visited_action is DEFAULT show for choices picked before.
+var visited_behaviour := DialogicChoiceEvent.VisitedActions.SHOW
 ### INTERNALS
 
 ## The button choice_hovered was last emitted for, so a mouse entering a button that
@@ -69,6 +72,10 @@ func _ready() -> void:
 	autofocus_first_choice = ProjectSettings.get_setting('dialogic/choices/autofocus_first', autofocus_first_choice)
 	hotkey_behaviour = ProjectSettings.get_setting('dialogic/choices/hotkey_behaviour', hotkey_behaviour)
 	default_false_behaviour = ProjectSettings.get_setting('dialogic/choices/def_false_behaviour', default_false_behaviour)
+	visited_behaviour = ProjectSettings.get_setting('dialogic/choices/visited_behaviour', visited_behaviour)
+	if visited_behaviour == DialogicChoiceEvent.VisitedActions.DEFAULT:
+		push_error("[Dialogic] 'dialogic/choices/visited_behaviour' can't be Default; showing visited choices.")
+		visited_behaviour = DialogicChoiceEvent.VisitedActions.SHOW
 
 
 func _post_install() -> void:
@@ -98,31 +105,49 @@ func hide_all_choices() -> void:
 ##		{'event_index':15, 'button_index':2, 'disabled':false, 'text':"My Choice2", 'visible':true},
 ##	]
 ## 'invalid':false # is true if all choices are either invisible or disabled
+## 'exhausted':false # is true if no choice is usable and some are hidden for being picked before
 ## 'group_cue':"" # the first choice's group_cue, opaque to Dialogic
 ## }
+## Each choice also has 'visited_before' and 'dimmed' (picked before, and the question dims those).
 func get_current_question_info() -> Dictionary:
-	var question_info := {'choices':[], 'group_cue':""}
+	return get_question_info(dialogic.current_event_idx)
+
+
+## The info get_current_question_info() describes, for the question whose first choice is at
+## first_index.
+func get_question_info(first_index: int) -> Dictionary:
+	var question_info := {'choices':[], 'group_cue':"", 'invalid':true, 'exhausted':false}
+	var events: Array = dialogic.current_timeline_events
+	if first_index < 0 or first_index >= len(events) or not events[first_index] is DialogicChoiceEvent:
+		return question_info
+	var first_event: DialogicChoiceEvent = events[first_index]
+	question_info['group_cue'] = first_event.group_cue
+	var visited_action := _get_visited_action(first_event)
 
 	var button_idx := 1
 	var any_valid := false
-	for choice_index in get_current_choice_indexes():
-		var event: DialogicEvent = dialogic.current_timeline_events[choice_index]
-
-		if not event is DialogicChoiceEvent:
-			continue
-
-		var choice_event: DialogicChoiceEvent = event
-		if question_info['choices'].is_empty():
-			question_info['group_cue'] = choice_event.group_cue
+	var any_hidden_as_visited := false
+	for choice_index in DialogicChoiceEvent.get_question_choices(events, first_index):
+		var choice_event: DialogicChoiceEvent = events[choice_index]
 		var choice_info := {}
 		choice_info['event_index'] = choice_index
 		choice_info['button_index'] = button_idx
+
+		var visited := _is_choice_visited(choice_index)
+		choice_info['visited_before'] = visited
+		choice_info['dimmed'] = visited and visited_action == DialogicChoiceEvent.VisitedActions.DIM
+		var hidden_as_visited := visited and visited_action == DialogicChoiceEvent.VisitedActions.HIDE
 
 		# Check Condition and RequirementSet; both must pass.
 		var condition: String = choice_event.condition
 		var condition_met: bool = condition.is_empty() or dialogic.Expressions.execute_condition(condition)
 
-		if condition_met and _is_requirement_met(choice_event):
+		if hidden_as_visited:
+			any_hidden_as_visited = true
+			choice_info['disabled'] = true
+			choice_info['text'] = choice_event.get_property_translated('text')
+			choice_info['visible'] = false
+		elif condition_met and _is_requirement_met(choice_event):
 			any_valid = true
 			choice_info['disabled'] = false
 			choice_info['text'] = choice_event.get_property_translated('text')
@@ -147,12 +172,10 @@ func get_current_question_info() -> Dictionary:
 		choice_info['hover_cue'] = choice_event.hover_cue
 		choice_info.merge(choice_event.extra_data)
 
-		if dialogic.has_subsystem('History'):
-			choice_info['visited_before'] = dialogic.History.has_event_been_visited(choice_index)
-
 		question_info['choices'].append(choice_info)
 
 	question_info["invalid"] = not any_valid
+	question_info["exhausted"] = not any_valid and any_hidden_as_visited
 	return question_info
 
 
@@ -169,6 +192,65 @@ func _is_requirement_met(choice_event: DialogicChoiceEvent) -> bool:
 		return false
 	var requirements := dialogic.get_subsystem(subsystem_name) as DialogicChoiceRequirements
 	return requirements.is_met(choice_event.requirement_uid)
+
+
+## Whether the question at index (its first choice, or the text line before it) shows when
+## reached. A closed question (DialogicChoiceEvent._is_question_closed()) and an exhausted one
+## (every choice hidden for being picked before) are passed over; the text before them then
+## waits for input like any line.
+func is_open_question(index: int) -> bool:
+	if not is_question(index):
+		return false
+	var events: Array = dialogic.current_timeline_events
+	var first_index := index if events[index] is DialogicChoiceEvent else index + 1
+	var first_event: DialogicChoiceEvent = events[first_index]
+	if first_event._is_question_closed(events, first_index):
+		return false
+	return not get_question_info(first_index).exhausted
+
+
+## Continues after the question whose first choice is at first_index without showing it.
+func pass_question(first_index: int) -> void:
+	var events: Array = dialogic.current_timeline_events
+	dialogic.current_state = dialogic.States.IDLE
+	dialogic.current_event_idx = DialogicChoiceEvent.get_end_index(events, first_index) - 1
+	dialogic.handle_next_event()
+
+
+## The question's own visited action, or the project's when it says DEFAULT.
+func _get_visited_action(first_event: DialogicChoiceEvent) -> DialogicChoiceEvent.VisitedActions:
+	if first_event.visited_action == DialogicChoiceEvent.VisitedActions.DEFAULT:
+		return visited_behaviour
+	return first_event.visited_action
+
+
+## Asks the registered DialogicChoiceVisits, else Dialogic's History (whose visits are keyed by
+## event index, so they drift when the timeline is edited).
+func _is_choice_visited(choice_index: int) -> bool:
+	if dialogic.has_subsystem(DialogicChoiceVisits.SUBSYSTEM_NAME):
+		var visits := dialogic.get_subsystem(DialogicChoiceVisits.SUBSYSTEM_NAME) as DialogicChoiceVisits
+		return visits.is_visited(get_choice_visit_key(choice_index))
+	if dialogic.has_subsystem('History'):
+		return dialogic.History.has_event_been_visited(choice_index)
+	return false
+
+
+## A key naming the choice at index by its place in the story, not its index: its timeline, and
+## for it and each choice enclosing it, its text and the line before its question. Edits elsewhere
+## keep the key; rewording the choice, its prompt or an enclosing choice starts it fresh.
+func get_choice_visit_key(index: int) -> String:
+	var events: Array = dialogic.current_timeline_events
+	var parts: PackedStringArray = []
+	var choice_index := index
+	while choice_index >= 0:
+		parts.append((events[choice_index] as DialogicChoiceEvent).text)
+		var first_index := DialogicChoiceEvent.get_question_start(events, choice_index)
+		parts.append(events[first_index - 1].event_node_as_text if first_index > 0 else "")
+		choice_index = DialogicChoiceEvent.get_enclosing_choice(events, first_index)
+	var timeline_path: String = dialogic.current_timeline.resource_path
+	var timeline_uid := String(ZUtils.get_resource_uid_from_path(timeline_path))
+	var timeline_key := timeline_path if timeline_uid.is_empty() else timeline_uid
+	return "%s/%s" % [timeline_key, "\n".join(parts).md5_text().substr(0, 16)]
 
 
 func show_current_question(instant:=true) -> void:
@@ -304,6 +386,13 @@ func _on_choice_selected(choice_info := {}) -> void:
 			dialogic.History.store_simple_history_entry(choice_info.text, "Choice", {'all_choices': all_choices})
 		if dialogic.has_subsystem("History"):
 			dialogic.History.mark_event_as_visited(choice_info.event_index)
+	if dialogic.has_subsystem(DialogicChoiceVisits.SUBSYSTEM_NAME):
+		var visits := dialogic.get_subsystem(DialogicChoiceVisits.SUBSYSTEM_NAME) as DialogicChoiceVisits
+		visits.mark_visited(get_choice_visit_key(choice_info.event_index))
+
+	var events: Array = dialogic.current_timeline_events
+	var choice_event: DialogicChoiceEvent = events[choice_info.event_index]
+	choice_event._on_chosen(events, choice_info.event_index)
 
 	choice_selected.emit(choice_info)
 	hide_all_choices()
@@ -368,21 +457,7 @@ func _on_choice_unhovered(node: DialogicNode_ChoiceButton, choice_info: Dictiona
 
 ## Returns the indexes of the choice events related to the current question.
 func get_current_choice_indexes() -> Array:
-	var choices := []
-	var index := dialogic.current_event_idx-1
-	while true:
-		index += 1
-		if index >= len(dialogic.current_timeline_events):
-			break
-
-		var event: DialogicEvent = dialogic.current_timeline_events[index]
-		if event is DialogicChoiceEvent:
-			choices.append(index)
-			index = event.get_end_branch_index()
-		else:
-			break
-
-	return choices
+	return DialogicChoiceEvent.get_question_choices(dialogic.current_timeline_events, dialogic.current_event_idx)
 
 
 ## Forward the dialogic action to the focused button

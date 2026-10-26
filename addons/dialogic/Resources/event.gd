@@ -311,6 +311,13 @@ func get_shortcode_parameters() -> Dictionary:
 	return {}
 
 
+## Called in the editor as the timeline holding this event saves, before it is written. An event
+## whose saved data depends on its neighbours settles it here, and returns true when that changed
+## what to_text() writes. events are the timeline's, end branches included; index is this event's.
+func _prepare_save(_events: Array, _index: int) -> bool:
+	return false
+
+
 ## Returns a readable presentation of the event (This is how it's stored).
 ## By default it uses a shortcode format, but can be overridden.
 func to_text() -> String:

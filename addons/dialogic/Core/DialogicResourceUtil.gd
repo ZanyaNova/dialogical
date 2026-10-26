@@ -258,11 +258,29 @@ static func update_event_cache() -> Array:
 		elif not removed in listed_events:
 			push_error("[Dialogic] An indexer's _get_removed_events() lists '%s', which no indexer's _get_events() returns." % removed)
 
+	_put_subclasses_first(event_cache)
+
 	# Events are checked in order while testing them. EndBranch needs to be first, Text needs to be last
 	event_cache.push_front(DialogicEndBranchEvent.new())
 	event_cache.push_back(DialogicTextEvent.new())
 
 	return event_cache
+
+
+## Moves each event ahead of every event it extends, keeping the rest in order. A subclass
+## accepts a narrower set of lines than its base, so it must be tested first to claim them.
+static func _put_subclasses_first(events: Array) -> void:
+	for index in len(events):
+		var first_base := index
+		var base_script: Script = events[index].get_script().get_base_script()
+		while base_script:
+			for earlier in first_base:
+				if events[earlier].get_script() == base_script:
+					first_base = earlier
+					break
+			base_script = base_script.get_base_script()
+		if first_base < index:
+			events.insert(first_base, events.pop_at(index))
 
 #endregion
 

@@ -14,7 +14,8 @@ func refresh() -> void:
 
 
 func _on_add_choice_pressed() -> void:
-	var resource := DialogicChoiceEvent.new()
+	# The same kind of choice as the one this ends, so a subclass's run stays one kind.
+	var resource: DialogicChoiceEvent = parent_resource.get_script().new()
 	resource.created_by_button = true
 	visual_editor.add_event_undoable(resource, visual_editor.get_entry_index(get_parent()) + 1)
 	visual_editor.indent_events()

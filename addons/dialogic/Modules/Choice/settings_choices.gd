@@ -6,6 +6,8 @@ func _refresh() -> void:
 	%Delay.value = ProjectSettings.get_setting('dialogic/choices/delay', 0.2)
 	%FalseBehaviour.select(ProjectSettings.get_setting('dialogic/choices/def_false_behaviour', 0))
 	%HotkeyType.select(ProjectSettings.get_setting('dialogic/choices/hotkey_behaviour', 0))
+	%VisitedBehaviour.select(%VisitedBehaviour.get_item_index(ProjectSettings.get_setting(
+			'dialogic/choices/visited_behaviour', DialogicChoiceEvent.VisitedActions.SHOW)))
 
 	var reveal_delay: float = ProjectSettings.get_setting('dialogic/choices/reveal_delay', 0)
 	var reveal_by_input: bool = ProjectSettings.get_setting('dialogic/choices/reveal_by_input', false)
@@ -27,6 +29,11 @@ func _on_Autofocus_toggled(button_pressed: bool) -> void:
 
 func _on_FalseBehaviour_item_selected(index) -> void:
 	ProjectSettings.set_setting('dialogic/choices/def_false_behaviour', index)
+	ProjectSettings.save()
+
+
+func _on_visited_behaviour_item_selected(index: int) -> void:
+	ProjectSettings.set_setting('dialogic/choices/visited_behaviour', %VisitedBehaviour.get_item_id(index))
 	ProjectSettings.save()
 
 

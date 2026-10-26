@@ -21,6 +21,8 @@ func _recognize(resource: Resource) -> bool:
 ## Save the resource
 func _save(resource: Resource, path: String = '', _flags: int = 0) -> Error:
 	if resource.get_meta("timeline_not_saved", false):
+		if Engine.is_editor_hint():
+			_prepare_events(resource as DialogicTimeline)
 		var timeline_as_text: String = resource.as_text()
 
 		var file := FileAccess.open(path, FileAccess.WRITE)
@@ -31,3 +33,18 @@ func _save(resource: Resource, path: String = '', _flags: int = 0) -> Error:
 		file.close()
 
 	return OK
+
+
+## Runs each event's _prepare_save(). A timeline saved from the text editor holds raw lines, kept
+## as typed: its events are parsed into a copy, so their side effects (such as content files they
+## create) happen, and what they would settle in the text is settled on the next visual save.
+func _prepare_events(timeline: DialogicTimeline) -> void:
+	var processed := timeline
+	if not timeline.events_processed:
+		processed = DialogicTimeline.new()
+		processed.from_text(timeline.as_text())
+		processed.process()
+	for index in len(processed.events):
+		var event: DialogicEvent = processed.events[index]
+		if event._prepare_save(processed.events, index) and processed == timeline:
+			event.update_text_version()

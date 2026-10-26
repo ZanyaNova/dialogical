@@ -216,8 +216,8 @@ func _execute() -> void:
 		else:
 			reveal_next_segment = true
 
-		# Handling potential Choice Events.
-		if section_idx == len(split_text)-1 and dialogic.has_subsystem('Choices') and dialogic.Choices.is_question(dialogic.current_event_idx):
+		# Handling potential Choice Events. A question that will be passed over leaves this line waiting.
+		if section_idx == len(split_text)-1 and dialogic.has_subsystem('Choices') and dialogic.Choices.is_open_question(dialogic.current_event_idx):
 			dialogic.Text.show_next_indicators(true)
 
 			finish()

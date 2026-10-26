@@ -5,6 +5,9 @@ extends DialogicEvent
 ## Event that allows adding choices. Needs to go after a text event (or another choices EndBranch).
 
 enum ElseActions {HIDE=0, DISABLE=1, DEFAULT=2}
+## What a question shows for a choice the player already picked once. DEFAULT takes the
+## 'dialogic/choices/visited_behaviour' project setting.
+enum VisitedActions {DEFAULT=0, SHOW=1, DIM=2, HIDE=3}
 
 
 ### Settings
@@ -37,6 +40,9 @@ enum ElseActions {HIDE=0, DISABLE=1, DEFAULT=2}
 ## and again when a hovered choice is left. Only the run's first choice's is used; Dialogic never
 ## reads it.
 @export var group_cue := ""
+## What this run of choices shows for choices already picked; DialogicChoiceVisits remembers
+## them. Only the run's first choice's is used.
+@export var visited_action := VisitedActions.DEFAULT
 
 
 ## UI helper
@@ -51,16 +57,49 @@ var requirement_display_name := ""
 
 #endregion
 
-# The shortcode may hold bracketed values: chip fields store shortcodes, unescaped.
-var regex := RegEx.create_from_string(r'- (?<text>(?>\\\||(?(?=.*\|)[^|]|(?!\[if)[^|]))*)\|?\s*(\[if(?<condition>([^\]\[]|\[[^\]]*\])+)\])?\s*(\[(?<shortcode>([^\]\[]|\[[^\]]*\])*)\])?')
+## Parses a choice line. Built once per line prefix, so a subclass with its own
+## _get_line_prefix() parses its own lines. The shortcode may hold bracketed values: chip fields
+## store shortcodes, unescaped.
+var regex: RegEx:
+	get:
+		var prefix := _get_line_prefix()
+		if not _regex_by_prefix.has(prefix):
+			_regex_by_prefix[prefix] = RegEx.create_from_string(prefix + r' (?<text>(?>\\\||(?(?=.*\|)[^|]|(?!\[if)[^|]))*)\|?\s*(\[if(?<condition>([^\]\[]|\[[^\]]*\])+)\])?\s*(\[(?<shortcode>([^\]\[]|\[[^\]]*\])*)\])?')
+		return _regex_by_prefix[prefix]
+
+static var _regex_by_prefix: Dictionary[String, RegEx] = {}
 
 #region EXECUTION
 ################################################################################
 
+## A closed question (see _is_question_closed()) is passed over as if its choices weren't there.
 func _execute() -> void:
-	if dialogic.Choices.is_question(dialogic.current_event_idx):
+	var index := dialogic.current_event_idx
+	if not dialogic.Choices.is_question(index):
+		return
+	if dialogic.Choices.is_open_question(index):
 		dialogic.current_state = dialogic.States.AWAITING_CHOICE
 		dialogic.Choices.show_current_question(false)
+	else:
+		dialogic.Choices.pass_question(index)
+
+
+## Asked of a question's first choice: whether the question is spent and is passed over without
+## showing. events are the timeline's, end branches included; index is this event's.
+func _is_question_closed(_events: Array, _index: int) -> bool:
+	return false
+
+
+## Called when the player picks this choice, before its branch runs. events are the timeline's,
+## end branches included; index is this event's.
+func _on_chosen(_events: Array, _index: int) -> void:
+	pass
+
+
+## The text that starts this event's lines. A subclass with its own prefix is told apart from a
+## plain choice by it; it must be a regex literal.
+func _get_line_prefix() -> String:
+	return "-"
 
 
 func _is_branch_starter() -> bool:
@@ -106,12 +145,17 @@ func _init() -> void:
 func _get_end_branch_control() -> Control:
 	var path: String = get_script().resource_path
 	if not _end_control_scenes.has(path):
-		_end_control_scenes[path] = load(path.get_base_dir().path_join('ui_choice_end.tscn'))
+		var scene_path := path.get_base_dir().path_join('ui_choice_end.tscn')
+		if not ResourceLoader.exists(scene_path):
+			scene_path = CHOICE_END_SCENE_PATH
+		_end_control_scenes[path] = load(scene_path)
 	return _end_control_scenes[path].instantiate()
 
 
+const CHOICE_END_SCENE_PATH := "res://addons/dialogic/Modules/Choice/ui_choice_end.tscn"
+
 # Held once loaded, so each end marker doesn't parse the scene again. Keyed by script path: a
-# subclass in another folder shares this static but has its own scene.
+# subclass in another folder shares this static and uses its own folder's scene, or this one's.
 static var _end_control_scenes: Dictionary[String, PackedScene] = {}
 
 
@@ -122,7 +166,7 @@ func _get_group_summary() -> String:
 ## Whether the choice at index in events starts its run, the question's first choice: the event
 ## before it is not the end of another choice. events include end branches, as a timeline's do.
 ## The run's first choice holds group_name and group_cue.
-static func starts_group(events: Array[DialogicEvent], index: int) -> bool:
+static func starts_group(events: Array, index: int) -> bool:
 	if index <= 0 or not events[index - 1] is DialogicEndBranchEvent:
 		return true
 	var depth := 0
@@ -134,6 +178,64 @@ static func starts_group(events: Array[DialogicEvent], index: int) -> bool:
 			if depth == 0:
 				return not events[i] is DialogicChoiceEvent
 	return true
+
+
+## The index of the first choice of the question holding the choice at index.
+static func get_question_start(events: Array, index: int) -> int:
+	while not starts_group(events, index):
+		index = get_opener_index(events, index - 1)
+	return index
+
+
+## The indexes of the choices of the question starting at first_index.
+static func get_question_choices(events: Array, first_index: int) -> Array[int]:
+	var choices: Array[int] = []
+	var index := first_index
+	while index < len(events) and events[index] is DialogicChoiceEvent:
+		choices.append(index)
+		index = get_end_index(events, index) + 1
+	return choices
+
+
+## The index of the end branch closing the branching event at opener_index.
+static func get_end_index(events: Array, opener_index: int) -> int:
+	var depth := 0
+	for i in range(opener_index + 1, len(events)):
+		if events[i] is DialogicEndBranchEvent:
+			if depth == 0:
+				return i
+			depth -= 1
+		elif events[i].can_contain_events:
+			depth += 1
+	return len(events)
+
+
+## The index of the branching event the end branch at end_index closes.
+static func get_opener_index(events: Array, end_index: int) -> int:
+	var depth := 0
+	for i in range(end_index, -1, -1):
+		if events[i] is DialogicEndBranchEvent:
+			depth += 1
+		elif events[i].can_contain_events:
+			depth -= 1
+			if depth == 0:
+				return i
+	return -1
+
+
+## The index of the nearest choice whose branch holds index, through any other branching events
+## between; -1 at the top level.
+static func get_enclosing_choice(events: Array, index: int) -> int:
+	var depth := 0
+	for i in range(index - 1, -1, -1):
+		if events[i] is DialogicEndBranchEvent:
+			depth += 1
+		elif events[i].can_contain_events:
+			if depth > 0:
+				depth -= 1
+			elif events[i] is DialogicChoiceEvent:
+				return i
+	return -1
 #endregion
 
 
@@ -143,7 +245,7 @@ static func starts_group(events: Array[DialogicEvent], index: int) -> bool:
 func to_text() -> String:
 	var result_string := ""
 
-	result_string = "- "+text.strip_edges()
+	result_string = _get_line_prefix() + " " + text.strip_edges()
 	var shortcode := store_to_shortcode_parameters()
 	if (condition and _has_condition) or shortcode or extra_data:
 		result_string += " |"
@@ -174,12 +276,9 @@ func from_text(string:String) -> void:
 	if result.get_string('shortcode'):
 		load_from_shortcode_parameters(result.get_string("shortcode"))
 		var shortcode := parse_shortcode_parameters(result.get_string('shortcode'))
-		shortcode.erase("else")
-		shortcode.erase("alt_text")
-		shortcode.erase("requirement")
-		shortcode.erase("hover")
-		shortcode.erase("group_name")
-		shortcode.erase("group_cue")
+		# Whatever no parameter claims is extra data; a subclass's own parameters are claimed too.
+		for key: String in get_shortcode_parameters():
+			shortcode.erase(key)
 		# Unescaped as load_from_shortcode_parameters() does, so re-saving keeps the value.
 		for key: String in shortcode:
 			shortcode[key] = String(shortcode[key]).replace('\\"', '"')
@@ -199,14 +298,20 @@ func get_shortcode_parameters() -> Dictionary:
 		"alt_text"		: {"property": "disabled_text", 	"default": ""},
 		"requirement"	: {"property": "requirement_uid", 	"default": ""},
 		"hover"			: {"property": "hover_cue", 		"default": ""},
+		"visited"		: {"property": "visited_action", 	"default": VisitedActions.DEFAULT,
+									"suggestions": func(): return {
+										"Default"	:{'value':VisitedActions.DEFAULT, 'text_alt':['default']},
+										"Show"		:{'value':VisitedActions.SHOW, 'text_alt':['show']},
+										"Dim"		:{'value':VisitedActions.DIM, 'text_alt':['dim']},
+										"Hide"		:{'value':VisitedActions.HIDE, 'text_alt':['hide']}}},
 		"extra_data"	: {"property": "extra_data", 		"default": {}, "custom_stored":true},
 		}
 
 
+## A subclass is tested before this event (DialogicResourceUtil.update_event_cache()), so its
+## own prefix claims its lines first.
 func is_valid_event(string:String) -> bool:
-	if string.strip_edges().begins_with("-"):
-		return true
-	return false
+	return string.strip_edges().begins_with(_get_line_prefix())
 
 #endregion
 
@@ -280,6 +385,16 @@ func build_event_editor() -> void:
 			'left_text':'Disabled text:',
 			'indicator':'"',
 			'placeholder':'(Empty for same)'}, 'allow_alt_text()')
+	add_body_line_break()
+	add_body_edit("visited_action", ValueType.FIXED_OPTIONS, {'left_text':'Picked before:',
+		'group_starter_only': true,
+		'tooltip': "What these choices show for one the player already picked. Default follows the Choices settings.",
+		'options': [
+			{'label': 'Default', 'value': VisitedActions.DEFAULT},
+			{'label': 'Show', 'value': VisitedActions.SHOW},
+			{'label': 'Dim', 'value': VisitedActions.DIM},
+			{'label': 'Hide', 'value': VisitedActions.HIDE},
+		]})
 	add_body_line_break()
 	if has_cues:
 		add_body_edit("group_cue", ValueType.MULTILINE_TEXT, {

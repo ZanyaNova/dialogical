@@ -132,6 +132,35 @@ popup/item_0/id = 0
 popup/item_1/text = "Disable"
 popup/item_1/id = 1
 
+[node name="VisitedBehaviourLabel" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="VBoxContainer/VisitedBehaviourLabel"]
+layout_mode = 2
+text = "Choices picked before"
+
+[node name="HintTooltip" parent="VBoxContainer/VisitedBehaviourLabel" instance=ExtResource("2_nxutt")]
+layout_mode = 2
+tooltip_text = "What a question shows for a choice the player already picked once.
+
+A choice group can override this in its first choice's properties."
+texture = SubResource("ImageTexture_udy8i")
+hint_text = "What a question shows for a choice the player already picked once.
+
+A choice group can override this in its first choice's properties."
+
+[node name="VisitedBehaviour" type="OptionButton" parent="VBoxContainer"]
+unique_name_in_owner = true
+layout_mode = 2
+item_count = 3
+selected = 0
+popup/item_0/text = "Show"
+popup/item_0/id = 1
+popup/item_1/text = "Dim"
+popup/item_1/id = 2
+popup/item_2/text = "Hide"
+popup/item_2/id = 3
+
 [node name="HSeparator" type="HSeparator" parent="."]
 layout_mode = 2
 
@@ -173,4 +202,5 @@ popup/item_1/id = 1
 [connection signal="value_changed" from="VBoxContainer/RevealDelayLabel/RevealDelay" to="." method="_on_reveal_delay_value_changed"]
 [connection signal="value_changed" from="VBoxContainer/Delay" to="." method="_on_Delay_value_changed"]
 [connection signal="item_selected" from="VBoxContainer/FalseBehaviour" to="." method="_on_FalseBehaviour_item_selected"]
+[connection signal="item_selected" from="VBoxContainer/VisitedBehaviour" to="." method="_on_visited_behaviour_item_selected"]
 [connection signal="item_selected" from="VBoxContainer3/HotkeyType" to="." method="_on_HotkeyType_item_selected"]

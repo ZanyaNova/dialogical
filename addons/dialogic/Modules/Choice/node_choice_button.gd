@@ -39,10 +39,18 @@ signal choice_selected
 ## This can be used to have a custom text rendering child, like a RichTextLabel.
 @export var text_node: Node
 
+## The modulate a choice picked before takes when its question dims those
+## (DialogicChoiceEvent.visited_action). Other choices keep this button's own modulate.
+@export var dimmed_modulate := Color(1, 1, 1, 0.5)
+
+## The modulate this button was authored with, restored when a choice isn't dimmed.
+var _undimmed_modulate := Color.WHITE
+
 
 func _ready() -> void:
 	add_to_group('dialogic_choice_button')
 	shortcut_in_tooltip = false
+	_undimmed_modulate = modulate
 	hide()
 	
 	# For players who use a mouse to make choices, mouse hover should grab focus.
@@ -70,12 +78,14 @@ func _pressed():
 ## - visible:        If the choice should be visible.
 ## - disabled:       If the choice should be selectable.
 ## - text:           The text of the choice.
-## - visited_before: If the choice has been selected before. Only available is the History submodule is enabled.
+## - visited_before: If the choice has been selected before.
+## - dimmed:         If the choice was selected before and its question dims those.
 ## - *:              Information from the event's additional info.
 func _load_info(choice_info: Dictionary) -> void:
 	set_choice_text(choice_info.text)
 	visible = choice_info.visible
 	disabled = choice_info.disabled
+	modulate = dimmed_modulate if choice_info.get('dimmed', false) else _undimmed_modulate
 
 
 ## Called when the text changes.
