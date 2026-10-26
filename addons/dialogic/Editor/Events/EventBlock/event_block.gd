@@ -591,6 +591,8 @@ static func _get_field_scene(field_type: int) -> PackedScene:
 
 func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 	var editor_info: Array = resource.get_event_editor_info()
+	if _info_signature.is_empty():
+		_info_signature = _get_info_signature(editor_info)
 	# Content shows from the start, so a block with content builds its body with its header; a
 	# restored collapse hides it again.
 	if build_header and mirror_of == null and body_is_content:
@@ -604,7 +606,8 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 	var properties_row: HFlowContainer = null
 	var shortcode_defaults := _get_shortcode_defaults() if build_header and mirror_of == null else {}
 
-	for p in editor_info:
+	for info_index in editor_info.size():
+		var p: Dictionary = editor_info[info_index]
 		if p.name == "linebreak":
 			content_row = null
 			properties_row = null
@@ -613,7 +616,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		var in_body: bool = p.location == DialogicEvent.Location.BODY
 		var shows_inline: bool = in_body and display_info.get('inline_when_fits', false)
 		var is_content: bool = in_body and (shows_inline or display_info.get('content', false))
-		field_list.append({'node':null, 'location':p.location, 'inline_when_fits':shows_inline, 'content':is_content,
+		field_list.append({'node':null, 'info_index':info_index, 'location':p.location, 'inline_when_fits':shows_inline, 'content':is_content,
 				'read_only':display_info.get('read_only', false), 'group_starter_only':display_info.get('group_starter_only', false)})
 		if p.has('condition'):
 			field_list[-1]['condition'] = p.condition
@@ -652,6 +655,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			editor_node.flat = true
 			editor_node.custom_minimum_size.x = 30 * DialogicUtil.get_editor_scale()
 			editor_node.pressed.connect(p.display_info.callable)
+			field_list[-1]['callable'] = p.display_info.callable
 
 		## CUSTOM
 		elif p.field_type == resource.ValueType.CUSTOM:
@@ -731,6 +735,9 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 					editor_node._set_value(resource.get(p.name))
 			else:
 				editor_node._set_value(resource.get(p.name))
+			# Showing the value is no edit to undo.
+			if editor_node is TextEdit:
+				(editor_node as Node as TextEdit).clear_undo_history()
 
 			editor_node.value_changed.connect(set_property)
 
@@ -825,6 +832,9 @@ func recalculate_field_visibility() -> void:
 
 
 func set_property(property_name:String, value:Variant) -> void:
+	# A field echoing the value rebind() gives it is no edit.
+	if _rebinding:
+		return
 	resource.set(property_name, value)
 	for field in field_list:
 		if field.get("read_only", false) and field.get("property", "") == property_name and field.node:
@@ -1535,6 +1545,119 @@ func _on_inline_text_submitted() -> void:
 	var caret := _inline_edit.caret_column
 	set_property(_inline_property, _get_inline_value().insert(caret, "\n"))
 	_focus_text.call_deferred(caret + 1)
+
+#endregion
+
+
+#region REUSE
+################################################################################
+# The visual editor puts the blocks of rows scrolled away aside and gives them to rows of the
+# same event script, which costs a fraction of a build. The fields the event's editor info lists
+# stay; their values, the row state and the event's connections are given again.
+
+# Each editor info entry's shape, from the first build: a block shows another event in place only
+# if its info has the same shape (a setting such as show_event_names can change it).
+var _info_signature := PackedStringArray()
+# Set while rebind() gives the fields their values.
+var _rebinding := false
+
+
+static func _get_info_signature(info: Array) -> PackedStringArray:
+	var signature := PackedStringArray()
+	for p: Dictionary in info:
+		signature.append("%s|%s|%s|%s|%s|%s|%s" % [p.get("name"), p.get("field_type"), p.get("location"),
+				p.get("left_text", ""), p.get("right_text", ""), p.get("condition", ""), p.get("display_info", {}).keys()])
+	return signature
+
+
+## Whether this block can show the event info is the editor info of; see rebind().
+func matches_editor_info(info: Array) -> bool:
+	return _get_info_signature(info) == _info_signature
+
+
+## Drops what ties this block to its event, as the visual editor frees it or puts it aside.
+func release() -> void:
+	if resource:
+		for connection: Array in [[resource.ui_update_needed, _on_resource_ui_update_needed],
+				[resource.ui_update_warning, set_warning], [resource.ui_update_needed, _update_inline_text]]:
+			if (connection[0] as Signal).is_connected(connection[1]):
+				(connection[0] as Signal).disconnect(connection[1])
+	if is_inside_tree() and get_tree().process_frame.is_connected(_on_redraw_frame):
+		get_tree().process_frame.disconnect(_on_redraw_frame)
+	_hovered = false
+	_filter_context = false
+
+
+## Shows resource and row, given to a block put aside by release(), as a fresh build of them
+## would; the visual editor then lays out and selects its row as for a built one. info is
+## resource.get_event_editor_info(), which matches_editor_info() accepted. Call in the tree.
+func rebind(info: Array) -> void:
+	(%PropertiesButton as DialogicFlatButton).tint = resource.event_color
+	(%CollapseButton as DialogicFlatButton).tint = resource.event_color
+	_style_properties_panel()
+	%IconPanel.tooltip_text = resource.event_name
+	%IconTexture.texture = DialogicUtil.get_event_icon(resource)
+	_sync_chevron()
+	resource.ui_update_needed.connect(_on_resource_ui_update_needed)
+	resource.ui_update_warning.connect(set_warning)
+	set_warning()
+	_was_group_starter = false
+	_inline_needs_chips = false
+	_chip_scan_raw = ""
+	_chip_scan_has_chips = false
+	_chip_scan_preview = ""
+	%PropertiesButton.set_pressed_no_signal(false)
+	%Body.remove_theme_constant_override("margin_top")
+	_rebinding = true
+	for field: Dictionary in field_list:
+		if field.node != null and field.has("info_index"):
+			_rebind_field(field, info[field.info_index])
+	_rebinding = false
+	# Laid out for the last row. A hugging line's slot takes the body editor's width as its minimum
+	# and the editor follows the room the row gives it, so a width once reached holds itself: start
+	# them from nothing, as in a fresh block, for the row's own width to size them once it sorts.
+	if _inline_slot:
+		_inline_slot.custom_minimum_size.x = 0.0
+	if _body_text_holder:
+		_body_text_holder.custom_minimum_size.y = 0.0
+		_body_text_holder.size = Vector2.ZERO
+		_get_body_text_field().size = Vector2.ZERO
+		resource.ui_update_needed.connect(_update_inline_text)
+		(_inline_edit as Node as DialogicVisualEditorField).event_resource = resource
+		# Setting the text drops the last event's undo history.
+		_inline_edit.text = ""
+		text_inline = text_inline and _may_inline(_get_inline_value())
+		_update_inline_text()
+	update_contain_ui()
+	recalculate_field_visibility()
+	if _body_text_holder:
+		_layout_body_text()
+	queue_redraw()
+
+
+# build_editor()'s steps for p that depend on the event, again on field's node.
+func _rebind_field(field: Dictionary, p: Dictionary) -> void:
+	var node: Control = field.node
+	if p.field_type == DialogicEvent.ValueType.LABEL:
+		(node as Label).text = p.display_info.text
+	elif p.field_type == DialogicEvent.ValueType.BUTTON:
+		var button := node as Button
+		button.pressed.disconnect(field.callable)
+		field.callable = p.display_info.callable
+		button.pressed.connect(field.callable)
+		button.text = p.display_info.text
+		button.tooltip_text = p.display_info.get('tooltip', '')
+	if not node is DialogicVisualEditorField:
+		return
+	var editor_field := node as DialogicVisualEditorField
+	editor_field.event_resource = resource
+	editor_field._load_display_info(p.display_info)
+	editor_field.tooltip_text = p.display_info.get('tooltip', '')
+	if p.get('condition', '').is_empty() or _evaluate_visibility_condition(p):
+		editor_field._set_value(resource.get(p.name))
+	# Showing the value is no edit to undo, and the last event's edits aren't this one's.
+	if node is TextEdit:
+		(node as TextEdit).clear_undo_history()
 
 #endregion
 

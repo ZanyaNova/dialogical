@@ -106,6 +106,14 @@ var _top_spacer: Control = null
 var _bottom_spacer: Control = null
 var _gap_spacers: Array[Control] = []
 var _window_queued := false
+## Blocks the window let go of, kept out of the tree per kind for rows of the same kind: a rebind
+## costs a fraction of a build. At most this many per kind, about the rows a far jump lets go of.
+const POOL_SIZE := 80
+# A kind's blocks put aside: an event script's blocks, or the end markers of an opener script.
+class _Pool:
+	var entries: Array[DialogicTimelineEntry] = []
+var _block_pools: Dictionary[Script, _Pool] = {}
+var _end_pools: Dictionary[Script, _Pool] = {}
 # The row whose field last had focus, and the frame its focus was found released, or -1; see
 # _get_kept_rows().
 var _focus_row: DialogicTimelineRowModel.Row = null
@@ -160,6 +168,9 @@ func _notification(what:int) -> void:
 		save_timeline()
 	elif what == NOTIFICATION_PREDELETE:
 		_row_model.clear()
+		for pool: _Pool in _block_pools.values() + _end_pools.values():
+			for entry in pool.entries:
+				entry.free()
 	elif what == NOTIFICATION_THEME_CHANGED:
 		_forget_row_metrics()
 
@@ -601,19 +612,56 @@ func _sync_entries() -> void:
 	_update_window()
 
 
-# Builds row's entry, an event block or an end marker bound to the row, laid out as its row is.
-# _place_entries() moves it to its place among the built rows.
+# Builds row's entry, an event block or an end marker bound to the row, laid out as its row is,
+# or gives it one of its kind put aside by _free_entry(). _place_entries() moves it to its place
+# among the built rows.
 func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	var event_resource := row.event
+	if not row.is_end() and event_resource['event_node_ready'] == false:
+		if event_resource['event_node_as_text'] != "":
+			event_resource._load_from_string(event_resource['event_node_as_text'])
+	var info: Array = []
+	var entry := _take_pooled(row, info)
+	var reused := entry != null
+	if not reused:
+		entry = _new_entry(row)
+	if entry is DialogicEventBlock:
+		event_resource.editor_node = entry
+		event_resource._enter_visual_editor(timeline_editor)
+	entry.resource = event_resource
+	entry.row = row
+	_row_model.set_entry(row, entry)
+	%Timeline.add_child(entry)
+	var block := entry as DialogicEventBlock
+	if block:
+		if reused:
+			block.rebind(info)
+		else:
+			block.build_editor()
+		if block.properties_open:
+			block.set_properties_open(true)
+		_highlight_search(block)
+	elif reused:
+		(entry as DialogicBranchEndBlock).parent_node_changed()
+	elif row.opener:
+		# Added once the marker is in the tree, so the control's first refresh() sees its neighbours.
+		(entry as DialogicBranchEndBlock).add_end_control(row.opener.event._get_end_branch_control())
+	_row_model.mark_applied(row)
+	_apply_row_layout(row)
+	_draw_selection(row)
+	# A reused block may keep its size, so no resize reports it; its row is measured anyway.
+	_queue_settle(entry)
+	return entry
+
+
+# A new entry for row's kind, wired to this editor for as long as it lives, whichever row it shows.
+func _new_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 	var entry: DialogicTimelineEntry
 	if row.is_end():
 		var end: DialogicBranchEndBlock = _branch_end_scene.instantiate()
 		end.visual_editor = self
 		entry = end
 	else:
-		if event_resource['event_node_ready'] == false:
-			if event_resource['event_node_as_text'] != "":
-				event_resource._load_from_string(event_resource['event_node_as_text'])
 		var block: DialogicEventBlock = event_node.instantiate()
 		block.settings = settings
 		block.timeline_area = %TimelineArea
@@ -622,59 +670,85 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 		block.chip_applied.connect(_on_chip_applied.bind(block))
 		block.content_changed.connect(_refresh_fresh_prefill.bind(block))
 		block.chip_context_changed.connect(_queue_chip_refit.bind(block))
-		event_resource.editor_node = block
-		event_resource._enter_visual_editor(timeline_editor)
 		block.content_changed.connect(something_changed)
-		block.content_changed.connect(_refresh_search_row.bind(row))
-		if event_resource.event_name == "Label" or event_resource.event_name == "Audio":
+		block.content_changed.connect(func() -> void:
+			if block.row:
+				_refresh_search_row(block.row))
+		if row.event.event_name == "Label" or row.event.event_name == "Audio":
 			block.content_changed.connect(update_content_list)
+		block.content_changed.connect(_queue_settle.bind(block))
 		entry = block
-	entry.resource = event_resource
-	entry.row = row
-	_row_model.set_entry(row, entry)
-	%Timeline.add_child(entry)
 	entry.resized.connect(_on_entry_resized.bind(entry))
 	# Content edits, re-layouts and reveals change the span or what the row teaches.
 	entry.sort_children.connect(_queue_settle.bind(entry))
 	entry.visibility_changed.connect(_queue_settle.bind(entry))
-	if entry is DialogicEventBlock:
-		(entry as DialogicEventBlock).content_changed.connect(_queue_settle.bind(entry))
 	entry.gui_input.connect(_on_event_block_gui_input.bind(entry))
-	if entry is DialogicEventBlock:
-		var block := entry as DialogicEventBlock
-		block.build_editor()
-		if block.properties_open:
-			block.set_properties_open(true)
-		_highlight_search(block)
-	elif row.opener:
-		# Added once the marker is in the tree, so the control's first refresh() sees its neighbours.
-		(entry as DialogicBranchEndBlock).add_end_control(row.opener.event._get_end_branch_control())
-	_row_model.mark_applied(row)
-	_apply_row_layout(row)
-	_draw_selection(row)
 	return entry
 
 
+# The pool of row's kind (see _Pool); null for an end marker without an opener.
+func _get_pool(row: DialogicTimelineRowModel.Row) -> _Pool:
+	var pools := _end_pools if row.is_end() else _block_pools
+	var event := row.event
+	if row.is_end():
+		event = row.opener.event if row.opener else null
+	if event == null:
+		return null
+	var script: Script = event.get_script()
+	if not pools.has(script):
+		pools[script] = _Pool.new()
+	return pools[script]
+
+
+# An entry put aside for row's kind, or null. For an event block, info receives the event's
+# editor info for DialogicEventBlock.rebind(). A new event's block is built fresh, for autofocus.
+func _take_pooled(row: DialogicTimelineRowModel.Row, info: Array) -> DialogicTimelineEntry:
+	var pool := _get_pool(row)
+	if pool == null or pool.entries.is_empty() or row.event.created_by_button:
+		return null
+	if row.is_end():
+		return pool.entries.pop_back()
+	info.assign(row.event.get_event_editor_info())
+	if (pool.entries.back() as DialogicEventBlock).matches_editor_info(info):
+		return pool.entries.pop_back()
+	# The info changed shape (a setting did); none of these blocks fit any more.
+	for entry in pool.entries:
+		entry.free()
+	pool.entries.clear()
+	return null
+
+
 # Drops row's entry: its row keeps everything the block showed (see DialogicTimelineRowModel.Row).
+# The entry is put aside for another row of its kind while its pool has room.
 func _free_entry(row: DialogicTimelineRowModel.Row) -> void:
 	var entry := row.entry
 	_row_model.set_entry(row, null)
-	_free_entry_node(entry)
+	var pool := _get_pool(row)
+	if pool and pool.entries.size() < POOL_SIZE:
+		_release_entry(entry)
+		entry.row = null
+		pool.entries.append(entry)
+	else:
+		_free_entry_node(entry)
 	# Built, the row was measured, not predicted; its prediction may predate edits in the block.
 	_queue_settle()
 
 
 func _free_entry_node(entry: DialogicTimelineEntry) -> void:
+	_release_entry(entry)
+	entry.queue_free()
+
+
+# Takes entry out of the tree and off its event. It leaves the tree now; an edit to its event
+# before it is freed or reused mustn't reach it.
+func _release_entry(entry: DialogicTimelineEntry) -> void:
 	if entry.resource and entry.resource.editor_node == entry:
 		entry.resource.editor_node = null
-	# It leaves the tree now but frees at the frame's end; an edit to its event before then
-	# mustn't reach it.
-	var block := entry as DialogicEventBlock
-	if block and block.resource.ui_update_needed.is_connected(block._on_resource_ui_update_needed):
-		block.resource.ui_update_needed.disconnect(block._on_resource_ui_update_needed)
+	%TimelineArea.forget_hovered(entry)
+	if entry is DialogicEventBlock:
+		(entry as DialogicEventBlock).release()
 	if entry.get_parent():
 		entry.get_parent().remove_child(entry)
-	entry.queue_free()
 
 
 ## row's block, built now if it isn't, for code that needs a node for any row: to focus a field,
@@ -724,18 +798,18 @@ func _update_window() -> void:
 			if rows[index].is_shown():
 				wanted[rows[index]] = true
 	var kept := _get_kept_rows()
-	var built: Array[DialogicTimelineRowModel.Row] = []
+	# Frees first, so the rows built next can take the blocks it puts aside.
 	for row in rows:
-		if row.entry == null:
-			if wanted.has(row):
-				_build_entry(row)
-				built.append(row)
-			continue
-		if not (wanted.has(row) or kept.has(row) or builds_every_row):
+		if row.entry and not (wanted.has(row) or kept.has(row) or builds_every_row):
 			var y := _row_model.get_offset(row)
 			if y > top + view * (1.0 + KEEP_OVERSCAN) or y + row.get_height() < top - view * KEEP_OVERSCAN:
 				_free_entry(row)
+	var built: Array[DialogicTimelineRowModel.Row] = []
+	for row in rows:
+		if row.entry == null:
+			if not wanted.has(row):
 				continue
+			_build_entry(row)
 		built.append(row)
 	_place_entries(built)
 

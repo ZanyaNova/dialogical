@@ -58,7 +58,8 @@ func _load_display_info(info:Dictionary) -> void:
 	file_filter = info.get('file_filter', '')
 	placeholder = info.get('placeholder', '')
 	resource_icon = info.get('icon', null)
-	await ready
+	if not is_node_ready():
+		await ready
 
 	if resource_icon == null and info.has('editor_icon'):
 		resource_icon = callv('get_theme_icon', info.editor_icon)

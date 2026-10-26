@@ -230,6 +230,12 @@ func _update_hover() -> void:
 		block.set_hovered(true)
 
 
+## Forgets entry as the hovered block, as the visual editor takes it out of the timeline.
+func forget_hovered(entry: DialogicTimelineEntry) -> void:
+	if entry == _hovered_block:
+		_hovered_block = null
+
+
 #region EVENT DRAGGING
 ################################################################################
 
