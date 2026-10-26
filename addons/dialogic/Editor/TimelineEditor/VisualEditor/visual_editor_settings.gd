@@ -44,6 +44,9 @@ const FONT := &"Font"
 static var DEFINITIONS: Array[Definition] = [
 	Definition.new(&"minimap", "Minimap", LAYOUT,
 			"Overview of the timeline beside it. Off brings back the scroll bar."),
+	Definition.new(&"minimap_min_compression", "Minimap min compression", LAYOUT,
+			"How far the minimap shrinks a long timeline to fit it whole, as a fraction of its full scale. Lower fits more before the map scrolls and the scroll bar returns; higher keeps short rows apart.",
+			Kind.FLOAT, 0.1, 1.0, 0.05),
 	Definition.new(&"dialogue_right_justified", "Dialogue right-justified", LAYOUT,
 			"Spoken lines hug the right edge of their row; off, they follow the speaker."),
 	Definition.new(&"choices_right_justified", "Choices right-justified", LAYOUT,
@@ -85,6 +88,9 @@ static var DEFINITIONS: Array[Definition] = [
 
 var minimap := true:
 	set(value): minimap = value; _changed(&"minimap")
+## Fraction of DialogicTimelineMinimap.MAP_SCALE the map may shrink to; 1 never shrinks it.
+var minimap_min_compression := 0.35:
+	set(value): minimap_min_compression = value; _changed(&"minimap_min_compression")
 var dialogue_right_justified := true:
 	set(value): dialogue_right_justified = value; _changed(&"dialogue_right_justified")
 var choices_right_justified := true:

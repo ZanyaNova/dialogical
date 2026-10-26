@@ -8,8 +8,9 @@ extends Control
 
 ## Width of the minimap, in unscaled pixels.
 const WIDTH := 90.0
-## Map pixels per timeline pixel, vertically. Smaller fits more rows; a timeline taller than
-## the map at this scale scrolls the map along with the view.
+## Map pixels per timeline pixel, vertically, at full scale. A timeline taller than the map at this
+## scale shrinks the scale to fit, down to min_compression of it; past that the map scrolls along
+## with the view.
 const MAP_SCALE := 0.125
 ## Empty space kept between the map's edges and its bars, in unscaled pixels.
 const PADDING := 4.0
@@ -62,6 +63,14 @@ class Descriptor:
 	var marks_hidden := false
 
 
+## Fraction of MAP_SCALE the map may shrink to before it scrolls; set from
+## DialogicVisualEditorSettings.minimap_min_compression.
+var min_compression := 1.0:
+	set(value):
+		min_compression = value
+		refresh()
+		_place_viewport()
+
 var _timeline_area: DialogicTimelineArea
 var _timeline: Control
 var _rows: DialogicTimelineRowModel
@@ -71,9 +80,12 @@ var _hovered := false
 var _bar_style := StyleBoxFlat.new()
 # A scroll only moves the box; the bars redraw only when the map offset moves with it.
 var _viewport_box := ColorRect.new()
+# What _draw() draws, offset by the map's scroll, and that offset; see _refresh().
+var _drawn_bars: Array[Bar] = []
 var _drawn_offset := NAN
-# The process frame the bars last drew in; see _queue_redraw_once().
+# The process frame the bars last drew in; see refresh().
 var _drawn_frame := -1
+var _refresh_queued := false
 # DialogicUtil.get_color_palette(), which reads a file: read again only as the map shows, since the
 # palette is edited on the settings page, with the timeline hidden.
 var _palette := {}
@@ -93,8 +105,8 @@ func setup(timeline_area: DialogicTimelineArea, timeline: Control, rows: Dialogi
 	add_child(_viewport_box)
 	_scroll_bar.value_changed.connect(_place_viewport.unbind(1))
 	_scroll_bar.changed.connect(_place_viewport)
-	_rows.layout_changed.connect(_queue_redraw_once)
-	resized.connect(queue_redraw)
+	_rows.layout_changed.connect(refresh)
+	resized.connect(refresh)
 	resized.connect(_place_viewport)
 	mouse_entered.connect(_set_hovered.bind(true))
 	mouse_exited.connect(_set_hovered.bind(false))
@@ -108,7 +120,18 @@ func get_bars(first: int, last: int) -> Array[Bar]:
 		if rows[i].is_shown():
 			var next: DialogicTimelineRowModel.Row = rows[i + 1] if i + 1 < rows.size() else null
 			shown.append(describe(rows[i], next, _rows.get_offset(rows[i]), _palette))
-	return stitch_bars(shown, size.x, _timeline.size.x, MAP_SCALE)
+	return stitch_bars(shown, size.x, _timeline.size.x, get_map_scale())
+
+
+## The map's vertical scale now: see fit_map_scale().
+func get_map_scale() -> float:
+	return fit_map_scale(_timeline_area.get_scroll_extent(), size.y, min_compression)
+
+
+## Whether the timeline is too tall for the map even at its smallest scale, so the map scrolls.
+func is_scrolling() -> bool:
+	var extent := _timeline_area.get_scroll_extent()
+	return extent * fit_map_scale(extent, size.y, min_compression) > size.y + 0.01
 
 
 ## A shown row's bar at y; next is the row after it, or null. palette is
@@ -206,6 +229,29 @@ static func build_bars(timeline: Container, map_width: float, map_scale: float) 
 	return stitch_bars(rows, map_width, timeline.size.x, map_scale)
 
 
+## MAP_SCALE while content_height fits map_height at it, else the scale that fits it, but no smaller
+## than min_compression of MAP_SCALE.
+static func fit_map_scale(content_height: float, map_height: float, min_compression: float) -> float:
+	if content_height <= 0.0:
+		return MAP_SCALE
+	return clampf(map_height / content_height, MAP_SCALE * min_compression, MAP_SCALE)
+
+
+## Whether every bar of a lies within a pixel of b's, in the same color: drawing a would show
+## no change.
+static func bars_match(a: Array[Bar], b: Array[Bar]) -> bool:
+	if a.size() != b.size():
+		return false
+	for i in a.size():
+		var from := a[i].rect
+		var to := b[i].rect
+		var moved := maxf(maxf(absf(from.position.x - to.position.x), absf(from.position.y - to.position.y)),
+				maxf(absf(from.size.x - to.size.x), absf(from.size.y - to.size.y)))
+		if moved >= 1.0 or a[i].color != b[i].color:
+			return false
+	return true
+
+
 ## How far the map is scrolled: none while the content fits, else in step with the view so the
 ## top and bottom of the content line up with the map's top and bottom at the scroll extremes.
 static func get_map_offset(scroll: float, max_scroll: float, content_height: float, map_height: float, map_scale: float) -> float:
@@ -226,42 +272,66 @@ static func get_scroll_for_map_y(map_y: float, page: float, max_scroll: float, c
 	return clampf(scroll, 0.0, max_scroll)
 
 
-## Only the rows within the map's visible range, found by bisecting the model's offsets.
-func _draw() -> void:
-	var map_offset := _get_map_offset()
-	_drawn_offset = map_offset
-	_drawn_frame = Engine.get_process_frames()
-	if _rows.rows.is_empty():
+## Rebuilds the bars on the next refresh pass, and redraws only if one moved by a pixel or more, or
+## changed color: a scroll or a height correction of under a pixel at map scale draws nothing.
+## Refreshes at most once a frame: a scroll lays rows out over several passes in its frame, and each
+## refresh walks every bar in the map. A change after this frame's draw shows on the next one.
+func refresh() -> void:
+	if _refresh_queued or _rows == null or not is_inside_tree():
 		return
-	var first := _rows.get_row_at_y(map_offset / MAP_SCALE).index
-	var last := _rows.get_row_at_y((map_offset + size.y) / MAP_SCALE).index + 1
-	for bar in get_bars(first, last):
-		_bar_style.bg_color = bar.color
-		draw_style_box(_bar_style, Rect2(bar.rect.position - Vector2(0, map_offset), bar.rect.size))
-
-
-# Redraws at most once a frame: a scroll lays rows out over several passes in its frame, and each
-# draw walks every bar in the map. A change after this frame's draw shows on the next one.
-func _queue_redraw_once() -> void:
+	_refresh_queued = true
 	if Engine.get_process_frames() != _drawn_frame:
-		queue_redraw()
-	elif is_inside_tree() and not get_tree().process_frame.is_connected(queue_redraw):
-		get_tree().process_frame.connect(queue_redraw, CONNECT_ONE_SHOT)
+		_refresh.call_deferred()
+	else:
+		get_tree().process_frame.connect(_refresh, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
+
+
+# Only the rows within the map's visible range, found by bisecting the model's offsets.
+func _refresh() -> void:
+	_refresh_queued = false
+	if not is_visible_in_tree():
+		return
+	var map_scale := get_map_scale()
+	var map_offset := _get_map_offset()
+	var bars: Array[Bar] = []
+	if not _rows.rows.is_empty():
+		var first := _rows.get_row_at_y(map_offset / map_scale).index
+		var last := _rows.get_row_at_y((map_offset + size.y) / map_scale).index + 1
+		bars = get_bars(first, last)
+		for bar in bars:
+			bar.rect.position.y -= map_offset
+	if bars_match(bars, _drawn_bars):
+		return
+	_drawn_bars = bars
+	_drawn_offset = map_offset
+	queue_redraw()
+
+
+func _draw() -> void:
+	_drawn_frame = Engine.get_process_frames()
+	for bar in _drawn_bars:
+		_bar_style.bg_color = bar.color
+		draw_style_box(_bar_style, bar.rect)
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree():
 		_palette = DialogicUtil.get_color_palette()
-		queue_redraw()
+		# The palette may have changed with no bar moving.
+		_drawn_bars.clear()
+		refresh()
 
 
 func _place_viewport() -> void:
+	if _rows == null:
+		return
+	var map_scale := get_map_scale()
 	var map_offset := _get_map_offset()
 	# Content taller than the map scrolls the map with the view, which moves the bars.
-	if map_offset != _drawn_offset:
-		_queue_redraw_once()
-	_viewport_box.position = Vector2(0, _scroll_bar.value * MAP_SCALE - map_offset)
-	_viewport_box.size = Vector2(size.x, _scroll_bar.page * MAP_SCALE)
+	if not absf(map_offset - _drawn_offset) < 1.0:
+		refresh()
+	_viewport_box.position = Vector2(0, _scroll_bar.value * map_scale - map_offset)
+	_viewport_box.size = Vector2(size.x, _scroll_bar.page * map_scale)
 	_viewport_box.color = Color(1, 1, 1, VIEWPORT_ACTIVE_ALPHA if _hovered or _dragging else VIEWPORT_ALPHA)
 
 
@@ -288,11 +358,11 @@ func _gui_input(event: InputEvent) -> void:
 
 func _scroll_to(map_y: float) -> void:
 	_timeline_area.scroll_vertical = int(get_scroll_for_map_y(map_y, _scroll_bar.page, _get_max_scroll(),
-			_timeline_area.get_scroll_extent(), size.y, MAP_SCALE))
+			_timeline_area.get_scroll_extent(), size.y, get_map_scale()))
 
 
 func _get_map_offset() -> float:
-	return get_map_offset(_scroll_bar.value, _get_max_scroll(), _timeline_area.get_scroll_extent(), size.y, MAP_SCALE)
+	return get_map_offset(_scroll_bar.value, _get_max_scroll(), _timeline_area.get_scroll_extent(), size.y, get_map_scale())
 
 
 # The extent comes from the row model, not the scroll bar, which only knows what is built.
