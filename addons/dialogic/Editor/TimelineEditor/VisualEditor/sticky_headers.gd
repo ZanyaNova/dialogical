@@ -142,12 +142,22 @@ func clear_rows() -> void:
 		for row: Row in rows_by_key.values():
 			row.container.queue_free()
 		rows_by_key.clear()
+	_drop_pools()
+	_rows = []
+	queue_redraw()
+
+
+func _notification(what: int) -> void:
+	# Copies theme and colour themselves only when built, so parked ones would keep the old theme.
+	if what == NOTIFICATION_THEME_CHANGED:
+		_drop_pools()
+
+
+func _drop_pools() -> void:
 	for pool: _Pool in _pools.values():
 		for row in pool.rows:
 			row.container.queue_free()
 	_pools.clear()
-	_rows = []
-	queue_redraw()
 
 
 ## From minimum sizes: rows added this frame aren't laid out until the container sorts.
@@ -327,7 +337,7 @@ func _apply(wanted: Array[Row]) -> bool:
 	return true
 
 
-## Frees cached rows unused for CACHE_CHANGES row-set changes, or whose timeline row was deleted.
+## Parks (see _park_row()) cached rows unused for CACHE_CHANGES row-set changes, or whose timeline row was deleted.
 func _evict_cached_rows() -> void:
 	for rows_by_key: Dictionary[DialogicTimelineRowModel.Row, Row] in [_branch_rows, _group_rows]:
 		for key: DialogicTimelineRowModel.Row in rows_by_key.keys():
@@ -380,7 +390,7 @@ func _park_row(row: Row) -> void:
 	pool.rows.append(row)
 
 
-# A row put aside by _park_row(), shown again for branch and starter, or null.
+# A row put aside by _park_row(), rebound to branch and starter, or null.
 func _take_pooled(branch: DialogicTimelineRowModel.Row, starter: DialogicTimelineRowModel.Row) -> Row:
 	var pool: _Pool = _pools.get(_get_kind(branch, starter))
 	if pool == null or pool.rows.is_empty():
@@ -396,6 +406,8 @@ func _take_pooled(branch: DialogicTimelineRowModel.Row, starter: DialogicTimelin
 		pool.rows.clear()
 		return null
 	pool.rows.pop_back()
+	# Shown first, like the view's pooled blocks: rebind() lays out only what is visible in the tree.
+	row.container.show()
 	row.branch = branch
 	row.starter = starter
 	if row.bar_copy:
