@@ -211,8 +211,6 @@ func load_timeline(resource:DialogicTimeline) -> void:
 	timeline_editor.set_progress(1)
 	_fold_state = {}
 	_indented_events.clear()
-	# Their rows leave the model now; update_content_list() lists the new ones.
-	_palette_label_rows.clear()
 	DialogicTimelineRowModel.forget_event_fields()
 
 	clear_timeline_nodes()
@@ -275,6 +273,13 @@ func clear_timeline_nodes() -> void:
 	_settled_widths = -Vector2.ONE
 	_pins.clear()
 	_focus_row = null
+	# Rows held past this frame leave with the model: deferred calls would read their old offsets.
+	_list_palette_labels([])
+	_holds_label = false
+	_held_label = null
+	_filter_matches.clear()
+	_search_matches.clear()
+	_search_index = -1
 	# First, so the loop below doesn't free the parked blocks a second time.
 	_drop_pools()
 	for child in %Timeline.get_children():
@@ -487,6 +492,9 @@ func _on_content_item_clicked(label:String) -> void:
 ## Selects the label row and jumps to it (see DialogicTimelineArea.JUMP_FRACTION), out of any
 ## collapsed branch or folded group around it. The palette highlights it until the view moves.
 func jump_to_label_row(row: DialogicTimelineRowModel.Row) -> void:
+	# A caller's row may have left the model since it was handed out.
+	if _row_model.get_row(row.event) != row:
+		return
 	_reveal_row(row)
 	_row_model.deselect_all()
 	select_row(row)
