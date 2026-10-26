@@ -213,18 +213,22 @@ class HeaderFields:
 			shown[i].x = 0
 		return [shown, grown.keys(), spanned, h_separation, v_separation, offset, left, others_height]
 
-	## The lines event's fields break into at room, as HFlowContainer breaks them: each line's
-	## height, and the end of its last spanned field past left (-1 without one).
+	## The lines event's fields break into at room, as HFlowContainer breaks them, packed one per
+	## line: x the line's height, y the end of its last spanned field past left (-1 without one).
 	func get_lines(event: DialogicEvent, room: float) -> PackedVector2Array:
+		var shown: Array[Vector2i] = []
+		for i in sizes.size():
+			shown.append(Vector2i(int(grown[i].get_width(event)), sizes[i].y) if grown.has(i) else sizes[i])
+		# The container is never narrower than its widest field, and breaks at its own width.
+		for size in shown:
+			room = maxf(room, size.x)
 		var lines := PackedVector2Array()
 		var x := 0
 		var count := 0
 		var height := 0
 		var end := -1.0
-		for i in sizes.size():
-			var size := sizes[i]
-			if grown.has(i):
-				size.x = int(grown[i].get_width(event))
+		for i in shown.size():
+			var size := shown[i]
 			if count > 0:
 				x += h_separation
 				if x + size.x > room:
@@ -241,7 +245,7 @@ class HeaderFields:
 		lines.append(Vector2(height, end))
 		return lines
 
-	## Height the header grows by with lines, past what one line gives it.
+	## Height the header grows by with lines (see get_lines()), past what one line gives it.
 	func get_extra_height(lines: PackedVector2Array) -> float:
 		var one_line := 0.0
 		var total := (lines.size() - 1) * v_separation
@@ -363,7 +367,7 @@ class StateShape:
 	var body_offset := -1.0
 	var rise := 0.0
 	var header_height := 0.0
-	## The header's fields of the last block seen; each row's grown fields resize them.
+	## The header's fields of the first block seen; each row's grown fields resize them.
 	var header_fields: HeaderFields = null
 	## The span with the line in the header (or without a line), and in the body; null until seen.
 	var span_inline: SpanShape = null
@@ -473,18 +477,24 @@ static func get_line_max_width(settings: DialogicVisualEditorSettings) -> float:
 	return settings.dialogue_max_width * DialogicUtil.get_editor_scale()
 
 
-## Whether a line shows in the header: it may (no line breaks or chips) and is no wider than the
-## room, less the hysteresis while it is in the body.
+## Whether a line shows in the header: it may (no line breaks or chips), has room (header fields
+## that wrap leave it none) and is no wider than the room, less the hysteresis while it is in the body.
 static func decide_inline(may_inline: bool, was_inline: bool, inline_width: float, room: float,
 		max_width: float) -> bool:
 	var limit := minf(room, max_width) - (0.0 if was_inline else INLINE_HYSTERESIS * DialogicUtil.get_editor_scale())
-	return may_inline and inline_width <= limit
+	return may_inline and room > 0.0 and inline_width <= limit
 
 
 ## Whether a hugging body line rises into the header row beside the speaker: it needs a few
 ## characters of room and to be at least as tall as the header.
 static func decide_rise(hug: bool, room: float, min_room: float, text_height: float, header_height: float) -> bool:
 	return hug and room >= min_room and text_height >= header_height
+
+
+## Room a hugging body line takes: no wider than the header's free room, so it can rise beside the
+## speaker, unless that room is too narrow to rise into (header fields that wrap leave none).
+static func get_hug_room(room: float, header_room: float, min_rise_room: float) -> float:
+	return minf(room, header_room) if header_room >= min_rise_room else room
 
 
 ## Height a body line field_height tall adds to its row when it rises by rise: a one-line box
@@ -597,7 +607,9 @@ func _learn_state(type: TypeShape, state: StateShape, row: DialogicTimelineRowMo
 		state.span_inline = sample.span
 	else:
 		state.span_body = sample.span
-	if sample.header_fields:
+	# The first seen stands in, as header_offset does: its pickers fit their text, so each row's
+	# would move the version at every row learned. A row's own shape has its exact sizes.
+	if sample.header_fields and state.header_fields == null:
 		state.header_fields = sample.header_fields
 	if sample.inline_style == null:
 		return
@@ -736,8 +748,9 @@ func predict(row: DialogicTimelineRowModel.Row, width: float, visible_width: flo
 		var room := _get_room(line_bound, get_indent_width(row.depth, row.is_group_starter()) + fields.offset)
 		var lines := fields.get_lines(row.event, room)
 		row.memo.height += fields.get_extra_height(lines)
-		if HeaderFields.get_span_end(lines) >= 0.0:
-			row.memo.span_fields_end = fields.left + HeaderFields.get_span_end(lines)
+		var fields_end := HeaderFields.get_span_end(lines)
+		if fields_end >= 0.0:
+			row.memo.span_fields_end = fields.left + fields_end
 	row.memo.visible_width = visible_width
 	row.memo.line_width = line.x
 	row.memo.inline = row.text_inline or not has_line
@@ -776,7 +789,8 @@ func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, geometry:
 	var header_room := _get_room(width, indent + header_offset)
 	var max_width := get_line_max_width(settings)
 	var inline := row.text_inline
-	if header_room > 0.0:
+	# Without a width the timeline isn't laid out yet: the last decision stands.
+	if width > 0.0:
 		var may_inline := not "\n" in raw and not has_chips
 		inline = decide_inline(may_inline, inline and may_inline, type.inline_style.get_inline_width(raw), header_room, max_width)
 		if row.entry == null:
@@ -792,10 +806,11 @@ func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, geometry:
 	var text := _get_layout_text(row, type, shape, raw, has_chips, chips)
 	var room := _get_room(width, indent + body_offset)
 	if hug:
-		room = minf(room, header_room)
+		room = get_hug_room(room, header_room, type.body_style.get_min_rise_room())
 	var field_width := type.body_style.get_body_width(text, minf(room, max_width))
 	var field_height := type.body_style.get_body_height(text, field_width)
-	var rises := decide_rise(hug, room, type.body_style.get_min_rise_room(), field_height, geometry.header_height)
+	var rises := decide_rise(hug, minf(room, header_room), type.body_style.get_min_rise_room(), field_height,
+			geometry.header_height)
 	return Vector2(field_width, get_body_extent(field_height, geometry.rise if rises else 0.0))
 
 
@@ -877,9 +892,9 @@ func _get_layout_text(row: DialogicTimelineRowModel.Row, type: TypeShape, shape:
 
 
 # A part's room offset from the left of a row width wide (the timeline's, cut at the view's edge),
-# as DialogicEventBlock._get_line_room() gives it.
+# as DialogicEventBlock._get_line_room() gives it: in whole pixels.
 static func _get_room(width: float, offset: float) -> float:
-	return maxf(width - offset, 0.0)
+	return maxf(floorf(width - offset), 0.0)
 
 
 func _get_type_key(row: DialogicTimelineRowModel.Row) -> String:

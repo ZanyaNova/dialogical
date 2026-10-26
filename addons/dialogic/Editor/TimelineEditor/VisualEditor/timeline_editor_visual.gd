@@ -1647,8 +1647,8 @@ func predict_row_heights(only: Array[DialogicTimelineRowModel.Row] = []) -> void
 	_row_model.predict_heights(row_metrics, widths.x, widths.y, settings, timeline_editor.current_resource, only)
 
 
-## The width rows lay out in, and how much of it shows: cut at the area's visible right edge, as at
-## no horizontal scroll.
+## The width rows lay out in, and how much of it shows: cut at the view's right edge (see
+## DialogicTimelineArea.get_room_to_edge()).
 func get_row_widths() -> Vector2:
 	var width: float = %Timeline.size.x
 	return Vector2(width, minf(width, %TimelineArea.get_room_to_edge(%Timeline.global_position.x)))

@@ -166,6 +166,11 @@ func _ready() -> void:
 	initialize_logic()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_THEME_CHANGED and is_node_ready():
+		_space_header_fields()
+
+
 func initialize_ui() -> void:
 	var _scale := DialogicUtil.get_editor_scale()
 
@@ -204,10 +209,7 @@ func initialize_ui() -> void:
 	# Focus Mode
 	set_focus_mode(1) # Allowing this node to grab focus
 
-	# Separation on the header
-	%Header.add_theme_constant_override("custom_constants/separation", 5 * _scale)
-	# Spaced as a box row, so fields on one line sit where a box would put them.
-	%HeaderContent.add_theme_constant_override("h_separation", get_theme_constant("separation", "HBoxContainer"))
+	_space_header_fields()
 	%Header.sort_children.connect(_fit_header_fields)
 
 	# Collapse Button: a block built for a row collapsed before it had one starts collapsed.
@@ -1280,7 +1282,8 @@ func _create_inline_text(p: Dictionary) -> void:
 
 ## Moves the line between header and body to match the room it has, then syncs both views.
 func _update_inline_text() -> void:
-	if not _inline_slot.is_inside_tree() or _get_header_room() <= 0.0:
+	# Not sorted yet: a header with no width has no room to decide by.
+	if not _inline_slot.is_inside_tree() or %Header.size.x <= 0.0:
 		return
 	var text := _get_inline_value()
 	var fits := DialogicRowMetrics.decide_inline(_may_inline(text), text_inline, _get_inline_width(text),
@@ -1316,9 +1319,10 @@ func _get_header_room() -> float:
 	return maxf(_get_line_room(%Header) - _get_header_others(), 0.0)
 
 
-# Width the header's fields other than the slot need, separations included.
+# Width the header's parts other than the slot need, separations included, with the fields on one
+# line: from their own widths, not their capped minimum, so fields that wrap leave the line no room.
 func _get_header_others() -> float:
-	return %Header.get_combined_minimum_size().x - _inline_slot.get_combined_minimum_size().x
+	return _get_header_fields_others() + _get_header_fields_width()
 
 
 ## Sizes what the slot shows to its text, at most the room and the max width. Hugging the right,
@@ -1338,7 +1342,7 @@ func _layout_inline() -> void:
 	if not text_inline:
 		var body_field := _get_body_text_field()
 		if not collapsed and body_field:
-			width = body_field.size.x
+			width = minf(body_field.size.x, room)
 		else:
 			width = minf(_get_inline_width(_inline_preview.text), room)
 	var slot_width := width if hug else 0.0
@@ -1361,10 +1365,10 @@ func _layout_inline() -> void:
 func _layout_body_text() -> void:
 	var field := _get_body_text_field()
 	var hug := _hugs_right()
+	var style := DialogicRowMetrics.TextStyle.of_text_edit(field)
 	var room := _get_line_room(_body_text_holder)
 	if hug and _inline_slot:
-		room = minf(room, _get_header_room())
-	var style := DialogicRowMetrics.TextStyle.of_text_edit(field)
+		room = DialogicRowMetrics.get_hug_room(room, _get_header_room(), style.get_min_rise_room())
 	# Empty, it shows its placeholder whole.
 	var shown := field.text if not field.text.is_empty() else field.placeholder_text
 	var width := style.get_body_width(shown, minf(room, _get_line_max_width()))
@@ -1391,14 +1395,15 @@ func _layout_body_text() -> void:
 	var header_min: float = %Header.get_combined_minimum_size().y
 	var header_height: float = header_min + %VBox.get_theme_constant("separation")
 	var rises: bool = _inline_slot != null and not text_inline and field.is_visible_in_tree() \
-			and DialogicRowMetrics.decide_rise(hug, room, style.get_min_rise_room(), field.size.y, header_min)
+			and DialogicRowMetrics.decide_rise(hug, minf(room, _get_header_room()), style.get_min_rise_room(),
+					field.size.y, header_min)
 	%Body.add_theme_constant_override("margin_top", -int(header_height) if rises else 0)
 	if _inline_slot:
 		_layout_inline()
 
 
 ## Width a part starting at holder's left may take: the holder's, cut where it would end in a row
-## as wide as the view, so nothing this block lays out widens its row past the view. The cut also
+## as wide as the view, so no part sized from it widens its row past the view. The cut also
 ## bounds a row its own content widened, so holder's place comes from the row's depth, not the
 ## last sort, which a new block, a new indent or a block given to another row hasn't had yet.
 func _get_line_room(holder: Control) -> float:
@@ -1426,17 +1431,24 @@ func _get_right_margin() -> float:
 func _fit_header_fields() -> void:
 	var width := _get_header_fields_width()
 	if timeline_area:
-		width = minf(width, floorf(_get_line_room(%Header) - _get_header_fields_others()))
+		# Before the first sort the room is 0, which leaves the fields at their widest one's width.
+		width = maxf(minf(width, floorf(_get_line_room(%Header) - _get_header_fields_others())), 0.0)
 	if %HeaderContent.custom_minimum_size.x != width:
 		%HeaderContent.custom_minimum_size.x = width
 
 
-# Width the header's parts beside its fields need, the line's slot left out, separations included.
+# Width the header's parts beside its fields need, the line's slot left out, separations included:
+# the slot always shows, so the header keeps its separation even while the slot is 0 wide.
 func _get_header_fields_others() -> float:
 	var others: float = %Header.get_combined_minimum_size().x - %HeaderContent.get_combined_minimum_size().x
-	if _inline_slot and _inline_slot.visible:
-		others -= _inline_slot.get_combined_minimum_size().x + %Header.get_theme_constant("separation")
+	if _inline_slot:
+		others -= _inline_slot.get_combined_minimum_size().x
 	return others
+
+
+# Spaces the header fields as a box row, so fields on one line sit where a box would put them.
+func _space_header_fields() -> void:
+	%HeaderContent.add_theme_constant_override("h_separation", get_theme_constant("separation", "HBoxContainer"))
 
 
 # The header's fields for DialogicRowMetrics: each shown one's size, in order, the offset of their
