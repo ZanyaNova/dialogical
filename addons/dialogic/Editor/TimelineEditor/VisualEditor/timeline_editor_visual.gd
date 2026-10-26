@@ -1739,9 +1739,10 @@ func _on_width_held() -> void:
 
 
 # Whether rows laid out at widths a lay out differently at b. The timeline is as wide as the view
-# unless a row's minimum passes it, but every part's room is cut at the visible edge, so past it the
-# width reaches none (see DialogicRowMetrics.predict()). Wrapping non-line fields (a Choice's
-# multiline cues) wrap at the full row width and are measured, not predicted per width.
+# and a row whose minimum passes it is wider alone, but every part's room is cut at the visible
+# edge, so past it the width reaches none (see DialogicRowMetrics.predict()). Wrapping non-line
+# fields (a Choice's multiline cues) wrap at the full row width and are measured, not predicted per
+# width.
 func _moves_layout(a: Vector2, b: Vector2) -> bool:
 	return a.y != b.y or a.x != b.x and minf(a.x, b.x) < b.y
 

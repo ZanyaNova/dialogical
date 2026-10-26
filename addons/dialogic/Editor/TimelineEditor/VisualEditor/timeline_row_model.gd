@@ -5,7 +5,8 @@ extends RefCounted
 ## The visual timeline's rows as data: their order, nesting, groups, and what collapses, folds and
 ## the filter hide. Owned by DialogicVisualTimelineEditor, which edits the order here and builds
 ## and places entries to follow it. Never touches nodes, so it can be tested and run ahead of what
-## is built. Lays the rows out as %Timeline's VBoxContainer does: each row's top is get_offset().
+## is built. Lays the rows out as %Timeline (DialogicTimelineRows) does: each row's top is
+## get_offset().
 
 ## Emitted when a row's height, span or visibility may have changed; the offsets re-sum on the
 ## next read.

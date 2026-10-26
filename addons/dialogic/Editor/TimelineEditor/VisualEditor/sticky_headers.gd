@@ -1,6 +1,6 @@
 @tool
 class_name DialogicStickyHeaders
-extends VBoxContainer
+extends DialogicTimelineRows
 
 ## Context rows pinned over the top of the visual timeline: one row per branch the topmost
 ## visible event sits inside. A grouped branch (a Choice) shows its group's pill and its own
