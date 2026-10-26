@@ -635,11 +635,17 @@ func _add_minimap() -> void:
 	get_parent().add_child.call_deferred(minimap)
 
 
+## Share of the map's height the timeline must shrink by, once the scroll bar shows, before it hides.
+const SCROLL_BAR_HIDE_MARGIN := 0.05
+
+
 # The scroll bar shows with the minimap off, or when the timeline outgrows the map at its smallest
-# scale and the map scrolls. Showing it narrows the rows, which only makes them taller, so it
-# can't flip back.
+# scale and the map scrolls. Its width narrows the rows, re-predicting their heights, so near the
+# threshold it hides again only once the map fits with SCROLL_BAR_HIDE_MARGIN to spare.
 func _update_scroll_bar() -> void:
-	var map_fits := settings.minimap and (rows == null or not minimap.is_scrolling())
+	var shown := vertical_scroll_mode != SCROLL_MODE_SHOW_NEVER
+	var margin := -minimap.size.y * SCROLL_BAR_HIDE_MARGIN if shown and minimap else 0.0
+	var map_fits := settings.minimap and (rows == null or not minimap.is_scrolling(margin))
 	vertical_scroll_mode = SCROLL_MODE_SHOW_NEVER if map_fits else SCROLL_MODE_AUTO
 
 #endregion

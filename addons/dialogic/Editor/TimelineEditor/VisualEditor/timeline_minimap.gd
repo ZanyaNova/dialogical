@@ -67,7 +67,8 @@ class Descriptor:
 ## DialogicVisualEditorSettings.minimap_min_compression.
 var min_compression := 1.0:
 	set(value):
-		min_compression = value
+		# A hand-edited setting above 1 would scale the map past MAP_SCALE.
+		min_compression = clampf(value, 0.1, 1.0)
 		refresh()
 		_place_viewport()
 
@@ -83,8 +84,8 @@ var _viewport_box := ColorRect.new()
 # What _draw() draws, offset by the map's scroll, and that offset; see _refresh().
 var _drawn_bars: Array[Bar] = []
 var _drawn_offset := NAN
-# The process frame the bars last drew in; see refresh().
-var _drawn_frame := -1
+# The process frame the bars were last rebuilt in, drawn or not; see refresh().
+var _refreshed_frame := -1
 var _refresh_queued := false
 # DialogicUtil.get_color_palette(), which reads a file: read again only as the map shows, since the
 # palette is edited on the settings page, with the timeline hidden.
@@ -129,9 +130,10 @@ func get_map_scale() -> float:
 
 
 ## Whether the timeline is too tall for the map even at its smallest scale, so the map scrolls.
-func is_scrolling() -> bool:
-	var extent := _timeline_area.get_scroll_extent()
-	return extent * fit_map_scale(extent, size.y, min_compression) > size.y + 0.01
+## margin, in map pixels, shifts the threshold: the scroll bar uses it so it doesn't flip on and
+## off while predicted heights are corrected around it.
+func is_scrolling(margin := 0.0) -> bool:
+	return _timeline_area.get_scroll_extent() * MAP_SCALE * min_compression > size.y + 0.01 + margin
 
 
 ## A shown row's bar at y; next is the row after it, or null. palette is
@@ -280,7 +282,7 @@ func refresh() -> void:
 	if _refresh_queued or _rows == null or not is_inside_tree():
 		return
 	_refresh_queued = true
-	if Engine.get_process_frames() != _drawn_frame:
+	if Engine.get_process_frames() != _refreshed_frame:
 		_refresh.call_deferred()
 	else:
 		get_tree().process_frame.connect(_refresh, CONNECT_ONE_SHOT | CONNECT_DEFERRED)
@@ -291,6 +293,7 @@ func _refresh() -> void:
 	_refresh_queued = false
 	if not is_visible_in_tree():
 		return
+	_refreshed_frame = Engine.get_process_frames()
 	var map_scale := get_map_scale()
 	var map_offset := _get_map_offset()
 	var bars: Array[Bar] = []
@@ -308,7 +311,6 @@ func _refresh() -> void:
 
 
 func _draw() -> void:
-	_drawn_frame = Engine.get_process_frames()
 	for bar in _drawn_bars:
 		_bar_style.bg_color = bar.color
 		draw_style_box(_bar_style, bar.rect)
