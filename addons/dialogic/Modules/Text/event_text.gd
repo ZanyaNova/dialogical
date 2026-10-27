@@ -154,6 +154,8 @@ func _execute() -> void:
 		split_text[-1].append(i.get_string().begins_with('[n+]'))
 
 	var reveal_next_segment: bool = dialogic.Text.text_sub_index == -1
+	# The [n+] sections after the one revealing, parsed and laid out with it, next first.
+	var laid_out: Array[ParsedSection] = []
 
 	for section_idx in range(min(max(0, dialogic.Text.text_sub_index), len(split_text)-1), len(split_text)):
 		dialogic.Inputs.block_input(ProjectSettings.get_setting('dialogic/text/text_reveal_skip_delay', 0.1))
@@ -163,23 +165,21 @@ func _execute() -> void:
 
 			dialogic.Text.text_sub_index = section_idx
 
-			var section_text: String = split_text[section_idx][0]
 			var is_append: bool = split_text[section_idx][1]
+			var section: ParsedSection
+			var laid_out_after := PackedStringArray()
+			if not laid_out.is_empty():
+				section = laid_out.pop_front()
+			else:
+				section = _parse_section(split_text, section_idx)
+				# A run resumed mid-way after a load, or a line opening on [n+], appends as it goes.
+				if not is_append:
+					laid_out = _parse_run_after(split_text, section_idx)
+					for later in laid_out:
+						if not later.text.is_empty():
+							laid_out_after.append(later.text)
 
-			if character:
-				var character_prefix: String = character.custom_info.get(DialogicCharacterPrefixSuffixSection.PREFIX_CUSTOM_KEY, DialogicCharacterPrefixSuffixSection.DEFAULT_PREFIX)
-				var character_suffix: String = character.custom_info.get(DialogicCharacterPrefixSuffixSection.SUFFIX_CUSTOM_KEY, DialogicCharacterPrefixSuffixSection.DEFAULT_SUFFIX)
-
-				if len(split_text) == 1 or section_idx == 0 or not is_append:
-					section_text = character_prefix + section_text
-				if len(split_text) == 1 or section_idx == len(split_text)-1 or not split_text[section_idx+1][1]:
-					section_text = section_text + character_suffix
-
-			if len(split_text) == 1 or section_idx == 0 or not is_append:
-				section_text = ProjectSettings.get_setting("dialogic/text/dialog_text_prefix", "")+section_text
-
-			final_text = dialogic.Text.parse_text(section_text, 0)
-
+			final_text = section.text
 			if final_text.is_empty():
 				continue
 
@@ -190,7 +190,8 @@ func _execute() -> void:
 
 			state = States.REVEALING
 			_try_play_current_line_voice()
-			final_text = dialogic.Text.update_dialog_text(final_text, false, is_append)
+			dialogic.Text.parsed_text_effect_info = section.effects
+			final_text = dialogic.Text.update_dialog_text(final_text, false, is_append, dialogic.Text.active_textbox, laid_out_after)
 			# After update_dialog_text(), which resets this line's auto-advance and starts its
 			# voice. A voiced line whose voice isn't playing waits for input.
 			_next_section_start = -1.0
@@ -248,6 +249,46 @@ func _execute() -> void:
 
 
 	finish()
+
+
+## One section of a line, parsed, with the effects its parse found.
+class ParsedSection:
+	var text: String
+	var effects: Array[Dictionary]
+
+
+## The section at section_idx with its prefixes and suffixes, parsed.
+func _parse_section(split_text: Array, section_idx: int) -> ParsedSection:
+	var section_text: String = split_text[section_idx][0]
+	var is_append: bool = split_text[section_idx][1]
+
+	if character:
+		var character_prefix: String = character.custom_info.get(DialogicCharacterPrefixSuffixSection.PREFIX_CUSTOM_KEY, DialogicCharacterPrefixSuffixSection.DEFAULT_PREFIX)
+		var character_suffix: String = character.custom_info.get(DialogicCharacterPrefixSuffixSection.SUFFIX_CUSTOM_KEY, DialogicCharacterPrefixSuffixSection.DEFAULT_SUFFIX)
+
+		if len(split_text) == 1 or section_idx == 0 or not is_append:
+			section_text = character_prefix + section_text
+		if len(split_text) == 1 or section_idx == len(split_text)-1 or not split_text[section_idx+1][1]:
+			section_text = section_text + character_suffix
+
+	if len(split_text) == 1 or section_idx == 0 or not is_append:
+		section_text = ProjectSettings.get_setting("dialogic/text/dialog_text_prefix", "")+section_text
+
+	var section := ParsedSection.new()
+	section.text = dialogic.Text.parse_text(section_text, 0)
+	section.effects = dialogic.Text.parsed_text_effect_info.duplicate()
+	return section
+
+
+## The [n+] sections that continue the one at section_idx, parsed now so the textbox can lay
+## them out with it. A variable changed partway through the line doesn't reach them.
+func _parse_run_after(split_text: Array, section_idx: int) -> Array[ParsedSection]:
+	var run: Array[ParsedSection] = []
+	var later_idx := section_idx + 1
+	while later_idx < len(split_text) and split_text[later_idx][1]:
+		run.append(_parse_section(split_text, later_idx))
+		later_idx += 1
+	return run
 
 
 ## Whether this line waits for the player before advancing, decided as it starts: a

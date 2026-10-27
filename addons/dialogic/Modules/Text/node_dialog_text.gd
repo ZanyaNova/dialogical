@@ -24,6 +24,15 @@ enum Alignment {LEFT, CENTER, RIGHT}
 
 var revealing := false
 var base_visible_characters := 0
+## Parsed-text index the current reveal stops at: the end of its section while later [n+]
+## sections of the line sit laid out after it, else -1 for the end of the text.
+var reveal_end := -1
+## Parsed-text ends of the laid-out [n+] sections still to come, next first. A line's sections
+## all take their place when it starts, so continuing never grows or rewraps the box.
+var _laid_out_ends := PackedInt32Array()
+## Bumped when a reveal starts or finishes, so a reveal step that awaited an effect stops if
+## the reveal ended meanwhile.
+var _reveal_run := 0
 
 # The used speed per revealed character.
 # May be overwritten when syncing reveal speed to voice.
@@ -77,14 +86,27 @@ func _ready() -> void:
 
 
 ## This is called by the [subsytem Text] to set text and play the reveal animation according to [member active_speed].
-func reveal_text(_text: String, keep_previous:=false) -> void:
+## laid_out_after holds the line's later [n+] sections: they go in hidden now, and each
+## later keep_previous call reveals the next of them instead of appending.
+func reveal_text(_text: String, keep_previous:=false, laid_out_after := PackedStringArray()) -> void:
 	if not enabled:
 		return
 
 	show()
 	custom_fx_reset()
+	_reveal_run += 1
 
-	if not keep_previous:
+	if keep_previous and not _laid_out_ends.is_empty():
+		base_visible_characters = reveal_end
+		visible_characters = reveal_end
+		reveal_end = _laid_out_ends[0]
+		_laid_out_ends.remove_at(0)
+		custom_fx_update()
+		# Auto-Skip finishes the section right after this.
+		if DialogicUtil.autoload().Inputs.auto_skip.enabled:
+			return
+
+	elif not keep_previous:
 		text = _text
 		base_visible_characters = 0
 
@@ -92,9 +114,18 @@ func reveal_text(_text: String, keep_previous:=false) -> void:
 			text = '[center]'+text
 		elif alignment == Alignment.RIGHT:
 			text = '[right]'+text
+
+		_laid_out_ends.clear()
+		reveal_end = -1
+		if not laid_out_after.is_empty():
+			reveal_end = len(get_parsed_text())
+			for section in laid_out_after:
+				text += section
+				_laid_out_ends.append(len(get_parsed_text()))
 		visible_characters = 0
 
 	else:
+		reveal_end = -1
 		# Effect indices count parsed characters, so bbcode in earlier sections must not shift them.
 		base_visible_characters = len(get_parsed_text())
 		visible_characters = base_visible_characters
@@ -130,7 +161,7 @@ func _get_paced_reveal_times() -> PackedFloat32Array:
 			_reported_wrong_provider = true
 			push_error("[Dialogic] The %s subsystem does not extend DialogicPaceProvider; revealing at the letter speed." % DialogicPaceProvider.SUBSYSTEM_NAME)
 		return PackedFloat32Array()
-	var spoken_text := get_parsed_text().substr(reveal_start_index)
+	var spoken_text := get_parsed_text().substr(reveal_start_index, _get_reveal_end() - reveal_start_index)
 	var times := provider.get_reveal_times(spoken_text, active_speed)
 	_reveal_times_fixed = provider.are_reveal_times_fixed(spoken_text)
 	_pace_provider = provider if _reveal_times_fixed else null
@@ -143,7 +174,7 @@ func _get_paced_reveal_times() -> PackedFloat32Array:
 func set_speed(delay_per_character:float) -> void:
 	var previous_speed := active_speed
 	if DialogicUtil.autoload().Text.is_text_voice_synced() and DialogicUtil.autoload().Voice.is_running():
-		var total_characters := get_total_character_count() as float
+		var total_characters := _get_reveal_end() as float
 		var remaining_time: float = DialogicUtil.autoload().Voice.get_remaining_time()
 		var synced_speed :=  remaining_time / total_characters
 		active_speed = synced_speed
@@ -167,32 +198,37 @@ func _rescale_reveal_times(previous_speed: float) -> void:
 
 ## Reveals one additional character.
 func continue_reveal() -> void:
-	if visible_characters <= get_total_character_count():
-		revealing = false
+	revealing = false
+	var run := _reveal_run
 
-		var current_index := visible_characters - base_visible_characters
-		await DialogicUtil.autoload().Text.execute_effects(current_index, self, false)
+	var current_index := visible_characters - base_visible_characters
+	await DialogicUtil.autoload().Text.execute_effects(current_index, self, false)
 
-		if visible_characters == -1:
-			return
+	if run != _reveal_run:
+		return
 
-		revealing = true
-		visible_characters += 1
-
-		if visible_characters > -1 and visible_characters <= len(get_parsed_text()):
-			continued_revealing_text.emit(get_parsed_text()[visible_characters-1])
-
-		custom_fx_update()
-	else:
+	# At the end the effects there have run, so the section is out.
+	if visible_characters >= _get_reveal_end():
 		finish_text(true)
 		# if the text finished organically, add a small input block
 		# this prevents accidental skipping when you expected the text to be longer
 		DialogicUtil.autoload().Inputs.block_input(ProjectSettings.get_setting('dialogic/text/advance_delay', 0.1))
+		return
+
+	revealing = true
+	visible_characters += 1
+	if visible_characters <= len(get_parsed_text()):
+		continued_revealing_text.emit(get_parsed_text()[visible_characters-1])
+	custom_fx_update()
 
 
-## Reveals the entire text instantly.
+## Reveals the entire text instantly, or up to [member reveal_end] while later sections wait.
 func finish_text(is_organic := false) -> void:
-	visible_ratio = 1
+	_reveal_run += 1
+	if reveal_end >= 0:
+		visible_characters = reveal_end
+	else:
+		visible_ratio = 1
 	custom_fx_update()
 	if not is_organic:
 		custom_fx_skip()
@@ -201,6 +237,11 @@ func finish_text(is_organic := false) -> void:
 	DialogicUtil.autoload().current_state = DialogicGameHandler.States.IDLE
 
 	finished_revealing_text.emit()
+
+
+## Where the current reveal stops: [member reveal_end], or the end of the text.
+func _get_reveal_end() -> int:
+	return reveal_end if reveal_end >= 0 else get_total_character_count()
 
 
 ## Checks if the next character in the text can be revealed.
