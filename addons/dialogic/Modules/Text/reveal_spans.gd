@@ -21,15 +21,16 @@ class Span:
 		end = p_end
 
 
-## bbcode_text with an [outline_color] inside each tag of an effect that overrides it,
-## since a RichTextEffect can fade an outline but not recolour it.
-static func add_outline_colors(bbcode_text: String, effects: Array[DialogicRevealEffect]) -> String:
+## bbcode_text with [outline_size] and [outline_color] inside each tag of an effect that
+## overrides its outline, since a RichTextEffect can fade an outline but not draw one.
+static func add_outlines(bbcode_text: String, effects: Array[DialogicRevealEffect]) -> String:
 	for effect in effects:
-		if not effect.overrides_outline_color:
+		if not effect.overrides_outline:
 			continue
 		var opening := RegEx.create_from_string("(\\[%s(?: [^\\]]*)?\\])" % effect.bbcode)
-		bbcode_text = opening.sub(bbcode_text, "$1[outline_color=#%s]" % effect.outline_color.to_html(), true)
-		bbcode_text = bbcode_text.replace("[/%s]" % effect.bbcode, "[/outline_color][/%s]" % effect.bbcode)
+		var outline := "[outline_size=%d][outline_color=#%s]" % [effect.outline_size, effect.outline_color.to_html()]
+		bbcode_text = opening.sub(bbcode_text, "$1" + outline, true)
+		bbcode_text = bbcode_text.replace("[/%s]" % effect.bbcode, "[/outline_color][/outline_size][/%s]" % effect.bbcode)
 	return bbcode_text
 
 

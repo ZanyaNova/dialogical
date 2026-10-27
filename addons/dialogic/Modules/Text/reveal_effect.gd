@@ -3,7 +3,7 @@ class_name DialogicRevealEffect
 extends RichTextEffect
 
 ## Animates each letter as the typewriter reveals it: offset, scale and tilt on curves
-## over duration, fill tinted by a gradient and the speaker's colour.
+## over duration, fading in, its colour starting from a tint and the speaker's colour.
 ## List one in the dialogic/text/custom_bbcode_effects setting and writers wrap words in
 ## its tag ([shout]WHAT[/shout]); a DialogText's reveal_effect gives every other letter
 ## of the line its default reveal.
@@ -38,17 +38,21 @@ const NOT_REVEALED := -1.0
 @export var rotation_curve: Curve
 
 @export_group("Colour")
-## Multiplies the letter's fill over the reveal: alpha fades it in, colour tints it. End
-## on opaque white to settle on the text's own colour. Also fades the outline. Empty for none.
-@export var fill_gradient: Gradient
-## How much of the speaker's text colour a letter carries over the reveal, 0 to 1. Start
-## at 1 and end low to fade most of the way to white. Empty ignores the speaker's colour.
+## Letter and outline opacity over the reveal, 0 to 1. End at 1. Empty for fully opaque.
+@export var opacity_curve: Curve
+## Colour mixed over the letter's own over the reveal; the gradient's alpha is how much.
+## Fade its alpha to 0 to settle on the text's own colour. Empty for none.
+@export var tint_gradient: Gradient
+## How much of the speaker's text colour is mixed over the letter's own over the reveal,
+## 0 to 1. Start at 1 and end low to settle most of the way back. Empty ignores it.
 @export var speaker_color_curve: Curve
-## Gives this tag's letters outline_color as their outline. Has no effect as a
-## DialogText's reveal_effect, whose outline is the textbox's own.
-@export var overrides_outline_color := false
-## The outline colour when overrides_outline_color is on, e.g. red for a shout.
+## Gives this tag's letters an outline of outline_color, outline_size wide. Has no effect
+## as a DialogText's reveal_effect, whose outline is the textbox's own.
+@export var overrides_outline := false
+## The outline colour when overrides_outline is on, e.g. red for a shout.
 @export var outline_color := Color.RED
+## Outline width in pixels when overrides_outline is on.
+@export_range(0, 32) var outline_size := 6
 
 # --- PUBLIC Properties ---
 
@@ -101,14 +105,17 @@ func _process_custom_fx(char_fx: CharFXTransform) -> bool:
 	if progress < 0.0:
 		return true
 
-	var fill := fill_gradient.sample(progress) if fill_gradient else Color.WHITE
-	if speaker_color_curve:
-		fill *= Color.WHITE.lerp(speaker_color, speaker_color_curve.sample(progress))
 	# The outline pass draws in the outline's own colour and only takes the effect's alpha.
-	if char_fx.outline:
-		char_fx.color.a *= fill.a
-	else:
-		char_fx.color *= fill
+	if not char_fx.outline:
+		var color := char_fx.color
+		if speaker_color_curve:
+			color = color.lerp(Color(speaker_color, color.a), speaker_color_curve.sample(progress))
+		if tint_gradient:
+			var tint := tint_gradient.sample(progress)
+			color = color.lerp(Color(tint, color.a), tint.a)
+		char_fx.color = color
+	if opacity_curve:
+		char_fx.color.a *= opacity_curve.sample(progress)
 
 	if progress < 1.0 and char_fx.font.is_valid():
 		char_fx.transform *= _get_letter_transform(char_fx, progress)
@@ -160,6 +167,8 @@ func validate() -> PackedStringArray:
 	var label := "DialogicRevealEffect '%s'" % resource_path.get_file()
 	if not RegEx.create_from_string("^[a-z_][a-z0-9_]*$").search(bbcode):
 		warnings.append("%s: bbcode '%s' must be a lowercase identifier" % [label, bbcode])
+	if opacity_curve and not is_equal_approx(opacity_curve.sample(1.0), 1.0):
+		warnings.append("%s: opacity_curve should end at 1" % label)
 	if offset_curve and not is_zero_approx(offset_curve.sample(1.0)):
 		warnings.append("%s: offset_curve should end at 0" % label)
 	if scale_curve and not is_equal_approx(scale_curve.sample(1.0), 1.0):

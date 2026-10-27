@@ -175,11 +175,11 @@ func reveal_text(_text: String, keep_previous:=false, laid_out_after := PackedSt
 	started_revealing_text.emit()
 
 
-## section with its reveal tags' outline colours, inside [member reveal_effect]'s tag.
+## section with its reveal tags' outlines, inside [member reveal_effect]'s tag.
 func _prepare_section(section: String) -> String:
 	if _reveal_effects.is_empty():
 		return section
-	section = DialogicRevealSpans.add_outline_colors(section, _reveal_effects)
+	section = DialogicRevealSpans.add_outlines(section, _reveal_effects)
 	if not _line_reveal:
 		return section
 	return "[%s]%s[/%s]" % [LINE_REVEAL_TAG, section, LINE_REVEAL_TAG]
