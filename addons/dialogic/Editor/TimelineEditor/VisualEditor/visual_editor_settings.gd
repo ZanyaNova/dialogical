@@ -10,7 +10,8 @@ signal changed(key: StringName)
 
 const SETTING := "dialogic/editor/visual_settings"
 
-enum Kind {BOOL, FLOAT}
+## FILE is a res:// path, picked with file_filter.
+enum Kind {BOOL, FLOAT, FILE}
 
 ## One row of the settings panel. section names the panel container the row goes in.
 class Definition:
@@ -22,9 +23,11 @@ class Definition:
 	var min_value: float
 	var max_value: float
 	var step: float
+	var file_filter := ""
 
 	func _init(setting_key: StringName, setting_label: String, setting_section: StringName, setting_tooltip: String,
-			setting_kind := Kind.BOOL, setting_min := 0.0, setting_max := 1.0, setting_step := 0.01) -> void:
+			setting_kind := Kind.BOOL, setting_min := 0.0, setting_max := 1.0, setting_step := 0.01,
+			setting_file_filter := "") -> void:
 		key = setting_key
 		label = setting_label
 		section = setting_section
@@ -33,6 +36,7 @@ class Definition:
 		min_value = setting_min
 		max_value = setting_max
 		step = setting_step
+		file_filter = setting_file_filter
 
 
 ## Panel sections; DialogicVisualEditorSettingsPanel has a container for each.
@@ -81,6 +85,16 @@ static var DEFINITIONS: Array[Definition] = [
 			"Opacity of the fields of the row under the mouse.", Kind.FLOAT),
 	Definition.new(&"row_content_focused", "Row content, focused", THEME,
 			"Opacity of the fields of a selected row.", Kind.FLOAT),
+	Definition.new(&"background_image", "Background image", THEME,
+			"Image behind the timeline, covering it. Clear it for none.", Kind.FILE, 0.0, 1.0, 0.01,
+			"*.jpg, *.jpeg, *.png, *.webp, *.svg; Image Files"),
+	Definition.new(&"background_center_opacity", "Background center opacity", THEME,
+			"Opacity of the background image at the middle of the timeline, where rows are read.", Kind.FLOAT),
+	Definition.new(&"background_edge_opacity", "Background edge opacity", THEME,
+			"Opacity of the background image at the corners of the timeline.", Kind.FLOAT),
+	Definition.new(&"background_falloff", "Background falloff", THEME,
+			"How the opacity moves from center to edge. Higher keeps the center opacity further out and gathers the edge opacity into the corners; lower spreads it inward.",
+			Kind.FLOAT, 0.25, 8.0, 0.05),
 	Definition.new(&"bold_dialogue", "Bold dialogue", FONT,
 			"Spoken lines and choice text use the editor's bold font."),
 	Definition.new(&"dialogue_opacity", "Dialogue opacity", FONT,
@@ -131,6 +145,16 @@ var row_content_hover := 1.0:
 	set(value): row_content_hover = value; _changed(&"row_content_hover")
 var row_content_focused := 1.0:
 	set(value): row_content_focused = value; _changed(&"row_content_focused")
+## A res:// path; empty shows no background.
+var background_image := "":
+	set(value): background_image = value; _changed(&"background_image")
+var background_center_opacity := 0.0:
+	set(value): background_center_opacity = value; _changed(&"background_center_opacity")
+var background_edge_opacity := 0.3:
+	set(value): background_edge_opacity = value; _changed(&"background_edge_opacity")
+## Exponent on the distance from center, 0 there and 1 at the corners.
+var background_falloff := 2.0:
+	set(value): background_falloff = value; _changed(&"background_falloff")
 var bold_dialogue := true:
 	set(value): bold_dialogue = value; _changed(&"bold_dialogue")
 var dialogue_opacity := 1.0:

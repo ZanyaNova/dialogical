@@ -9,6 +9,7 @@
 [ext_resource type="PackedScene" path="res://addons/dialogic/Editor/TimelineEditor/VisualEditor/visual_editor_settings_panel.tscn" id="6_settings"]
 
 [ext_resource type="Script" path="res://addons/dialogic/Editor/Common/flat_button.gd" id="7_flat"]
+[ext_resource type="Script" path="res://addons/dialogic/Editor/TimelineEditor/VisualEditor/timeline_background.gd" id="8_background"]
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_phyjj"]
 content_margin_top = 10.0
@@ -129,6 +130,17 @@ clip_contents = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
+
+[node name="TimelineBackground" type="TextureRect" parent="Body/View/TimelineRow/TimelinePane"]
+unique_name_in_owner = true
+visible = false
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("8_background")
 
 [node name="TimelineArea" type="ScrollContainer" parent="Body/View/TimelineRow/TimelinePane" unique_id=1257416940]
 unique_name_in_owner = true

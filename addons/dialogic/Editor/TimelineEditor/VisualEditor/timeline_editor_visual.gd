@@ -342,6 +342,7 @@ func _ready() -> void:
 	%EventPalette.draw.connect(_draw_palette_background)
 	%TimelineArea.sticky_headers = %StickyHeaders
 	%TimelineArea.set_settings(settings)
+	%TimelineBackground.set_settings(settings)
 	%TimelineArea.setup(self, _row_model)
 	settings.changed.connect(_on_settings_changed)
 	# A width change re-wraps every row; _settle_rows() predicts again at the new width.

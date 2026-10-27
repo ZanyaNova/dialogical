@@ -61,7 +61,7 @@ The palette's label section (`#region CONTENT LIST` in `timeline_editor_visual.g
 
 ### Visual settings
 
-`visual_editor_settings.gd` (`DialogicVisualEditorSettings`) is the per-user look, saved as one Dictionary under `SETTING`. To add a setting, add a `Definition` to `DEFINITIONS` (label, section, tooltip, kind, range) and a var whose setter calls `_changed()`; `DialogicVisualEditorSettingsPanel` builds its row. Consumers listen to `changed(key)` and skip keys they don't read, because every slider tick emits.
+`visual_editor_settings.gd` (`DialogicVisualEditorSettings`) is the per-user look, saved as one Dictionary under `SETTING`. To add a setting, add a `Definition` to `DEFINITIONS` (label, section, tooltip, kind, range) and a var whose setter calls `_changed()`; `DialogicVisualEditorSettingsPanel` builds its row. Consumers listen to `changed(key)` and skip keys they don't read, because every slider tick emits. A `Kind.FILE` row reuses the event editor's file field. `timeline_background.gd` (`DialogicTimelineBackground`) draws the user's background image under the rows with a reverse vignette, so it frames the timeline without sitting under the text.
 
 ### Feedback
 
