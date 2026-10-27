@@ -101,14 +101,15 @@ static func assign_owners(spans: Array[Span], effects: Array[DialogicRevealEffec
 
 
 ## times (see DialogicNode_DialogText.reveal_times) for letters [section_start, section_end)
-## with each span that uses its own letter interval sped up to it; the letter after the
-## span keeps its time. Empty times mean one letter per letter_seconds.
+## with the gaps between each span's letters scaled by its letter_pace_scale, measured from
+## the span's first letter; the letter after the span keeps its time. Empty times mean one
+## letter per letter_seconds.
 static func pace(times: PackedFloat32Array, spans: Array[Span], section_start: int, section_end: int, letter_seconds: float) -> PackedFloat32Array:
 	var paced := PackedFloat32Array()
 	for span in spans:
 		var start := maxi(span.start, section_start)
 		var end := mini(span.end, section_end)
-		if not span.effect.uses_own_letter_interval or start >= end:
+		if span.effect.letter_pace_scale >= 1.0 or start >= end:
 			continue
 		if paced.is_empty():
 			paced = times.duplicate()
@@ -119,5 +120,5 @@ static func pace(times: PackedFloat32Array, spans: Array[Span], section_start: i
 		var first := paced[start - section_start]
 		for letter in range(start + 1, end):
 			var i := letter - section_start
-			paced[i] = minf(paced[i], first + (letter - start) * span.effect.letter_interval)
+			paced[i] = first + (paced[i] - first) * span.effect.letter_pace_scale
 	return times if paced.is_empty() else paced

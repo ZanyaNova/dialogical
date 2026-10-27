@@ -20,12 +20,10 @@ const NOT_REVEALED := -1.0
 @export_range(0.0, 3.0, 0.01, "or_greater") var duration := 0.25
 
 @export_group("Pacing")
-## Reveals this tag's letters at letter_interval instead of the line's pace. The text
-## after the tag still comes at its usual time, so a quick tag leaves a beat after it.
-@export var uses_own_letter_interval := false
-## Seconds between this tag's letters when uses_own_letter_interval is on; 0 shows the
-## whole tag at once. Only ever speeds letters up, never slows them.
-@export_range(0.0, 0.2, 0.005, "or_greater") var letter_interval := 0.02
+## Scales the line's time between this tag's letters, so it follows the reader's pacing:
+## 0.3 reveals them about three times as fast, 0 all at once, 1 at the line's pace. The
+## text after the tag keeps its time, so a quick tag leaves a beat after it.
+@export_range(0.0, 1.0, 0.01) var letter_pace_scale := 1.0
 
 @export_group("Motion")
 ## Vertical offset over the reveal in font sizes (1 is one letter height), negative up.
