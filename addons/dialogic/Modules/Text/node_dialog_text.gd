@@ -21,6 +21,15 @@ enum Alignment {LEFT, CENTER, RIGHT}
 @export var start_hidden := true
 ## If true, dialogic will automatically call [method textbox_update_visibility] when changing the text.
 @export var auto_visibility := true
+## The reveal each letter of a line gets unless a reveal tag around it gives its own.
+## Textboxes of one look can share one. Empty shows letters as the typewriter reaches them.
+@export var reveal_effect: DialogicRevealEffect
+## The speaker's text colour, which reveal effects tint letters with; white for none.
+## Set by whatever shows the line before it is revealed.
+var speaker_color := Color.WHITE
+
+## The tag every line is wrapped in for [member reveal_effect], private to this node.
+const LINE_REVEAL_TAG := "dialogic_line_reveal"
 
 var revealing := false
 var base_visible_characters := 0
@@ -56,6 +65,14 @@ static var _reported_wrong_provider := false
 ## True until the paced reveal's first frame: that frame's delta began before the reveal
 ## (often a hitch from building the textbox), so it is not counted.
 var _reveal_clock_waiting := false
+## This node's copy of [member reveal_effect], under [constant LINE_REVEAL_TAG].
+var _line_reveal: DialogicRevealEffect
+## The DialogicRevealEffects among custom_effects, _line_reveal included.
+var _reveal_effects: Array[DialogicRevealEffect] = []
+## The reveal tags in the current text, outer before inner.
+var _reveal_spans: Array[DialogicRevealSpans.Span] = []
+## Parses the text again with markers to find where reveal tags fall; created on first use.
+var _span_parser: RichTextLabel
 
 
 func _ready() -> void:
@@ -84,6 +101,14 @@ func _ready() -> void:
 		if x is RichTextEffect:
 			custom_effects.append(x.duplicate())
 
+	if reveal_effect:
+		_line_reveal = reveal_effect.duplicate()
+		_line_reveal.bbcode = LINE_REVEAL_TAG
+		custom_effects.append(_line_reveal)
+	for effect in custom_effects:
+		if effect is DialogicRevealEffect:
+			_reveal_effects.append(effect)
+
 
 ## This is called by the [subsytem Text] to set text and play the reveal animation according to [member active_speed].
 ## laid_out_after holds the line's later [n+] sections: they go in hidden now, and each
@@ -93,7 +118,6 @@ func reveal_text(_text: String, keep_previous:=false, laid_out_after := PackedSt
 		return
 
 	show()
-	custom_fx_reset()
 	_reveal_run += 1
 
 	if keep_previous and not _laid_out_ends.is_empty():
@@ -107,7 +131,8 @@ func reveal_text(_text: String, keep_previous:=false, laid_out_after := PackedSt
 			return
 
 	elif not keep_previous:
-		text = _text
+		custom_fx_reset()
+		text = _prepare_section(_text)
 		base_visible_characters = 0
 
 		if alignment == Alignment.CENTER:
@@ -120,9 +145,10 @@ func reveal_text(_text: String, keep_previous:=false, laid_out_after := PackedSt
 		if not laid_out_after.is_empty():
 			reveal_end = len(get_parsed_text())
 			for section in laid_out_after:
-				text += section
+				text += _prepare_section(section)
 				_laid_out_ends.append(len(get_parsed_text()))
 		visible_characters = 0
+		_update_reveal_spans()
 
 	else:
 		reveal_end = -1
@@ -130,7 +156,8 @@ func reveal_text(_text: String, keep_previous:=false, laid_out_after := PackedSt
 		base_visible_characters = len(get_parsed_text())
 		visible_characters = base_visible_characters
 		custom_fx_update()
-		text = text + _text
+		text = text + _prepare_section(_text)
+		_update_reveal_spans()
 
 		# If Auto-Skip is enabled and we append the text (keep_previous),
 		# we can skip revealing the text and just show it all at once.
@@ -143,8 +170,40 @@ func reveal_text(_text: String, keep_previous:=false, laid_out_after := PackedSt
 	reveal_start_index = visible_characters
 	reveal_elapsed = 0
 	_reveal_clock_waiting = true
-	reveal_times = _get_paced_reveal_times()
+	reveal_times = DialogicRevealSpans.pace(_get_paced_reveal_times(), _reveal_spans,
+			reveal_start_index, _get_reveal_end(), active_speed)
 	started_revealing_text.emit()
+
+
+## section with its reveal tags' outline colours, inside [member reveal_effect]'s tag.
+func _prepare_section(section: String) -> String:
+	if _reveal_effects.is_empty():
+		return section
+	section = DialogicRevealSpans.add_outline_colors(section, _reveal_effects)
+	if not _line_reveal:
+		return section
+	return "[%s]%s[/%s]" % [LINE_REVEAL_TAG, section, LINE_REVEAL_TAG]
+
+
+## Finds the reveal tags in the new text and gives each letter to its innermost one.
+func _update_reveal_spans() -> void:
+	if _reveal_effects.is_empty():
+		return
+	if not _span_parser:
+		_span_parser = RichTextLabel.new()
+		_span_parser.bbcode_enabled = true
+		_span_parser.visible = false
+		_span_parser.custom_effects = custom_effects
+		add_child(_span_parser, false, INTERNAL_MODE_BACK)
+	var font_size := get_theme_font_size(&"normal_font_size")
+	var tag_effects: Array[DialogicRevealEffect] = []
+	for effect in _reveal_effects:
+		effect.font_size = font_size
+		effect.speaker_color = speaker_color
+		if effect != _line_reveal:
+			tag_effects.append(effect)
+	_reveal_spans = DialogicRevealSpans.find_spans(text, _span_parser, tag_effects)
+	DialogicRevealSpans.assign_owners(_reveal_spans, _reveal_effects, _line_reveal, len(get_parsed_text()))
 
 
 ## Per-character times for the text being revealed, from the registered DialogicPaceProvider.

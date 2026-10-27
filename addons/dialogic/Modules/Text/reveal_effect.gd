@@ -1,0 +1,169 @@
+@tool
+class_name DialogicRevealEffect
+extends RichTextEffect
+
+## Animates each letter as the typewriter reveals it: offset, scale and tilt on curves
+## over duration, fill tinted by a gradient and the speaker's colour.
+## List one in the dialogic/text/custom_bbcode_effects setting and writers wrap words in
+## its tag ([shout]WHAT[/shout]); a DialogText's reveal_effect gives every other letter
+## of the line its default reveal.
+
+## Reveal progress of a letter the typewriter has not reached yet.
+const NOT_REVEALED := -1.0
+
+# --- EXPORTED Properties ---
+
+## The tag writers wrap words in, without brackets: shout for [shout]WHAT[/shout].
+## Ignored when the effect is a DialogText's reveal_effect.
+@export var bbcode := "reveal"
+## Seconds each letter takes to settle once revealed.
+@export_range(0.0, 3.0, 0.01, "or_greater") var duration := 0.25
+
+@export_group("Pacing")
+## Reveals this tag's letters at letter_interval instead of the line's pace. The text
+## after the tag still comes at its usual time, so a quick tag leaves a beat after it.
+@export var uses_own_letter_interval := false
+## Seconds between this tag's letters when uses_own_letter_interval is on; 0 shows the
+## whole tag at once. Only ever speeds letters up, never slows them.
+@export_range(0.0, 0.2, 0.005, "or_greater") var letter_interval := 0.02
+
+@export_group("Motion")
+## Vertical offset over the reveal in font sizes (1 is one letter height), negative up.
+## End at 0 so letters settle in place. Empty for none.
+@export var offset_curve: Curve
+## Letter scale around its centre over the reveal. End at 1. Empty for none.
+@export var scale_curve: Curve
+## Tilt in degrees around the letter's centre over the reveal, positive clockwise.
+## End at 0. Set the curve's max and min values to the degree range. Empty for none.
+@export var rotation_curve: Curve
+
+@export_group("Colour")
+## Multiplies the letter's fill over the reveal: alpha fades it in, colour tints it. End
+## on opaque white to settle on the text's own colour. Also fades the outline. Empty for none.
+@export var fill_gradient: Gradient
+## How much of the speaker's text colour a letter carries over the reveal, 0 to 1. Start
+## at 1 and end low to fade most of the way to white. Empty ignores the speaker's colour.
+@export var speaker_color_curve: Curve
+## Gives this tag's letters outline_color as their outline. Has no effect as a
+## DialogText's reveal_effect, whose outline is the textbox's own.
+@export var overrides_outline_color := false
+## The outline colour when overrides_outline_color is on, e.g. red for a shout.
+@export var outline_color := Color.RED
+
+# --- PUBLIC Properties ---
+
+## Set by the DialogText: how many letters the typewriter has revealed, -1 for all.
+var visible_characters := -1
+## Set by the DialogText: font size of the line, which offset_curve and the pivot scale with.
+var font_size := 16
+## Set by the DialogText: the speaker's text colour, mixed in by speaker_color_curve.
+var speaker_color := Color.WHITE
+## Set by the DialogText: 1 for each letter this effect animates. A letter inside a nested
+## reveal tag belongs to the innermost one. Empty animates every letter in this tag.
+var owned_characters := PackedByteArray()
+
+# --- PRIVATE Properties ---
+
+## Effect clock time each letter was first drawn revealed, or NOT_REVEALED.
+var _revealed_at := PackedFloat32Array()
+## Letters below this index skip their reveal; set by skip().
+var _skipped_below := 0
+
+# ============================================================================
+#  PUBLIC API
+# ============================================================================
+
+
+## Called by the DialogText when a new line replaces the text.
+func reset() -> void:
+	# Letters drawn before the first update must not count as revealed.
+	visible_characters = 0
+	_revealed_at.clear()
+	_skipped_below = 0
+	owned_characters.clear()
+
+
+## Called by the DialogText when the player skips the reveal: letters out now settle at once.
+func skip() -> void:
+	_skipped_below = visible_characters if visible_characters >= 0 else 1 << 30
+
+
+# ============================================================================
+#  ENGINE CALLBACKS
+# ============================================================================
+
+
+func _process_custom_fx(char_fx: CharFXTransform) -> bool:
+	var index := char_fx.range.x
+	if index < owned_characters.size() and owned_characters[index] == 0:
+		return true
+	var progress := _get_progress(index, char_fx.elapsed_time)
+	if progress < 0.0:
+		return true
+
+	var fill := fill_gradient.sample(progress) if fill_gradient else Color.WHITE
+	if speaker_color_curve:
+		fill *= Color.WHITE.lerp(speaker_color, speaker_color_curve.sample(progress))
+	# The outline pass draws in the outline's own colour and only takes the effect's alpha.
+	if char_fx.outline:
+		char_fx.color.a *= fill.a
+	else:
+		char_fx.color *= fill
+
+	if progress < 1.0 and char_fx.font.is_valid():
+		char_fx.transform *= _get_letter_transform(char_fx, progress)
+	return true
+
+
+# ============================================================================
+#  PRIVATE API
+# ============================================================================
+
+
+## 0 to 1 through the letter's reveal, or NOT_REVEALED before the typewriter reaches it.
+func _get_progress(index: int, now: float) -> float:
+	if index < _skipped_below:
+		return 1.0
+	if visible_characters >= 0 and index >= visible_characters:
+		return NOT_REVEALED
+	if index >= _revealed_at.size():
+		var old_size := _revealed_at.size()
+		_revealed_at.resize(index + 1)
+		for i in range(old_size, index + 1):
+			_revealed_at[i] = NOT_REVEALED
+	if _revealed_at[index] == NOT_REVEALED:
+		_revealed_at[index] = now
+	if duration <= 0.0:
+		return 1.0
+	return clampf((now - _revealed_at[index]) / duration, 0.0, 1.0)
+
+
+## Offset, scale and tilt at progress, around the letter's centre.
+func _get_letter_transform(char_fx: CharFXTransform, progress: float) -> Transform2D:
+	var text_server := TextServerManager.get_primary_interface()
+	var advance := text_server.font_get_glyph_advance(char_fx.font, font_size, char_fx.glyph_index).x
+	var pivot := Vector2(advance * 0.5, -text_server.font_get_ascent(char_fx.font, font_size) * 0.5)
+	var offset := Vector2(0.0, offset_curve.sample(progress) * font_size) if offset_curve else Vector2.ZERO
+	var tilt := deg_to_rad(rotation_curve.sample(progress)) if rotation_curve else 0.0
+	var size := scale_curve.sample(progress) if scale_curve else 1.0
+	var around_pivot := Transform2D(tilt, Vector2(size, size), 0.0, Vector2.ZERO)
+	return Transform2D(0.0, pivot + offset) * around_pivot * Transform2D(0.0, -pivot)
+
+
+# ============================================================================
+#  DEBUG & VALIDATION
+# ============================================================================
+
+
+func validate() -> PackedStringArray:
+	var warnings := PackedStringArray()
+	var label := "DialogicRevealEffect '%s'" % resource_path.get_file()
+	if not RegEx.create_from_string("^[a-z_][a-z0-9_]*$").search(bbcode):
+		warnings.append("%s: bbcode '%s' must be a lowercase identifier" % [label, bbcode])
+	if offset_curve and not is_zero_approx(offset_curve.sample(1.0)):
+		warnings.append("%s: offset_curve should end at 0" % label)
+	if scale_curve and not is_equal_approx(scale_curve.sample(1.0), 1.0):
+		warnings.append("%s: scale_curve should end at 1" % label)
+	if rotation_curve and not is_zero_approx(rotation_curve.sample(1.0)):
+		warnings.append("%s: rotation_curve should end at 0" % label)
+	return warnings
