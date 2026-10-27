@@ -58,7 +58,7 @@ func open() -> void:
 
 ## Wraps every caret's selection in tag; an empty selection gets the tag pair with the caret
 ## between, ready to type into.
-func wrap(tag: String) -> void:
+func wrap_selection(tag: String) -> void:
 	var closing := "[/%s]" % tag
 	_edit.begin_complex_operation()
 	for caret in range(_edit.get_caret_count() - 1, -1, -1):
@@ -86,4 +86,4 @@ func _on_menu_id_pressed(id: int) -> void:
 
 func _on_tag_chosen(index: int) -> void:
 	if index < _tags.size():
-		wrap(_tags[index])
+		wrap_selection(_tags[index])
