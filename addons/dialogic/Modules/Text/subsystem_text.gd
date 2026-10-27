@@ -285,7 +285,9 @@ func is_textbox_visible(identifier:="") -> bool:
 ## Shows the given text on all visible DialogText nodes.
 ## Instant can be used to skip all revieling.
 ## If additional is true, the previous text will be kept.
-func update_dialog_text(text: String, instant := false, additional := false, textbox_identifier := active_textbox) -> String:
+## laid_out_after holds the line's later [n+] sections, placed hidden now so the box keeps its size
+## (see [method DialogicNode_DialogText.reveal_text]).
+func update_dialog_text(text: String, instant := false, additional := false, textbox_identifier := active_textbox, laid_out_after := PackedStringArray()) -> String:
 	update_text_speed()
 
 	if not instant:
@@ -305,7 +307,7 @@ func update_dialog_text(text: String, instant := false, additional := false, tex
 				text_node.text = text
 
 			else:
-				text_node.reveal_text(text, additional)
+				text_node.reveal_text(text, additional, laid_out_after)
 
 				if not text_node.finished_revealing_text.is_connected(_on_dialog_text_finished):
 					text_node.finished_revealing_text.connect(_on_dialog_text_finished)
