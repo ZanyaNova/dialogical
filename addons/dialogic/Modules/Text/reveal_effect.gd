@@ -10,6 +10,9 @@ extends RichTextEffect
 
 ## Reveal progress of a letter the typewriter has not reached yet.
 const NOT_REVEALED := -1.0
+## Dialogic player setting (Dialogic.Settings) that turns off reveal motion for readers who
+## need still text: no offset, scale or tilt; colour and fades stay.
+const REDUCED_MOTION_SETTING := &"reduced_text_motion"
 
 # --- EXPORTED Properties ---
 
@@ -60,6 +63,8 @@ var visible_characters := -1
 var font_size := 16
 ## Set by the DialogText: the speaker's text colour, mixed in by speaker_color_curve.
 var speaker_color := Color.WHITE
+## Set by the DialogText from REDUCED_MOTION_SETTING: letters reveal in place.
+var is_motion_reduced := false
 ## Set by the DialogText: 1 for each letter this effect animates. A letter inside a nested
 ## reveal tag belongs to the innermost one. Empty animates every letter in this tag.
 var owned_characters := PackedByteArray()
@@ -115,7 +120,7 @@ func _process_custom_fx(char_fx: CharFXTransform) -> bool:
 	if opacity_curve:
 		char_fx.color.a *= opacity_curve.sample(progress)
 
-	if progress < 1.0 and char_fx.font.is_valid():
+	if progress < 1.0 and not is_motion_reduced and char_fx.font.is_valid():
 		char_fx.transform *= _get_letter_transform(char_fx, progress)
 	return true
 

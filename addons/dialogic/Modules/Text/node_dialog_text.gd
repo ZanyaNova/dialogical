@@ -196,10 +196,12 @@ func _update_reveal_spans() -> void:
 		_span_parser.custom_effects = custom_effects
 		add_child(_span_parser, false, INTERNAL_MODE_BACK)
 	var font_size := get_theme_font_size(&"normal_font_size")
+	var is_motion_reduced: bool = DialogicUtil.autoload().Settings.get_setting(DialogicRevealEffect.REDUCED_MOTION_SETTING, false)
 	var tag_effects: Array[DialogicRevealEffect] = []
 	for effect in _reveal_effects:
 		effect.font_size = font_size
 		effect.speaker_color = speaker_color
+		effect.is_motion_reduced = is_motion_reduced
 		if effect != _line_reveal:
 			tag_effects.append(effect)
 	_reveal_spans = DialogicRevealSpans.find_spans(text, _span_parser, tag_effects)

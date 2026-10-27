@@ -116,7 +116,8 @@ func _gui_input(event):
 	if not event is InputEventKey: return
 	if not event.is_pressed(): return
 	match event.as_text():
-		"Ctrl+K", "Ctrl+Slash", "Ctrl+NumberSign":
+		# Ctrl+Slash wraps the selection in a reveal tag (DialogicRevealTagMenu).
+		"Ctrl+K", "Ctrl+NumberSign":
 			toggle_comment()
 		"Alt+Up":
 			move_lines_up()

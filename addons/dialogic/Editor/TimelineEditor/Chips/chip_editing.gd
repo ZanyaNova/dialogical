@@ -73,6 +73,8 @@ var _generation := 0
 var _overlay: Control = null
 var _style := StyleBoxFlat.new()
 var _last_carets: Array[Vector2i] = []
+# Wraps selections in reveal tags; kept here so every chip-editing field has it.
+var _reveal_tag_menu: DialogicRevealTagMenu
 var _snapping := false
 # Whole lines copied without a selection; pasting exactly them inserts above the caret's line.
 var _line_copy := ""
@@ -86,6 +88,7 @@ var _seen_content := ""
 
 func _init(code_edit: CodeEdit) -> void:
 	edit = code_edit
+	_reveal_tag_menu = DialogicRevealTagMenu.new(code_edit)
 	_enabled = DialogicChipRegistry.has_providers()
 	edit.gui_input.connect(_on_gui_input)
 	if not _enabled:

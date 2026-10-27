@@ -41,6 +41,8 @@ func _ready() -> void:
 		get_parent().started_revealing_text.connect(_on_started_revealing_text)
 		get_parent().continued_revealing_text.connect(_on_continued_revealing_text)
 		get_parent().finished_revealing_text.connect(_on_finished_revealing_text)
+		# A textbox made after its line started missed the line's mood.
+		load_overwrite(DialogicUtil.autoload().Text.typing_sound_mood)
 
 
 func _on_started_revealing_text() -> void:

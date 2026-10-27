@@ -75,6 +75,9 @@ var character_colors := {}
 var color_regex := RegEx.new()
 
 var text_effects := {}
+## The typing sound mood of the line being shown. A TypeSounds node made after the line
+## started (a speech bubble opened for it) applies it when ready.
+var typing_sound_mood := {}
 var parsed_text_effect_info: Array[Dictionary] = []
 var text_effects_regex := RegEx.new()
 enum ParserModes {ALL=-1, TEXT_ONLY=0, CHOICES_ONLY=1}
@@ -412,6 +415,7 @@ func hide_next_indicators(_fake_arg :Variant= null) -> void:
 ## Loads the given mood info on all TypeSound nodes.
 ## An empty dictionary clears the mood on all the TypeSound nodes.
 func update_typing_sound_mood(mood := {}) -> void:
+	typing_sound_mood = mood
 	for typing_sound in get_tree().get_nodes_in_group("dialogic_type_sounds"):
 		typing_sound.load_overwrite(mood)
 
