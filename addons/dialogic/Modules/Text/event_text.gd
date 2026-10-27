@@ -59,7 +59,7 @@ const PAUSE_MARK := "/"
 const PAUSE_MARK_OPACITY := 0.35
 ## Typed between words for a timed beat that waits for no input: a run of n marks holds the
 ## reveal for the beat letters setting, plus the extra letters setting per mark after the
-## first, at the line's letter speed. Voiced lines ignore it. Kept as [beat=n] in the text.
+## first, at the line's letter speed. Voiced lines ignore it. Kept as [hold=n] in the text.
 const BEAT_MARK := "|"
 ## Letters of the line's letter speed a single BEAT_MARK holds the reveal for.
 const BEAT_LETTERS_SETTING := 'dialogic/text/beat_letters'
@@ -364,7 +364,7 @@ static func expand_pause_marks(text: String) -> String:
 	return "[n+] ".join(kept)
 
 
-## text with each run of BEAT_MARKs as [beat=n], n the run's length. The spaces around a
+## text with each run of BEAT_MARKs as [hold=n], n the run's length. The spaces around a
 ## run become one, so the reveal shows no gap where it was.
 static func expand_beat_marks(text: String) -> String:
 	var columns := get_pause_mark_columns(text, BEAT_MARK)
@@ -383,7 +383,7 @@ static func expand_beat_marks(text: String) -> String:
 		var is_spaced := kept.length() < before.length() or text.substr(after, 1) == " "
 		if is_spaced and not (result + kept).is_empty():
 			kept += " "
-		result += kept + "[beat=%d]" % (run_end - run_start + 1)
+		result += kept + "[hold=%d]" % (run_end - run_start + 1)
 		copied_to = after
 		while copied_to < text.length() and text[copied_to] == " ":
 			copied_to += 1
