@@ -55,8 +55,16 @@ var split_regex := RegEx.create_from_string(r"((\[n\]|\[n\+\])?((?!(\[n\]|\[n\+\
 static var _auto_advance_effect_regex := RegEx.create_from_string(r"\[(aa|ns)(=(?<argument>[^\]]*))?\]")
 
 const PAUSE_MARK := "/"
-## Opacity of a pause mark in the editor, relative to the text around it.
+## Opacity of a pause or beat mark in the editor, relative to the text around it.
 const PAUSE_MARK_OPACITY := 0.35
+## Typed between words for a timed beat that waits for no input: a run of n marks holds the
+## reveal for the beat letters setting, plus the extra letters setting per mark after the
+## first, at the line's letter speed. Voiced lines ignore it. Kept as [beat=n] in the text.
+const BEAT_MARK := "|"
+## Letters of the line's letter speed a single BEAT_MARK holds the reveal for.
+const BEAT_LETTERS_SETTING := 'dialogic/text/beat_letters'
+## Letters each BEAT_MARK after the first in a run adds.
+const BEAT_EXTRA_LETTERS_SETTING := 'dialogic/text/beat_extra_letters'
 ## A line's bubble look. Values match zanya_game_core's QuipData.BubbleStyleType.
 enum BubbleStyle {SPEECH = 0, THOUGHT = 1, YELL = 2}
 ## bubble_style's names in timeline text, indexed by value.
@@ -140,7 +148,7 @@ func _execute() -> void:
 		dialogic.Inputs.auto_skip.reach_input_wait()
 
 	var character_name_text := dialogic.Text.get_character_name_parsed(character)
-	var final_text: String = expand_pause_marks(get_property_translated('text'))
+	var final_text: String = expand_beat_marks(expand_pause_marks(get_property_translated('text')))
 	if ProjectSettings.get_setting('dialogic/text/split_at_new_lines', false):
 		match ProjectSettings.get_setting('dialogic/text/split_at_new_lines_as', 0):
 			0:
@@ -321,8 +329,9 @@ static func escape_colons_outside_tags(text: String) -> String:
 	return result
 
 
-## Columns of the PAUSE_MARKs in text: those outside [tags] and <random/words>.
-static func get_pause_mark_columns(text: String) -> PackedInt32Array:
+## Columns of the marks (PAUSE_MARK unless given) in text: those outside [tags] and
+## <random/words>.
+static func get_pause_mark_columns(text: String, mark := PAUSE_MARK) -> PackedInt32Array:
 	var columns := PackedInt32Array()
 	var depth := 0
 	for i in text.length():
@@ -331,7 +340,7 @@ static func get_pause_mark_columns(text: String) -> PackedInt32Array:
 			depth += 1
 		elif (c == "]" or c == ">") and depth > 0:
 			depth -= 1
-		elif c == PAUSE_MARK and depth == 0:
+		elif c == mark and depth == 0:
 			columns.append(i)
 	return columns
 
@@ -353,6 +362,33 @@ static func expand_pause_marks(text: String) -> String:
 		if not beat.is_empty():
 			kept.append(beat)
 	return "[n+] ".join(kept)
+
+
+## text with each run of BEAT_MARKs as [beat=n], n the run's length. The spaces around a
+## run become one, so the reveal shows no gap where it was.
+static func expand_beat_marks(text: String) -> String:
+	var columns := get_pause_mark_columns(text, BEAT_MARK)
+	if columns.is_empty():
+		return text
+	var result := ""
+	var copied_to := 0
+	var run_start := 0
+	while run_start < columns.size():
+		var run_end := run_start
+		while run_end + 1 < columns.size() and columns[run_end + 1] == columns[run_end] + 1:
+			run_end += 1
+		var before := text.substr(copied_to, columns[run_start] - copied_to)
+		var kept := before.rstrip(" ")
+		var after := columns[run_end] + 1
+		var is_spaced := kept.length() < before.length() or text.substr(after, 1) == " "
+		if is_spaced and not (result + kept).is_empty():
+			kept += " "
+		result += kept + "[beat=%d]" % (run_end - run_start + 1)
+		copied_to = after
+		while copied_to < text.length() and text[copied_to] == " ":
+			copied_to += 1
+		run_start = run_end + 1
+	return result + text.substr(copied_to)
 
 
 func _mark_as_read(character_name_text: String, final_text: String) -> void:
@@ -789,8 +825,10 @@ func _get_syntax_highlighting(Highlighter:SyntaxHighlighter, dict:Dictionary, li
 			dict[eff.get_end()] = {"color":prev_color}
 		dict = Highlighter.color_region(dict, Highlighter.variable_color, line, '{', '}', result.get_start('text'))
 
-		## Dim pause marks, so they read as beats rather than text
-		for column in get_pause_mark_columns(result.get_string('text')):
+		## Dim pause and beat marks, so they read as beats rather than text
+		var mark_columns := get_pause_mark_columns(result.get_string('text'))
+		mark_columns.append_array(get_pause_mark_columns(result.get_string('text'), BEAT_MARK))
+		for column in mark_columns:
 			var at := result.get_start('text') + column
 			var prev_color: Color = Highlighter.dict_get_color_at_column(dict, at)
 			dict[at] = {"color": Color(prev_color, prev_color.a * PAUSE_MARK_OPACITY)}

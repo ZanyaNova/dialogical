@@ -43,6 +43,44 @@ unique_name_in_owner = true
 layout_mode = 2
 step = 0.001
 
+[node name="BeatLettersLabel" type="HBoxContainer" parent="VBoxContainer/VBox"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="VBoxContainer/VBox/BeatLettersLabel"]
+layout_mode = 2
+text = "Beat length"
+
+[node name="HintTooltip" parent="VBoxContainer/VBox/BeatLettersLabel" instance=ExtResource("3_s7xhj")]
+layout_mode = 2
+tooltip_text = "How long a | in a line holds the reveal, in letters at the line's letter speed, so beats follow the reader's text speed. Voiced lines ignore beats."
+texture = null
+hint_text = "How long a | in a line holds the reveal, in letters at the line's letter speed, so beats follow the reader's text speed. Voiced lines ignore beats."
+
+[node name="BeatLetters" type="SpinBox" parent="VBoxContainer/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+step = 0.5
+suffix = "letters"
+
+[node name="BeatExtraLettersLabel" type="HBoxContainer" parent="VBoxContainer/VBox"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="VBoxContainer/VBox/BeatExtraLettersLabel"]
+layout_mode = 2
+text = "Extra per beat mark"
+
+[node name="HintTooltip" parent="VBoxContainer/VBox/BeatExtraLettersLabel" instance=ExtResource("3_s7xhj")]
+layout_mode = 2
+tooltip_text = "Letters each further | in a run adds: || holds for the beat length plus this, ||| plus twice this."
+texture = null
+hint_text = "Letters each further | in a run adds: || holds for the beat length plus this, ||| plus twice this."
+
+[node name="BeatExtraLetters" type="SpinBox" parent="VBoxContainer/VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+step = 0.5
+suffix = "letters"
+
 [node name="InputActionLabel" type="HBoxContainer" parent="VBoxContainer/VBox"]
 layout_mode = 2
 

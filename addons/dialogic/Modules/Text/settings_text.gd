@@ -40,6 +40,8 @@ func _get_title() -> String:
 
 func _ready() -> void:
 	%DefaultSpeed.value_changed.connect(_on_float_set.bind(_SETTING_LETTER_SPEED))
+	%BeatLetters.value_changed.connect(_on_float_set.bind(DialogicTextEvent.BEAT_LETTERS_SETTING))
+	%BeatExtraLetters.value_changed.connect(_on_float_set.bind(DialogicTextEvent.BEAT_EXTRA_LETTERS_SETTING))
 
 	%Skippable.toggled.connect(_on_bool_set.bind(_SETTING_TEXT_REVEAL_SKIPPABLE))
 	%SkippableDelay.value_changed.connect(_on_float_set.bind(_SETTING_TEXT_REVEAL_SKIPPABLE_DELAY))
@@ -63,6 +65,8 @@ func _ready() -> void:
 func _refresh() -> void:
 	## BEHAVIOUR
 	%DefaultSpeed.value = ProjectSettings.get_setting(_SETTING_LETTER_SPEED, 0.01)
+	%BeatLetters.value = ProjectSettings.get_setting(DialogicTextEvent.BEAT_LETTERS_SETTING, 15.0)
+	%BeatExtraLetters.value = ProjectSettings.get_setting(DialogicTextEvent.BEAT_EXTRA_LETTERS_SETTING, 5.0)
 
 	%InputAction.resource_icon = get_theme_icon(&"Mouse", &"EditorIcons")
 	%InputAction.set_value(ProjectSettings.get_setting(_SETTING_INPUT_ACTION, &'dialogic_default_action'))

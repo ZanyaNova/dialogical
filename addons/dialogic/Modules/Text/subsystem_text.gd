@@ -678,6 +678,23 @@ func emit_meta_signal(meta:Variant, sig:String) -> void:
 #region DEFAULT TEXT EFFECTS & MODIFIERS
 ################################################################################
 
+## Holds the reveal for a [beat=n], a run of n beat marks (DialogicTextEvent.BEAT_MARK), at
+## the line's current letter speed, so beats follow the reader's text speed. A voiced line
+## ignores it, since its recording times the reveal.
+func effect_beat(text_node:Control, skipped:bool, argument:String) -> void:
+	if skipped or dialogic.Inputs.auto_skip.enabled:
+		return
+	var dialog_text := text_node as DialogicNode_DialogText
+	if not dialog_text or dialog_text.has_fixed_reveal_times():
+		return
+	var extra_marks := maxi(int(argument), 1) - 1
+	var letters: float = ProjectSettings.get_setting(DialogicTextEvent.BEAT_LETTERS_SETTING, 15.0) \
+			+ extra_marks * ProjectSettings.get_setting(DialogicTextEvent.BEAT_EXTRA_LETTERS_SETTING, 5.0)
+	var seconds := letters * dialog_text.active_speed
+	if seconds > 0:
+		await get_tree().create_timer(seconds).timeout
+
+
 func effect_pause(_text_node:Control, skipped:bool, argument:String) -> void:
 	if skipped:
 		return

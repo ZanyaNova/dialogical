@@ -298,6 +298,11 @@ func finish_text(is_organic := false) -> void:
 	finished_revealing_text.emit()
 
 
+## True when the pace provider fixed this reveal's times (a voice), so effects must not hold it.
+func has_fixed_reveal_times() -> bool:
+	return _reveal_times_fixed
+
+
 ## Where the current reveal stops: [member reveal_end], or the end of the text.
 func _get_reveal_end() -> int:
 	return reveal_end if reveal_end >= 0 else get_total_character_count()
