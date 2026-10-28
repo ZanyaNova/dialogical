@@ -462,8 +462,9 @@ class TypeShape:
 				property, placeholder]
 
 
-## Height of a choice group's bar, the same for every grouping event, learned from any built group
-## starter; -1 until one is. The minimap draws it across the map's width.
+## Height of a choice group's bar, the smallest any built group starter showed; -1 until one is.
+## The minimap draws it across the map's width. A bar a cue makes taller would otherwise, as the
+## latest sample, swallow every other starter's own bar under it.
 var group_bar_height := -1.0
 
 var _types: Dictionary[String, TypeShape] = {}
@@ -559,7 +560,7 @@ func get_version() -> int:
 func learn(row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
 	var key := _get_key(row)
 	_learn_row_shape(row, sample, key)
-	if sample.group_bar_height > 0.0 and sample.group_bar_height != group_bar_height:
+	if sample.group_bar_height > 0.0 and (group_bar_height < 0.0 or sample.group_bar_height < group_bar_height):
 		group_bar_height = sample.group_bar_height
 		_version += 1
 	if sample.properties_open:
