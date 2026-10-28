@@ -1102,6 +1102,10 @@ func _update_window(with_overscan := false) -> void:
 				leaving.append(row)
 	for row in leaving:
 		_free_entry(row)
+	# Predicted now, not at the settle: a row built before its type was learned still holds that
+	# old guess, and the minimap would draw it for a frame.
+	if leaving:
+		predict_row_heights(leaving)
 	var overscan: Array[DialogicTimelineRowModel.Row] = []
 	for row in wanted:
 		if row.entry != null:
