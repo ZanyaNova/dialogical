@@ -1634,6 +1634,8 @@ func sample_metrics() -> DialogicRowMetrics.Sample:
 	sample.properties_open = %PropertiesPanel.visible
 	var indent := DialogicRowMetrics.get_indent_width(current_indent_level, is_group_starter())
 	sample.span = _sample_span(global_position.x + indent, global_position.x + size.x)
+	if is_group_starter() and %GroupBar.visible:
+		sample.group_bar_height = %GroupBar.size.y
 	_sample_header_fields(sample, indent)
 	if _inline_slot == null:
 		return sample

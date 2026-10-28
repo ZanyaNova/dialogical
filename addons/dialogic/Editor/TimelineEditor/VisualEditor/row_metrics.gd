@@ -153,6 +153,8 @@ class Sample:
 	var properties_open := false
 	## The row's minimap span; see SpanShape.
 	var span := SpanShape.new()
+	## The group bar's height on a group starter; 0 on other rows.
+	var group_bar_height := 0.0
 
 
 ## A header field that grows with its text (see get_grown_field_width()), as a block showed it, so
@@ -330,6 +332,9 @@ class Memo:
 	var type_key := ""
 	var state_key := ""
 	var versions := Vector2i(-1, -1)
+	## Whether type_key was the row's own learned type, not a borrowed one or none; see
+	## _resolve_type_key().
+	var own_type := false
 	var height := 0.0
 	## The predicted minimap span, from the timeline's left edge, and what it was placed from; see
 	## respan().
@@ -457,7 +462,14 @@ class TypeShape:
 				property, placeholder]
 
 
+## Height of a choice group's bar, the same for every grouping event, learned from any built group
+## starter; -1 until one is. The minimap draws it across the map's width.
+var group_bar_height := -1.0
+
 var _types: Dictionary[String, TypeShape] = {}
+# Each learned event script's type name, so a type never built can borrow the type it extends (see
+# _resolve_type_key()).
+var _names_by_script: Dictionary[Script, String] = {}
 # Source of every version: bumped by each change learned, so no version is reused, not even across
 # clear().
 var _version := 0
@@ -529,6 +541,8 @@ static func get_indent_width(depth: int, group_starter: bool) -> float:
 ## Drops everything learned, for when settings, the theme or the editor scale changed.
 func clear() -> void:
 	_types.clear()
+	_names_by_script.clear()
+	group_bar_height = -1.0
 	_version += 1
 	_epoch += 1
 
@@ -545,9 +559,15 @@ func get_version() -> int:
 func learn(row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
 	var key := _get_key(row)
 	_learn_row_shape(row, sample, key)
+	if sample.group_bar_height > 0.0 and sample.group_bar_height != group_bar_height:
+		group_bar_height = sample.group_bar_height
+		_version += 1
 	if sample.properties_open:
 		return
 	var type_key := _get_type_key(row)
+	var named := _get_type_event(row)
+	if named and named.get_script():
+		_names_by_script[named.get_script()] = named.event_name
 	var type: TypeShape = _types.get(type_key)
 	if type == null:
 		type = TypeShape.new()
@@ -633,7 +653,8 @@ func _learn_state(type: TypeShape, state: StateShape, row: DialogicTimelineRowMo
 ## the row's own state isn't seen here; see DialogicTimelineRowModel.take_rows_to_predict().
 func is_outdated(row: DialogicTimelineRowModel.Row) -> bool:
 	return row.memo == null or row.memo.inputs.is_empty() \
-			or _get_versions(row.memo.type_key, row.memo.state_key) != row.memo.versions
+			or _get_versions(row.memo.type_key, row.memo.state_key) != row.memo.versions \
+			or not row.memo.own_type and row.memo.type_key != _resolve_type_key(row)
 
 
 # The versions a prediction for a row of type_key in state key reads: its type's, and its state's or,
@@ -707,7 +728,7 @@ func forget_row_span(row: DialogicTimelineRowModel.Row) -> void:
 ## the memoized height.
 func predict(row: DialogicTimelineRowModel.Row, width: float, visible_width: float,
 		settings: DialogicVisualEditorSettings, chips: DialogicChipContext) -> float:
-	var type_key := _get_type_key(row)
+	var type_key := _resolve_type_key(row)
 	var type: TypeShape = _types.get(type_key)
 	var key := _get_key(row)
 	var units := _get_units(row)
@@ -762,6 +783,7 @@ func predict(row: DialogicTimelineRowModel.Row, width: float, visible_width: flo
 	inputs[9] = row.text_inline
 	row.memo.inputs = inputs
 	row.memo.type_key = type_key
+	row.memo.own_type = _types.has(type_key) and type_key == _get_type_key(row)
 	row.memo.state_key = key
 	row.memo.versions = versions
 	return row.memo.height
@@ -900,6 +922,30 @@ func _get_type_key(row: DialogicTimelineRowModel.Row) -> String:
 	if row.is_end():
 		return "end " + (row.opener.event.event_name if row.opener else "")
 	return row.event.event_name
+
+
+# The event whose type names row: its own, or an end marker's opener's.
+static func _get_type_event(row: DialogicTimelineRowModel.Row) -> DialogicEvent:
+	if row.is_end():
+		return row.opener.event if row.opener else null
+	return row.event
+
+
+# row's type key, or while that type was never built, the nearest learned type its event extends
+# (an Exclusive Choice reads Choice's), so its rows aren't estimated flat until one shows.
+func _resolve_type_key(row: DialogicTimelineRowModel.Row) -> String:
+	var type_key := _get_type_key(row)
+	if _types.has(type_key):
+		return type_key
+	var named := _get_type_event(row)
+	var script: Script = named.get_script() if named else null
+	var prefix := "end " if row.is_end() else ""
+	while script:
+		script = script.get_base_script()
+		var base_name: String = _names_by_script.get(script, "") if script else ""
+		if not base_name.is_empty() and _types.has(prefix + base_name):
+			return prefix + base_name
+	return type_key
 
 
 # The row state that changes its type's fixed parts: group bar and fold, collapse, the empty

@@ -201,8 +201,9 @@ class Descriptor:
 	var span := Vector2.ZERO
 	## A collapsed branch or folded group followed by the rows it hides, which it marks.
 	var marks_hidden := false
-	## A grouped row (a Choice), drawn from its indent to the map's edge so groups stand out.
-	var full_width := false
+	## Height of the top part drawn from the indent to the map's edge, so groups stand out: a group
+	## starter's group bar, or a folded group's whole row, which shows only its bar. 0 otherwise.
+	var group_bar_height := 0.0
 
 
 ## Fraction of MAP_SCALE the map may shrink to before it scrolls; set from
@@ -282,7 +283,7 @@ func get_bars(first: int, last: int) -> Array[Bar]:
 	for i in range(first, last):
 		if rows[i].is_shown():
 			var next: DialogicTimelineRowModel.Row = rows[i + 1] if i + 1 < rows.size() else null
-			shown.append(describe(rows[i], next, _rows.get_offset(rows[i])))
+			shown.append(describe(rows[i], next, _rows.get_offset(rows[i]), _rows.group_bar_height))
 	return stitch_bars(shown, size.x, _timeline.size.x, get_map_scale())
 
 
@@ -298,8 +299,10 @@ func is_scrolling(margin := 0.0) -> bool:
 	return _timeline_area.get_scroll_extent() * MAP_SCALE * min_compression > size.y + 0.01 + margin
 
 
-## A shown row's bar at y; next is the row after it, or null.
-static func describe(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, y: float) -> Descriptor:
+## A shown row's bar at y; next is the row after it, or null. group_bar_height is the learned
+## group bar's height, -1 until known.
+static func describe(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, y: float,
+		group_bar_height := -1.0) -> Descriptor:
 	var descriptor := Descriptor.new()
 	descriptor.y = y
 	descriptor.height = row.get_height()
@@ -312,7 +315,10 @@ static func describe(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRo
 		return descriptor
 	descriptor.color = row.event.event_color
 	descriptor.span = row.get_span()
-	descriptor.full_width = row.event.wants_to_group
+	if row.is_group_folded():
+		descriptor.group_bar_height = descriptor.height
+	elif row.is_group_starter():
+		descriptor.group_bar_height = maxf(group_bar_height, 0.0)
 	descriptor.marks_hidden = (row.is_group_folded() or row.end != null and row.collapsed) \
 			and next != null and not next.is_shown()
 	return descriptor
@@ -335,7 +341,10 @@ static func measure(entry: DialogicTimelineEntry, next: DialogicTimelineEntry, t
 	var block := entry as DialogicEventBlock
 	descriptor.color = block.resource.event_color
 	descriptor.span = block.get_content_span() - Vector2.ONE * timeline.global_position.x
-	descriptor.full_width = block.resource.wants_to_group
+	if block.is_group_folded():
+		descriptor.group_bar_height = descriptor.height
+	elif block.is_group_starter() and block.get_group_bar().visible:
+		descriptor.group_bar_height = block.get_group_bar().size.y
 	descriptor.marks_hidden = (block.is_group_folded() or block.end_node != null and block.collapsed) \
 			and next != null and not next.visible
 	return descriptor
@@ -358,11 +367,17 @@ static func stitch_bars(rows: Array[Descriptor], map_width: float, timeline_widt
 			var thin := maxf(height * END_MARKER_HEIGHT, 1.0)
 			bars.append(Bar.new(Rect2(indent_x, y + (height - thin) / 2.0, usable * END_MARKER_WIDTH, thin), color))
 			continue
-		if row.full_width:
-			bars.append(Bar.new(Rect2(indent_x, y, padding + usable - indent_x, height), color))
-		else:
+		# A group's bar runs from the indent to the map's edge; the row's own bar sits under it.
+		var bar_y := y
+		var bar_height := height
+		if row.group_bar_height > 0.0:
+			var strip := minf(row.group_bar_height * map_scale, height)
+			bars.append(Bar.new(Rect2(indent_x, y, padding + usable - indent_x, strip), color))
+			bar_y = y + strip + gap
+			bar_height = height - strip - gap
+		if bar_height >= MIN_BAR_HEIGHT * _scale:
 			var width := maxf((row.span.y - row.span.x) * to_map, MIN_BAR_WIDTH * _scale)
-			bars.append(Bar.new(Rect2(padding + row.span.x * to_map, y, width, height), color))
+			bars.append(Bar.new(Rect2(padding + row.span.x * to_map, bar_y, width, bar_height), color))
 		# Rows hidden under a collapsed branch or folded group are marked by a line along the bar's
 		# bottom from its indent to the map's edge. A collapsed body hides no rows, so no line; nor
 		# does a branch whose rows a filter shows anyway.
