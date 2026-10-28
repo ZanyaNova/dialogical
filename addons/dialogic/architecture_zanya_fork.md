@@ -102,7 +102,7 @@ Judge on real content, because stub timelines miss the shapes (long dialogue, de
 
 Game projects take a pinned `zanya` commit, never a working tree another agent is in.
 
-1. Close the project's Godot editor, because a live editor saves stale state over the copy.
+1. Run steps 2-4 inside an agent restart request (nlr1: `addons/agent_restart/architecture_agent_restart.md`), because a live editor saves stale state over the copy. The user presses one button when they reach a stopping point, instead of leaving the editor closed while you wait.
 2. `git archive` the pinned commit's `addons/dialogic` to a temp folder, then `robocopy <temp> <project>\addons\dialogic /MIR /XF *.import`, so the project keeps its own import files.
 3. Back up `project_time_tracker.json` before and restore it after, because the headless runs write to it.
 4. Run two `--headless --editor --import` scans. The first after a new class name shows one-time compile errors while the class cache catches up; the second must be clean.
