@@ -103,6 +103,10 @@ var _body_text_holder: Control = null
 var _header_dialogue_field: Control = null
 # Takes the header's free room before the chevron; see add_header_filler().
 var _header_filler: Control = null
+# Autofocus fields of an event just added by a button, settled by _apply_autofocus(): a group bar
+# field wins when this row starts a group, so a new group is named first.
+var _autofocus_field: DialogicVisualEditorField = null
+var _group_autofocus_field: DialogicVisualEditorField = null
 
 ## GROUPING (events with wants_to_group, e.g. Choices). Read from the block's row, which the
 ## visual editor lays out; only a block without one (a sticky copy) sets the starter.
@@ -842,7 +846,18 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			if resource.created_by_button and p.display_info.get('autofocus', false) \
 					and not field_list[-1].inline_when_fits \
 					and (p.get('condition', '').is_empty() or _evaluate_visibility_condition(p)):
-				editor_node.call_deferred('take_autofocus')
+				if p.location == DialogicEvent.Location.GROUP:
+					_group_autofocus_field = editor_node
+				else:
+					_autofocus_field = editor_node
+				_apply_autofocus.call_deferred()
+
+			# display_info "enter_focuses" names a property whose field Enter moves on to while
+			# that property is empty, e.g. from a group's name to its first choice's text.
+			var enter_focuses: String = p.display_info.get('enter_focuses', '')
+			if not enter_focuses.is_empty() and editor_node is LineEdit:
+				(editor_node as LineEdit).text_submitted.connect(
+						_on_enter_focuses.bind(enter_focuses).unbind(1))
 
 		### --------------------------------------------------------------------
 		### 4. ADD LEFT AND RIGHT TEXT
@@ -963,6 +978,26 @@ func get_field_node(property_name:String) -> Node:
 		if i.get("property", "") == property_name and not i.get("read_only", false):
 			return i.node
 	return null
+
+
+# Deferred, because group_starter is set by indent_events() after the block is built. Clears the
+# fields, so the second deferred call of a block with both does nothing.
+func _apply_autofocus() -> void:
+	var field := _autofocus_field
+	if _group_autofocus_field and is_group_starter() and _group_autofocus_field.is_visible_in_tree():
+		field = _group_autofocus_field
+	_autofocus_field = null
+	_group_autofocus_field = null
+	if field:
+		field.take_autofocus()
+
+
+func _on_enter_focuses(property_name: String) -> void:
+	if not str(resource.get(property_name)).is_empty():
+		return
+	var field := get_field_node(property_name) as DialogicVisualEditorField
+	if field and field.is_visible_in_tree():
+		field.take_autofocus()
 
 
 func _on_resource_ui_update_needed() -> void:

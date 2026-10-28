@@ -338,6 +338,8 @@ func _get_property_original_translation(property:String) -> String:
 func build_event_editor() -> void:
 	add_group_edit("group_name", ValueType.SINGLELINE_TEXT, {
 			"placeholder": "Choices",
+			"autofocus": true,
+			"enter_focuses": "text",
 			"tooltip": "A name for this group of choices, as a note; nothing reads it in game."})
 	# The cue fields only mean something to a game that registers chip providers; others never see them.
 	var has_cues := DialogicChipRegistry.has_providers()
