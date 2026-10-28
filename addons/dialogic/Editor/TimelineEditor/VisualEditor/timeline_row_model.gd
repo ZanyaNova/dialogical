@@ -247,6 +247,9 @@ static func get_event_fields(event: DialogicEvent) -> EventFields:
 
 ## Every row in timeline order.
 var rows: Array[Row] = []
+## A choice group's bar height, from DialogicRowMetrics at the last prediction; -1 until learned.
+## The minimap draws a group starter's bar this tall across its width.
+var group_bar_height := -1.0
 ## Space between shown rows: %Timeline's separation.
 var separation := 0.0:
 	set(value):
@@ -554,6 +557,7 @@ func apply_filter(matches: Callable) -> void:
 ## see DialogicRowMetrics.predict().
 func predict_heights(metrics: DialogicRowMetrics, width: float, visible_width: float,
 		settings: DialogicVisualEditorSettings, timeline: DialogicTimeline, only: Array[Row] = []) -> void:
+	group_bar_height = metrics.group_bar_height
 	var events: Array[DialogicEvent] = []
 	for row in rows:
 		events.append(row.event)
