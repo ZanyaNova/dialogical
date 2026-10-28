@@ -27,6 +27,9 @@ const MIN_BAR_WIDTH := 4.0
 ## Bar opacity for unselected rows, and for selected rows, which draw brighter.
 const UNSELECTED_ALPHA := 0.5
 const SELECTED_ALPHA := 1.0
+## A group's full-width strip draws at this fraction of its row's opacity, so it reads apart from
+## the event bars of the same color.
+const GROUP_BAR_ALPHA := 0.5
 ## End markers draw as thin bars at this fraction of their parent's opacity and of their height,
 ## and at this fraction of the map's width.
 const END_MARKER_ALPHA := 0.5
@@ -372,7 +375,8 @@ static func stitch_bars(rows: Array[Descriptor], map_width: float, timeline_widt
 		var bar_height := height
 		if row.group_bar_height > 0.0:
 			var strip := minf(row.group_bar_height * map_scale, height)
-			bars.append(Bar.new(Rect2(indent_x, y, padding + usable - indent_x, strip), color))
+			bars.append(Bar.new(Rect2(indent_x, y, padding + usable - indent_x, strip),
+					Color(color, color.a * GROUP_BAR_ALPHA)))
 			bar_y = y + strip + gap
 			bar_height = height - strip - gap
 		if bar_height >= MIN_BAR_HEIGHT * _scale:
