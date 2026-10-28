@@ -609,12 +609,8 @@ func _place_collapse_button() -> void:
 
 # The empty-branch margin follows the row's end, built or not, as DialogicRowMetrics predicts it.
 func update_contain_ui():
-	if is_group_folded():
-		add_theme_constant_override("margin_bottom", 0)
-	elif _has_end() and ((contained_events and collapsed) or (not contained_events and not collapsed)):
-		add_theme_constant_override("margin_bottom", 30)
-	else:
-		add_theme_constant_override("margin_bottom", 0)
+	var margin := row != null and DialogicRowMetrics.has_end_margin(row)
+	add_theme_constant_override("margin_bottom", int(DialogicRowMetrics.END_MARGIN) if margin else 0)
 
 
 # Whether this block opens a branch: its row has an end, whether or not the end is built.

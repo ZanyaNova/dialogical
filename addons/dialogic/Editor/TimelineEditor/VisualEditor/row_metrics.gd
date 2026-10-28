@@ -29,6 +29,9 @@ const BREAK_FLAGS := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | 
 ## Widest a single-line field grows with its text, in unscaled pixels; longer text scrolls inside it.
 ## One long note would otherwise outgrow a header line, which wrapping the header can't shorten.
 const GROWN_FIELD_MAX_WIDTH := 320.0
+## Space under a branch opener whose branch is open and empty, or collapsed over events, in pixels;
+## see has_end_margin().
+const END_MARGIN := 30.0
 
 
 ## A text editor's font and the room it takes around its text, read from a built editor.
@@ -364,6 +367,8 @@ class StateShape:
 
 	## Moves whenever what was learned changes; see learn().
 	var version := 0
+	## Whether the state shows END_MARGIN, which a row borrowing it adds or takes away.
+	var end_margin := false
 	## Height less the body line by the event's layout units (see _get_units()), with the line in the
 	## header and in the body.
 	var bases_inline: Dictionary[int, float] = {}
@@ -526,6 +531,12 @@ static func get_grown_field_width(style: TextStyle, text: String, placeholder: S
 			style.min_width))
 
 
+## Whether row's block shows END_MARGIN under it: its branch is open and empty, or collapsed over
+## events. A folded group shows only its bar.
+static func has_end_margin(row: DialogicTimelineRowModel.Row) -> bool:
+	return row.end != null and not row.is_group_folded() and row.contained_events.is_empty() != row.collapsed
+
+
 ## Indent of a row at depth, in whole pixels as DialogicEventBlock.set_indent() applies it: a group
 ## starter's bar takes one level of it, and each part truncates on its own.
 static func get_indent_width(depth: int, group_starter: bool) -> float:
@@ -577,6 +588,7 @@ func learn(row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
 	var type_before := type.get_values()
 	if state == null:
 		state = StateShape.new()
+		state.end_margin = has_end_margin(row)
 		type.states[key] = state
 		type.stand_ins.clear()
 	var state_before := state.get_values()
@@ -761,6 +773,8 @@ func predict(row: DialogicTimelineRowModel.Row, width: float, visible_width: flo
 		base = geometry.get_base(inline, units, type.unit_step)
 		if base < 0.0:
 			base = geometry.get_base(not inline, units, type.unit_step)
+		if base >= 0.0:
+			base += END_MARGIN * (int(has_end_margin(row)) - int(geometry.end_margin))
 	row.memo.height = (base if base >= 0.0 else ESTIMATED_ROW_HEIGHT * DialogicUtil.get_editor_scale()) + line.y
 	row.memo.span_fields_end = -1.0
 	# A folded group shows its bar instead.
@@ -956,12 +970,10 @@ func _resolve_type_key(row: DialogicTimelineRowModel.Row) -> String:
 func _get_key(row: DialogicTimelineRowModel.Row) -> String:
 	if row.is_end():
 		return ""
-	var contained := not row.contained_events.is_empty()
-	var end_margin := row.end != null and (contained == row.collapsed)
 	# Which conditional fields show: a speaker field, say, sets the header height.
 	var shown_fields := DialogicTimelineRowModel.get_event_fields(row.event).get_shown_conditions(row.event)
 	return "%d%d%d%d %d" % [int(row.is_group_starter()), int(row.is_group_folded()), int(row.collapsed),
-			int(end_margin), shown_fields]
+			int(has_end_margin(row)), shown_fields]
 
 
 # The repeated parts row's body shows, which its height grows with; see
