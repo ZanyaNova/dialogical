@@ -55,13 +55,13 @@ var empty_lines_above: int = 0
 ### Editor UI Properties ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ## The description that is displayed in the editor tooltip.
 var event_description := ""
-## The event color that event node will take in the editor
+## The event's color in the editor. Set it in _init() to give a new event its own color, or call
+## set_default_color() to share a palette color. Reads resolve the user's override first
+## (DialogicUtil.get_event_color()).
 var event_color := Color("FBB13C"):
 	get:
-		if dialogic_color_name:
-			return DialogicUtil.get_color(dialogic_color_name)
-		return event_color
-## If you are using the default color palette
+		return DialogicUtil.get_event_color(self, event_color)
+## The palette color this event shows, set by set_default_color(); empty for its own event_color.
 var dialogic_color_name: = ""
 ## To sort the buttons shown in the editor. Lower index is placed at the top of a category
 var event_sorting_index: int = 0
@@ -486,12 +486,9 @@ func _get_icon() -> Resource:
 static var _icons_by_folder: Dictionary[String, Resource] = {}
 
 
-func set_default_color(value:Variant) -> void:
-	# Skip in running games
-	if not Engine.is_editor_hint():
-		return
-	dialogic_color_name = value
-	event_color = DialogicUtil.get_color(value)
+## Shows this event in a palette color ("Color1" to "Color10"), shared with other events.
+func set_default_color(palette_name: String) -> void:
+	dialogic_color_name = palette_name
 
 
 ## Called when the resource is assigned to a event block in the visual editor

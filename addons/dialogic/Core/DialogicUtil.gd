@@ -296,6 +296,8 @@ static func set_editor_setting(setting:String, value:Variant) -> void:
 	if value is Dictionary or value is Array:
 		value = value.duplicate(true)
 	cfg.set_value("DES", setting, value)
+	# The palette and the overrides are settings; any write may change an event's color.
+	_event_colors.clear()
 
 	if not DirAccess.dir_exists_absolute("user://dialogic"):
 		DirAccess.make_dir_absolute("user://dialogic")
@@ -339,6 +341,53 @@ static func get_color_palette(default:bool = false) -> Dictionary:
 static func get_color(value:String) -> Color:
 	var colors := get_color_palette()
 	return colors[value]
+
+
+## The user's per-event colors, by event script UID, set by right-clicking an event's palette button.
+const SETTING_EVENT_COLOR_OVERRIDES := "event_color_overrides"
+
+# Each event script's shown color, by script path, because DialogicEvent.event_color is read per
+# row per draw and resolving it reads the palette. Cleared by set_editor_setting().
+static var _event_colors: Dictionary[String, Color] = {}
+
+
+## event's color in the editor: the user's override, else its palette color
+## (DialogicEvent.dialogic_color_name), else own, the color its script set. Games show own.
+static func get_event_color(event: DialogicEvent, own: Color) -> Color:
+	if not Engine.is_editor_hint():
+		return own
+	var script: Script = event.get_script()
+	if _event_colors.has(script.resource_path):
+		return _event_colors[script.resource_path]
+	var color := get_color(event.dialogic_color_name) if event.dialogic_color_name else own
+	var overrides: Dictionary = get_editor_setting(SETTING_EVENT_COLOR_OVERRIDES, {})
+	color = overrides.get(String(ZUtils.get_resource_uid(script)), color)
+	_event_colors[script.resource_path] = color
+	return color
+
+
+## Whether the user overrode the color of event's script.
+static func has_event_color_override(event: DialogicEvent) -> bool:
+	var overrides: Dictionary = get_editor_setting(SETTING_EVENT_COLOR_OVERRIDES, {})
+	return overrides.has(String(ZUtils.get_resource_uid(event.get_script())))
+
+
+## Overrides the color of every event of event's script.
+static func set_event_color_override(event: DialogicEvent, color: Color) -> void:
+	var uid := String(ZUtils.get_resource_uid(event.get_script()))
+	if uid.is_empty():
+		push_warning("[Dialogic] %s has no UID, so its color can't be overridden." % event.get_script().resource_path)
+		return
+	var overrides: Dictionary = get_editor_setting(SETTING_EVENT_COLOR_OVERRIDES, {})
+	overrides[uid] = color
+	set_editor_setting(SETTING_EVENT_COLOR_OVERRIDES, overrides)
+
+
+## Drops the user's override of event's script, so it shows its own or palette color again.
+static func clear_event_color_override(event: DialogicEvent) -> void:
+	var overrides: Dictionary = get_editor_setting(SETTING_EVENT_COLOR_OVERRIDES, {})
+	if overrides.erase(String(ZUtils.get_resource_uid(event.get_script()))):
+		set_editor_setting(SETTING_EVENT_COLOR_OVERRIDES, overrides)
 
 #endregion
 

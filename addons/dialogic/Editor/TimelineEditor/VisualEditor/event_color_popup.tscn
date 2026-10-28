@@ -1,0 +1,33 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://addons/dialogic/Editor/TimelineEditor/VisualEditor/event_color_popup.gd" id="1_script"]
+
+[node name="EventColorPopup" type="PopupPanel"]
+script = ExtResource("1_script")
+
+[node name="VBox" type="VBoxContainer" parent="."]
+offset_left = 4.0
+offset_top = 4.0
+offset_right = 96.0
+offset_bottom = 96.0
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"HeaderSmall"
+text = "Event"
+horizontal_alignment = 1
+
+[node name="Picker" type="ColorPicker" parent="VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+edit_alpha = false
+presets_visible = false
+
+[node name="Reset" type="Button" parent="VBox"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 8
+tooltip_text = "Show this event in the color its script gives it again."
+text = "Reset"

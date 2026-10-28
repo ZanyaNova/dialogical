@@ -1,5 +1,9 @@
 @tool
+class_name DialogicAddEventButton
 extends Button
+
+## Right-clicked: the user asks to pick this event's color.
+signal color_menu_requested
 
 @export var visible_name := ""
 @export var event_id := ""
@@ -95,6 +99,20 @@ func _apply_icon_block_style() -> void:
 func _on_settings_changed() -> void:
 	if %IconTexture.visible:
 		_apply_icon_block_style()
+
+
+## Shows resource's color again, after the user changed it.
+func refresh_color() -> void:
+	set_color(resource.event_color)
+	if %IconTexture.visible:
+		_apply_icon_block_style()
+
+
+func _gui_input(event: InputEvent) -> void:
+	var mouse := event as InputEventMouseButton
+	if mouse and mouse.button_index == MOUSE_BUTTON_RIGHT and mouse.pressed:
+		accept_event()
+		color_menu_requested.emit()
 
 
 func _on_button_down() -> void:

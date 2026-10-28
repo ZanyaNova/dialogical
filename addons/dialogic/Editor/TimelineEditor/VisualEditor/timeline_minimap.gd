@@ -88,8 +88,8 @@ class LabelStrip extends Control:
 	var scroll_bar: VScrollBar
 	var _icons: Array[Icon] = []
 
-	## Lays out the icons of marks, top to bottom; palette colors them as the map's bars.
-	func set_marks(marks: Array[LabelMark], palette: Dictionary) -> void:
+	## Lays out the icons of marks, top to bottom, colored as the map's bars.
+	func set_marks(marks: Array[LabelMark]) -> void:
 		_icons.clear()
 		var side := LABEL_ICON_SIZE * DialogicUtil.get_editor_scale()
 		var last_bottom := -INF
@@ -105,7 +105,7 @@ class LabelStrip extends Control:
 			var icon := Icon.new()
 			icon.rect = Rect2((size.x - side) / 2.0, top, side, side)
 			icon.row = mark.row
-			icon.color = DialogicTimelineMinimap._get_event_color(mark.row.event, palette)
+			icon.color = mark.row.event.event_color
 			_icons.append(icon)
 		_lay_out_names()
 		queue_redraw()
@@ -201,6 +201,8 @@ class Descriptor:
 	var span := Vector2.ZERO
 	## A collapsed branch or folded group followed by the rows it hides, which it marks.
 	var marks_hidden := false
+	## A grouped row (a Choice), drawn from its indent to the map's edge so groups stand out.
+	var full_width := false
 
 
 ## Fraction of MAP_SCALE the map may shrink to before it scrolls; set from
@@ -244,9 +246,6 @@ var _drawn_offset := NAN
 # The process frame the bars were last rebuilt in, drawn or not; see refresh().
 var _refreshed_frame := -1
 var _refresh_queued := false
-# DialogicUtil.get_color_palette(), which reads a file: read again only as the map shows, since the
-# palette is edited on the settings page, with the timeline hidden.
-var _palette := {}
 
 
 ## rows lays out timeline's rows; the map redraws whenever it reports a change.
@@ -254,7 +253,6 @@ func setup(timeline_area: DialogicTimelineArea, timeline: Control, rows: Dialogi
 	_timeline_area = timeline_area
 	_timeline = timeline
 	_rows = rows
-	_palette = DialogicUtil.get_color_palette()
 	_scroll_bar = timeline_area.get_v_scroll_bar()
 	_bar_style.set_corner_radius_all(int(CORNER_RADIUS * DialogicUtil.get_editor_scale()))
 	_bar_style.anti_aliasing = true
@@ -284,7 +282,7 @@ func get_bars(first: int, last: int) -> Array[Bar]:
 	for i in range(first, last):
 		if rows[i].is_shown():
 			var next: DialogicTimelineRowModel.Row = rows[i + 1] if i + 1 < rows.size() else null
-			shown.append(describe(rows[i], next, _rows.get_offset(rows[i]), _palette))
+			shown.append(describe(rows[i], next, _rows.get_offset(rows[i])))
 	return stitch_bars(shown, size.x, _timeline.size.x, get_map_scale())
 
 
@@ -300,29 +298,24 @@ func is_scrolling(margin := 0.0) -> bool:
 	return _timeline_area.get_scroll_extent() * MAP_SCALE * min_compression > size.y + 0.01 + margin
 
 
-## A shown row's bar at y; next is the row after it, or null. palette is
-## DialogicUtil.get_color_palette(), read ahead: DialogicEvent.event_color reads it per call.
-static func describe(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, y: float,
-		palette: Dictionary) -> Descriptor:
+## A shown row's bar at y; next is the row after it, or null.
+static func describe(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, y: float) -> Descriptor:
 	var descriptor := Descriptor.new()
 	descriptor.y = y
 	descriptor.height = row.get_height()
 	descriptor.indent = row.depth
 	descriptor.selected = row.selected
 	if row.is_end():
-		var parent_color := _get_event_color(row.opener.event if row.opener else row.event, palette)
+		var parent_color := (row.opener.event if row.opener else row.event).event_color
 		descriptor.color = Color(parent_color, parent_color.a * END_MARKER_ALPHA)
 		descriptor.is_end_marker = true
 		return descriptor
-	descriptor.color = _get_event_color(row.event, palette)
+	descriptor.color = row.event.event_color
 	descriptor.span = row.get_span()
+	descriptor.full_width = row.event.wants_to_group
 	descriptor.marks_hidden = (row.is_group_folded() or row.end != null and row.collapsed) \
 			and next != null and not next.is_shown()
 	return descriptor
-
-
-static func _get_event_color(event: DialogicEvent, palette: Dictionary) -> Color:
-	return palette[event.dialogic_color_name] if event.dialogic_color_name else event.event_color
 
 
 ## A shown entry's bar at y, measured from its block; next is the entry after it, or null. For
@@ -342,6 +335,7 @@ static func measure(entry: DialogicTimelineEntry, next: DialogicTimelineEntry, t
 	var block := entry as DialogicEventBlock
 	descriptor.color = block.resource.event_color
 	descriptor.span = block.get_content_span() - Vector2.ONE * timeline.global_position.x
+	descriptor.full_width = block.resource.wants_to_group
 	descriptor.marks_hidden = (block.is_group_folded() or block.end_node != null and block.collapsed) \
 			and next != null and not next.visible
 	return descriptor
@@ -364,8 +358,11 @@ static func stitch_bars(rows: Array[Descriptor], map_width: float, timeline_widt
 			var thin := maxf(height * END_MARKER_HEIGHT, 1.0)
 			bars.append(Bar.new(Rect2(indent_x, y + (height - thin) / 2.0, usable * END_MARKER_WIDTH, thin), color))
 			continue
-		var width := maxf((row.span.y - row.span.x) * to_map, MIN_BAR_WIDTH * _scale)
-		bars.append(Bar.new(Rect2(padding + row.span.x * to_map, y, width, height), color))
+		if row.full_width:
+			bars.append(Bar.new(Rect2(indent_x, y, padding + usable - indent_x, height), color))
+		else:
+			var width := maxf((row.span.y - row.span.x) * to_map, MIN_BAR_WIDTH * _scale)
+			bars.append(Bar.new(Rect2(padding + row.span.x * to_map, y, width, height), color))
 		# Rows hidden under a collapsed branch or folded group are marked by a line along the bar's
 		# bottom from its indent to the map's edge. A collapsed body hides no rows, so no line; nor
 		# does a branch whose rows a filter shows anyway.
@@ -517,8 +514,7 @@ func _notification(what: int) -> void:
 			or what == NOTIFICATION_VISIBILITY_CHANGED and not is_visible_in_tree():
 		_end_drag(false)
 	if what == NOTIFICATION_VISIBILITY_CHANGED and is_visible_in_tree():
-		_palette = DialogicUtil.get_color_palette()
-		# The palette may have changed with no bar moving.
+		# Event colors may have changed on the settings page with no bar moving.
 		_drawn_bars.clear()
 		refresh()
 	if what == NOTIFICATION_VISIBILITY_CHANGED:
@@ -638,4 +634,4 @@ func _update_label_strip() -> void:
 
 
 func _place_label_icons() -> void:
-	label_strip.set_marks(_label_marks, _palette)
+	label_strip.set_marks(_label_marks)

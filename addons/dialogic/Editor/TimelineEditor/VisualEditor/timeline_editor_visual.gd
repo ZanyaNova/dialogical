@@ -100,6 +100,9 @@ var _predict_all := false
 var _settled_widths := -Vector2.ONE
 # Restarted by each width change; see WIDTH_SETTLE_DELAY.
 var _width_timer := Timer.new()
+# The palette's event buttons, recolored when the user picks an event's color in _color_popup.
+var _event_buttons: Array[DialogicAddEventButton] = []
+var _color_popup: DialogicEventColorPopup
 ## Only the rows near the view have blocks: those within OVERSCAN views above and below it are
 ## built, and a block is freed once its row is more than KEEP_OVERSCAN views away, so a row at
 ## the edge doesn't churn. See _update_window().
@@ -337,6 +340,10 @@ func _ready() -> void:
 	_label_popout.setup(%LabelList, %LabelScroll)
 	# Last, so it draws over the timeline beside the palette.
 	add_child(_label_popout)
+	_color_popup = DialogicEventColorPopup.new_from_scene()
+	_color_popup.color_changed.connect(_on_event_color_changed.unbind(1))
+	_color_popup.color_settled.connect(_on_event_color_settled.unbind(1))
+	add_child(_color_popup)
 	%LabelList.minimum_size_changed.connect(_fit_label_section)
 	%EventPalette.resized.connect(_fit_label_section)
 	%EventPalette.draw.connect(_draw_palette_background)
@@ -390,6 +397,7 @@ func load_event_buttons() -> void:
 	for child in %EventContainer.get_children():
 		child.get_parent().remove_child(child)
 		child.queue_free()
+	_event_buttons.clear()
 
 	# Event buttons
 	var button_scene := load("uid://depcrpeh3f4rv")
@@ -467,8 +475,8 @@ func load_event_buttons() -> void:
 #endregion
 
 
-func _make_event_button(button_scene: PackedScene, event_resource: DialogicEvent, visible_name: String, description: String) -> Button:
-	var button: Button = button_scene.instantiate()
+func _make_event_button(button_scene: PackedScene, event_resource: DialogicEvent, visible_name: String, description: String) -> DialogicAddEventButton:
+	var button: DialogicAddEventButton = button_scene.instantiate()
 	button.resource = event_resource
 	button.settings = settings
 	button.visible_name = visible_name
@@ -477,7 +485,32 @@ func _make_event_button(button_scene: PackedScene, event_resource: DialogicEvent
 	button.set_color(event_resource.event_color)
 	button.dialogic_color_name = event_resource.dialogic_color_name
 	button.event_sorting_index = event_resource.event_sorting_index
+	button.color_menu_requested.connect(_open_event_color_popup.bind(button))
+	_event_buttons.append(button)
 	return button
+
+
+func _open_event_color_popup(button: DialogicAddEventButton) -> void:
+	_color_popup.open(button.resource, Rect2(button.get_screen_position(), button.size))
+
+
+# What reads the color as it draws follows each pick: the palette, the branch lines, the minimap.
+func _on_event_color_changed() -> void:
+	for button in _event_buttons:
+		button.refresh_color()
+	%TimelineArea.update_selection()
+
+
+# Blocks and sticky rows color themselves as they build, so the built ones are rebuilt once the
+# pick is done.
+func _on_event_color_settled() -> void:
+	%StickyHeaders.clear_rows()
+	for row in _row_model.rows:
+		if row.entry:
+			_free_entry(row)
+	_drop_pools()
+	_update_window()
+	%StickyHeaders.refresh()
 
 
 #region CONTENT LIST

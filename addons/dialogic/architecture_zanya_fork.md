@@ -53,11 +53,13 @@ Unbuilt rows still need heights for the scroll extent, Collapse, and the minimap
 
 ### Minimap
 
-`timeline_minimap.gd` (`DialogicTimelineMinimap`) replaces the vertical scroll bar with a code-editor style overview of bars in event colors and a viewport box. Past the height that fits, it compresses down to `minimap_min_compression`, then scrolls so the view stays at the map's center. A press jumps to the row under it, a drag pans; the real scroll bar beside it is for long moves. Label rows draw as rules across the map, and `LabelStrip` names and jumps to them. It reads rows, offsets and spans from the row model, never from blocks, and draws only the bars in range (`get_bars()`).
+`timeline_minimap.gd` (`DialogicTimelineMinimap`) replaces the vertical scroll bar with a code-editor style overview of bars in event colors and a viewport box. Past the height that fits, it compresses down to `minimap_min_compression`, then scrolls so the view stays at the map's center. A press jumps to the row under it, a drag pans; the real scroll bar beside it is for long moves. Label rows draw as rules across the map, and `LabelStrip` names and jumps to them. Grouped rows (Choices) draw from their indent to the map's edge, so choice groups stand out. It reads rows, offsets and spans from the row model, never from blocks, and draws only the bars in range (`get_bars()`).
 
 ### Palette and labels
 
 The palette's label section (`#region CONTENT LIST` in `timeline_editor_visual.gd`) lists the named labels; a click calls `jump_to_label_row()`, which opens collapses and folds around it. `_update_current_label()` highlights the label being read by bisecting row offsets, so it stays cheap per scroll frame; `_hold_current_label()` keeps a jumped-to label current when the scroll clamps. `label_list_popout.gd` (`DialogicLabelListPopout`) redraws names the collapsed palette elides at full length while hovered.
+
+Right-clicking an event's palette button opens `event_color_popup.gd` (`DialogicEventColorPopup`) to set the user's color for that event. An event's color resolves in `DialogicUtil.get_event_color()`: the user's override (per user, by event script UID), else the palette color named by `set_default_color()`, else the `event_color` its script set. A new event sets its own `event_color` to stand apart from the palette groups. Blocks color themselves when built, so the built ones rebuild when the popup closes.
 
 ### Visual settings
 
