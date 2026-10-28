@@ -9,6 +9,8 @@ extends DialogicVisualEditorField
 @export var file_filter := ""
 @export var placeholder := ""
 @export var file_mode: EditorFileDialog.FileMode = EditorFileDialog.FILE_MODE_OPEN_FILE
+## ACCESS_FILESYSTEM for paths that never ship, such as per-user editor settings.
+@export var access: EditorFileDialog.Access = EditorFileDialog.ACCESS_RESOURCES
 var resource_icon: Texture:
 	get:
 		return resource_icon
@@ -58,6 +60,7 @@ func _ready() -> void:
 func _load_display_info(info:Dictionary) -> void:
 	file_filter = info.get('file_filter', '')
 	placeholder = info.get('placeholder', '')
+	access = info.get('access', EditorFileDialog.ACCESS_RESOURCES)
 	%Field.placeholder_text = placeholder
 	resource_icon = info.get('icon', null)
 	if not is_node_ready():
@@ -107,7 +110,8 @@ func _on_OpenButton_pressed() -> void:
 		"",
 		false,
 		"",
-		current_value.get_base_dir() if current_value else type)
+		current_value.get_base_dir() if current_value else type,
+		access)
 	%OpenButton.release_focus()
 
 

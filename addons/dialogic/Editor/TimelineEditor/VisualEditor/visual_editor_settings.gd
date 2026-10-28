@@ -10,7 +10,8 @@ signal changed(key: StringName)
 
 const SETTING := "dialogic/editor/visual_settings"
 
-## FILE is a res:// path, picked with file_filter.
+## FILE is a path anywhere on disk, picked with file_filter: these settings are per-user and never
+## ship, so they needn't live in the project.
 enum Kind {BOOL, FLOAT, FILE}
 
 ## One row of the settings panel. section names the panel container the row goes in.
@@ -145,7 +146,7 @@ var row_content_hover := 1.0:
 	set(value): row_content_hover = value; _changed(&"row_content_hover")
 var row_content_focused := 1.0:
 	set(value): row_content_focused = value; _changed(&"row_content_focused")
-## A res:// path; empty shows no background.
+## A path anywhere on disk; empty shows no background.
 var background_image := "":
 	set(value): background_image = value; _changed(&"background_image")
 var background_center_opacity := 0.0:
