@@ -1546,6 +1546,32 @@ func _add_event_button_pressed(event_resource:DialogicEvent, force_resource := f
 	scroll_to_piece(at_index)
 
 
+## Enter in a branch opener's autofocus field: the first event in its branch takes focus through
+## DialogicEventBlock.take_handoff_focus(). An empty branch gets a new text line, focused.
+func hand_off_focus(opener: DialogicTimelineRowModel.Row) -> void:
+	if not opener.end:
+		return
+	var first_index := opener.index + 1
+	var first := _row_model.rows[first_index]
+	if first != opener.end:
+		_reveal_row(first)
+		scroll_to_piece(first_index)
+		var block := ensure_entry(first) as DialogicEventBlock
+		if block:
+			block.take_handoff_focus.call_deferred()
+		return
+
+	var line := DialogicTextEvent.new()
+	line._load_custom_defaults()
+	line.created_by_button = true
+	add_event_undoable(line, first_index)
+	line.created_by_button = false
+	something_changed()
+	indent_events()
+	_reveal_row(_row_model.rows[first_index])
+	scroll_to_piece(first_index)
+
+
 # A row added by a button lands where the writer can see it: every collapsed branch around it
 # expands and every folded group holding it or its branches unfolds.
 func _reveal_row(row: DialogicTimelineRowModel.Row) -> void:
