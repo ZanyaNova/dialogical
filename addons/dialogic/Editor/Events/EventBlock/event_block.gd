@@ -107,6 +107,10 @@ var _header_filler: Control = null
 # field wins when this row starts a group, so a new group is named first.
 var _autofocus_field: DialogicVisualEditorField = null
 var _group_autofocus_field: DialogicVisualEditorField = null
+# The property of this event's first autofocus field outside the group bar, which takes focus
+# handed down from the branch above (see take_handoff_focus()), and whether it shows inline.
+var _handoff_property := ""
+var _handoff_inline := false
 
 ## GROUPING (events with wants_to_group, e.g. Choices). Read from the block's row, which the
 ## visual editor lays out; only a block without one (a sticky copy) sets the starter.
@@ -713,6 +717,10 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		var is_content: bool = in_body and (shows_inline or display_info.get('content', false))
 		field_list.append({'node':null, 'info_index':info_index, 'location':p.location, 'inline_when_fits':shows_inline, 'content':is_content,
 				'read_only':display_info.get('read_only', false), 'group_starter_only':display_info.get('group_starter_only', false)})
+		if display_info.get('autofocus', false) and p.location != DialogicEvent.Location.GROUP \
+				and _handoff_property.is_empty():
+			_handoff_property = p.name
+			_handoff_inline = shows_inline
 		if p.has('condition'):
 			field_list[-1]['condition'] = p.condition
 		if shows_inline and build_header and mirror_of == null:
@@ -859,6 +867,13 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 				(editor_node as LineEdit).text_submitted.connect(
 						_on_enter_focuses.bind(enter_focuses).unbind(1))
 
+			# Enter in a branch opener's autofocus field hands focus down into its branch;
+			# display_info "no_enter_handoff" opts a field out.
+			if resource.can_contain_events and p.display_info.get('autofocus', false) \
+					and p.location != DialogicEvent.Location.GROUP and editor_node is LineEdit \
+					and not p.display_info.get('no_enter_handoff', false):
+				(editor_node as LineEdit).text_submitted.connect(_on_enter_hand_off.unbind(1))
+
 		### --------------------------------------------------------------------
 		### 4. ADD LEFT AND RIGHT TEXT
 		var left_label: Label = null
@@ -990,6 +1005,24 @@ func _apply_autofocus() -> void:
 	_group_autofocus_field = null
 	if field:
 		field.take_autofocus()
+
+
+## Focus handed down from the branch this event sits first in: takes the event's autofocus field
+## while its property is empty, and otherwise leaves focus where it is.
+func take_handoff_focus() -> void:
+	if _handoff_property.is_empty() or not str(resource.get(_handoff_property)).is_empty():
+		return
+	if _handoff_inline:
+		_focus_text(0)
+		return
+	var field := get_field_node(_handoff_property) as DialogicVisualEditorField
+	if field:
+		field.take_autofocus()
+
+
+func _on_enter_hand_off() -> void:
+	if row and visual_editor:
+		visual_editor.hand_off_focus(row)
 
 
 func _on_enter_focuses(property_name: String) -> void:
