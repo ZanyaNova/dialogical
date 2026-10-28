@@ -1,6 +1,6 @@
-[gd_scene format=3]
+[gd_scene format=3 uid="uid://dqv8j0jqi8ffo"]
 
-[ext_resource type="Script" path="res://addons/dialogic/Editor/TimelineEditor/VisualEditor/event_color_popup.gd" id="1_script"]
+[ext_resource type="Script" uid="uid://iacadms3hqth" path="res://addons/dialogic/Editor/TimelineEditor/VisualEditor/event_color_popup.gd" id="1_script"]
 
 [node name="EventColorPopup" type="PopupPanel"]
 script = ExtResource("1_script")
