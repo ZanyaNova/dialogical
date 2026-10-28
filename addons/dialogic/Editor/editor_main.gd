@@ -303,6 +303,7 @@ func godot_file_dialog(
 		saving_something := false,
 		extra_message: String = "",
 		current_dir := "",
+		access := EditorFileDialog.ACCESS_RESOURCES,
 		) -> EditorFileDialog:
 
 	for connection in editor_file_dialog.file_selected.get_connections():
@@ -322,6 +323,7 @@ func godot_file_dialog(
 		editor_file_dialog.dir_selected.connect(callable)
 		editor_file_dialog.file_selected.connect(callable)
 
+	editor_file_dialog.access = access
 	editor_file_dialog.file_mode = mode
 	editor_file_dialog.clear_filters()
 	editor_file_dialog.add_filter(filter)
@@ -336,7 +338,7 @@ func godot_file_dialog(
 	var custom_current_dir := false
 	if current_dir:
 		editor_file_dialog.current_dir = ""
-		if current_dir.begins_with("res://"):
+		if current_dir.is_absolute_path():
 			editor_file_dialog.current_dir = current_dir
 		else:
 			custom_current_dir = true

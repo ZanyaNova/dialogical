@@ -31,7 +31,7 @@ func setup(definition: DialogicVisualEditorSettings.Definition, settings: Dialog
 		var field: DialogicVisualEditorField = load(FILE_FIELD_PATH).instantiate()
 		field.property_name = definition.label
 		$Controls.add_child(field)
-		field._load_display_info({"file_filter": definition.file_filter})
+		field._load_display_info({"file_filter": definition.file_filter, "access": EditorFileDialog.ACCESS_FILESYSTEM})
 		field.set_value(settings.get(_key))
 		field.value_changed.connect(func(_property: String, value: Variant) -> void: _on_value_changed(value))
 		return

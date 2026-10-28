@@ -59,10 +59,12 @@ func _load_image() -> void:
 	texture = null
 	var path := _settings.background_image
 	if not path.is_empty():
-		if ResourceLoader.exists(path, "Texture2D"):
-			texture = load(path)
+		# Read the raw file rather than load(): the path may be outside the project, unimported.
+		var image := Image.load_from_file(path) if FileAccess.file_exists(path) else null
+		if image:
+			texture = ImageTexture.create_from_image(image)
 		else:
-			push_warning("[Dialogic] Timeline background image '%s' is missing or not a texture." % path)
+			push_warning("[Dialogic] Timeline background image '%s' is missing or not an image." % path)
 	visible = texture != null
 
 
