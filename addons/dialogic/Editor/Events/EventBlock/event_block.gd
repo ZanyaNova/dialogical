@@ -800,6 +800,10 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			if field_list[-1].read_only:
 				if editor_node is TextEdit:
 					(editor_node as Node as TextEdit).editable = false
+					# No editor box: it reads as a tag on the group and fits the bar's height.
+					var flat := StyleBoxEmpty.new()
+					for style: StringName in [&"normal", &"read_only", &"focus"]:
+						editor_node.add_theme_stylebox_override(style, flat)
 				elif editor_node is LineEdit:
 					(editor_node as LineEdit).editable = false
 				editor_node.focus_mode = Control.FOCUS_NONE
