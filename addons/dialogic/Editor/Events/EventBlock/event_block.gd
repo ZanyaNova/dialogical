@@ -968,6 +968,10 @@ func set_property(property_name:String, value:Variant) -> void:
 	# A field echoing the value rebind() gives it is no edit.
 	if _rebinding:
 		return
+	# A question's Mode swaps it for another kind rather than setting a property.
+	if resource is DialogicQuestionEvent and property_name == DialogicQuestionEvent.KIND_PROPERTY:
+		visual_editor.set_question_kind.call_deferred(row if row else mirror_of, str(value))
+		return
 	resource.set(property_name, value)
 	for field in field_list:
 		if field.get("read_only", false) and field.get("property", "") == property_name and field.node:

@@ -1808,6 +1808,39 @@ func _get_insert_parent(index: int) -> DialogicTimelineRowModel.Row:
 	return before.parent
 
 
+## Swaps question and its choices for the question kind whose mode word is word, keeping what the
+## kinds share (DialogicQuestionEvent.copy_question_from(), DialogicChoiceEvent.copy_choice_from()),
+## as one undo step. The choices' branches stay as they are.
+func set_question_kind(question: DialogicTimelineRowModel.Row, word: String) -> void:
+	if _row_model.get_row(question.event) != question:
+		return
+	var kind: DialogicQuestionEvent = null
+	for candidate in DialogicQuestionEvent.get_kinds():
+		if candidate._get_mode_word() == word:
+			kind = candidate
+	if kind == null or kind.get_script() == question.event.get_script():
+		return
+	var new_question: DialogicQuestionEvent = kind.get_script().new()
+	new_question.copy_question_from(question.event as DialogicQuestionEvent)
+	var old_texts := {question.index: question.event._store_as_string()}
+	var new_texts := {question.index: new_question._store_as_string()}
+	for member in question.group_members:
+		var choice := new_question._create_choice()
+		choice.copy_choice_from(member.event as DialogicChoiceEvent)
+		old_texts[member.index] = member.event._store_as_string()
+		new_texts[member.index] = choice._store_as_string()
+	TimelineUndoRedo.create_action("[D] Make question " + ("Branch" if word.is_empty() else word.capitalize()))
+	TimelineUndoRedo.add_do_method(_replace_events_indexed.bind(new_texts))
+	TimelineUndoRedo.add_undo_method(_replace_events_indexed.bind(old_texts))
+	TimelineUndoRedo.commit_action()
+
+
+# Replaces the events at texts' indexes with the events their texts parse to.
+func _replace_events_indexed(texts: Dictionary) -> void:
+	delete_events_indexed(texts)
+	add_events_indexed(texts)
+
+
 ## Enter in a branch opener's autofocus field: the first event in its branch takes focus through
 ## DialogicEventBlock.take_handoff_focus(). An empty branch gets a new text line, focused.
 func hand_off_focus(opener: DialogicTimelineRowModel.Row) -> void:

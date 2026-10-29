@@ -13,6 +13,9 @@ extends DialogicEvent
 enum VisitedActions {DEFAULT=0, SHOW=1, DIM=2, HIDE=3}
 
 const LINE_PREFIX := "?"
+## The bar's Mode field. Picking a kind there swaps the question and its choices for that kind
+## (DialogicVisualTimelineEditor.set_question_kind()), so it never sets a property.
+const KIND_PROPERTY := "kind_word"
 
 
 ### Settings
@@ -23,6 +26,10 @@ const LINE_PREFIX := "?"
 @export var cue := ""
 ## What this question shows for choices already picked; DialogicChoiceVisits remembers them.
 @export var visited_action := VisitedActions.DEFAULT
+## The kind the Mode field shows: _get_mode_word().
+var kind_word: String:
+	get:
+		return _get_mode_word()
 
 ## Parses a question line: "?", then an optional name, then an optional shortcode after "|".
 ## The shortcode may hold bracketed values: chip fields store shortcodes, unescaped.
@@ -80,6 +87,25 @@ func _get_jump_target_name(_events: Array, _index: int) -> String:
 ## returns its own.
 func _create_choice() -> DialogicChoiceEvent:
 	return DialogicChoiceEvent.new()
+
+
+## The registered question kinds, a plain question first: one of each script in the event cache.
+static func get_kinds() -> Array[DialogicQuestionEvent]:
+	var kinds: Array[DialogicQuestionEvent] = []
+	for event: DialogicEvent in DialogicResourceUtil.get_event_cache():
+		if event is DialogicQuestionEvent:
+			kinds.append(event as DialogicQuestionEvent)
+	kinds.sort_custom(func(a: DialogicQuestionEvent, b: DialogicQuestionEvent) -> bool:
+			return a._get_mode_word().is_empty() and not b._get_mode_word().is_empty())
+	return kinds
+
+
+## Takes what every question kind shares from other, when one kind is swapped for another.
+func copy_question_from(other: DialogicQuestionEvent) -> void:
+	name = other.name
+	cue = other.cue
+	visited_action = other.visited_action
+	empty_lines_above = other.empty_lines_above
 
 
 ## The mode word saved as mode="…"; empty for a plain question. A subclass that is a mode of its
@@ -176,6 +202,14 @@ func build_event_editor() -> void:
 				"single_line": true,
 				"placeholder": "📷",
 				"tooltip": "A cue the game runs when these choices appear (e.g. a camera); leaving a hovered choice returns to it."})
+	var kind_options := []
+	for kind in get_kinds():
+		var word := kind._get_mode_word()
+		kind_options.append({'label': "Branch" if word.is_empty() else word.capitalize(), 'value': word})
+	if kind_options.size() > 1:
+		add_group_edit(KIND_PROPERTY, ValueType.FIXED_OPTIONS, {
+			'tooltip': "Mode: how this question plays. Branch plays the picked choice and moves on; another kind swaps this question and its choices for that kind.",
+			'options': kind_options})
 	add_group_edit("visited_action", ValueType.FIXED_OPTIONS, {
 		'tooltip': "Picked before: what these choices show for one the player already picked. Default follows the Choices settings.",
 		'options': [

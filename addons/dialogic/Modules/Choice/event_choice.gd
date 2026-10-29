@@ -77,6 +77,19 @@ func _create_question() -> DialogicQuestionEvent:
 	return DialogicQuestionEvent.new()
 
 
+## Takes what every choice kind shares from other, when its question swaps kinds.
+func copy_choice_from(other: DialogicChoiceEvent) -> void:
+	text = other.text
+	condition = other.condition
+	_has_condition = other._has_condition
+	else_action = other.else_action
+	disabled_text = other.disabled_text
+	extra_data = other.extra_data.duplicate()
+	requirement_uid = other.requirement_uid
+	hover_cue = other.hover_cue
+	empty_lines_above = other.empty_lines_above
+
+
 ## Called when the player picks this choice, before its branch runs. events are the timeline's,
 ## end branches included; index is this event's.
 func _on_chosen(_events: Array, _index: int) -> void:
