@@ -72,6 +72,8 @@ func jump_to_label(label:String) -> void:
 	## Allows label to be a variable, making the jump event dynamic
 	label = str(dialogic.VAR.parse_variables(label))
 
+	# A label or a named choice group (DialogicEvent._get_jump_target_name()).
+	var events: Array = dialogic.current_timeline_events
 	var idx: int = -1
 	while true:
 		idx += 1
@@ -80,7 +82,7 @@ func jump_to_label(label:String) -> void:
 			printerr("[Dialogic] Label '%s' not found for jump in timeline '%s'." % [label, dialogic.current_timeline.get_identifier()])
 			idx = dialogic.current_event_idx + 1
 			break
-		if event is DialogicLabelEvent and event.name == label:
+		if (event as DialogicEvent)._get_jump_target_name(events, idx) == label:
 			break
 	dialogic.current_event_idx = idx-1
 	jumped_to_label.emit({'timeline':dialogic.current_timeline, 'label':label})

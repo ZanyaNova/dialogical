@@ -879,6 +879,11 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 					_autofocus_field = editor_node
 				_apply_autofocus.call_deferred()
 
+			# display_info "jump_target": a field naming a jump target renames it, jumps included,
+			# when its edit is committed rather than at every keystroke.
+			if p.display_info.get('jump_target', false) and editor_node is LineEdit and mirror_of == null:
+				_watch_jump_target_name(editor_node as LineEdit, p.name)
+
 			# display_info "enter_focuses" names a property whose field Enter moves on to while
 			# that property is empty, e.g. from a group's name to its first choice's text.
 			var enter_focuses: String = p.display_info.get('enter_focuses', '')
@@ -1037,6 +1042,27 @@ func take_handoff_focus() -> void:
 	var field := get_field_node(_handoff_property) as DialogicVisualEditorField
 	if field:
 		field.take_autofocus()
+
+
+# The name a jump target field held when it took focus, by property.
+var _jump_names_before := {}
+
+
+func _watch_jump_target_name(edit: LineEdit, property: String) -> void:
+	edit.focus_entered.connect(func() -> void: _jump_names_before[property] = str(resource.get(property)))
+	edit.text_submitted.connect(_commit_jump_target_name.bind(property).unbind(1))
+	edit.focus_exited.connect(_commit_jump_target_name.bind(property))
+
+
+func _commit_jump_target_name(property: String) -> void:
+	if not _jump_names_before.has(property):
+		return
+	var old_name: String = _jump_names_before[property]
+	# Enter keeps focus, so the field is watched from here as if focus had just come in.
+	_jump_names_before[property] = str(resource.get(property))
+	if row and visual_editor and str(resource.get(property)) != old_name:
+		visual_editor.commit_jump_target_name(row, property, old_name)
+		_jump_names_before[property] = str(resource.get(property))
 
 
 func _on_enter_hand_off() -> void:

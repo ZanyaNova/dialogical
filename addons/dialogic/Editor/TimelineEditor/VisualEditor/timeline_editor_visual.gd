@@ -516,6 +516,61 @@ func _on_event_color_settled() -> void:
 #region CONTENT LIST
 ################################################################################
 
+## The rows' events in order, end branches included, as a timeline's events list them.
+func _get_row_events() -> Array:
+	var events: Array = []
+	for row in _row_model.rows:
+		events.append(row.event)
+	return events
+
+
+## Called by a block when the jump target name in property (display_info "jump_target") is committed:
+## a name another target uses takes a number, and the rename, jumps included, becomes one undoable
+## step whose undo renames everything back.
+func commit_jump_target_name(row: DialogicTimelineRowModel.Row, property: String, old_name: String) -> void:
+	var new_name: String = str(row.event.get(property))
+	var events := _get_row_events()
+	var taken := {}
+	for other in _row_model.rows:
+		if other != row:
+			taken[other.event._get_jump_target_name(events, other.index)] = true
+	var unique := DialogicJumpTargetRename.get_unique_name(new_name, taken)
+	if unique == old_name:
+		if unique != new_name:
+			_set_row_property(row.index, property, unique)
+		return
+	TimelineUndoRedo.create_action("[D] Rename jump target")
+	TimelineUndoRedo.add_do_method(_rename_jump_target.bind(row.index, property, old_name, unique))
+	TimelineUndoRedo.add_undo_method(_rename_jump_target.bind(row.index, property, unique, old_name))
+	TimelineUndoRedo.commit_action()
+
+
+# Names the row's target to_name and points the jumps at from_name there: this timeline's through
+# their rows, other timelines' on disk. A name cleared or newly given moves no jumps.
+func _rename_jump_target(index: int, property: String, from_name: String, to_name: String) -> void:
+	var row := _row_model.rows[index]
+	if str(row.event.get(property)) != to_name:
+		_set_row_property(index, property, to_name)
+	if not from_name.is_empty() and not to_name.is_empty():
+		var identifier := _get_timeline_identifier()
+		for jump_row in _row_model.rows:
+			var jump := jump_row.event as DialogicJumpEvent
+			if jump and jump.label_name == from_name and jump.timeline_identifier in ["", identifier]:
+				_set_row_property(jump_row.index, "label_name", to_name)
+		var changed := DialogicJumpTargetRename.rewrite_other_timelines(identifier, from_name, to_name,
+				timeline_editor.current_resource.resource_path)
+		if changed > 0:
+			print("[Dialogic] '%s' -> '%s': updated the jumps in %d other timeline(s)." % [from_name, to_name, changed])
+	row.event._on_jump_target_renamed(from_name, to_name)
+	update_content_list()
+
+
+# The open timeline's identifier, as other timelines' jumps name it.
+func _get_timeline_identifier() -> String:
+	var resource: DialogicTimeline = timeline_editor.current_resource
+	return resource.get_identifier() if resource else ""
+
+
 # The sidebar's content list names its label; the first label of that name is jumped to.
 func _on_content_item_clicked(label:String) -> void:
 	if label == TOP_ITEM:
@@ -569,9 +624,13 @@ func update_content_list() -> void:
 	var labels: PackedStringArray = []
 	var label_rows: Array[DialogicTimelineRowModel.Row] = []
 
+	var events := _get_row_events()
 	for row in _row_model.rows:
+		# Jumps pick from the cache: every target, a label or a named choice group.
+		var target := row.event._get_jump_target_name(events, row.index)
+		if not target.is_empty():
+			labels.append(target)
 		if row.event is DialogicLabelEvent:
-			labels.append(row.event.name)
 			label_rows.append(row)
 		if row.event is DialogicAudioEvent and not row.event.channel_name in channels:
 			channels.append(row.event.channel_name)

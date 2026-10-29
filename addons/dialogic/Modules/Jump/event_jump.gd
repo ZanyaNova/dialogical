@@ -139,7 +139,7 @@ func get_label_suggestions(_filter:String="") -> Dictionary:
 		for label in DialogicResourceUtil.get_label_cache()[timeline_identifier]:
 			suggestions[label] = {'value': label, 'tooltip':label, 'editor_icon': ["ArrowRight", "EditorIcons"]}
 	if len(suggestions) == 1:
-		suggestions["No label events found."] = {'value': "NOTHING", 'tooltip':"By adding label events to this timeline you can jump directly to them.", "disabled":true,}
+		suggestions["No labels or named choice groups found."] = {'value': "NOTHING", 'tooltip':"Add a label, or name a choice group, to jump directly to it.", "disabled":true,}
 	if _filter.begins_with("{"):
 		for var_path in DialogicUtil.list_variables(DialogicUtil.get_default_variables()):
 			suggestions["{"+var_path+"}"] = {'value':"{"+var_path+"}", 'icon':load("res://addons/dialogic/Editor/Images/Pieces/variable.svg")}
