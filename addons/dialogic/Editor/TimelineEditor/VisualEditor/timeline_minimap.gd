@@ -5,7 +5,8 @@ extends Control
 ## Code-editor style overview of the timeline, in place of its vertical scroll bar. Each visible
 ## row is a rounded bar in its event color; a box marks the viewport. A click centers the view on
 ## the row under it, for local hops; the scroll bar beside it is for long moves. A rule across the
-## map marks each label, and label_strip names them and jumps to them.
+## map marks each named jump target (a label or a named choice group), and label_strip names them
+## and jumps to them.
 ## Reads rows, offsets and spans from the row model, never from blocks.
 
 ## Width of the minimap, in unscaled pixels.
@@ -61,8 +62,6 @@ const SPAN_LINE_INSET := 2.0
 const SPAN_LINE_WIDTH := 2.0
 ## Opacity of the span line.
 const SPAN_LINE_ALPHA := 0.7
-## Thickness of the outline round the jump target's bar on the map, in unscaled pixels.
-const TARGET_OUTLINE_WIDTH := 1.0
 ## The issue dot on a bar's top right corner, in unscaled pixels, and its color. Its white outline
 ## keeps it apart from red bars.
 const ISSUE_DOT_RADIUS := 2.5
@@ -75,15 +74,13 @@ const ISSUE_DOT_COLOR := Color(0.9, 0.2, 0.2)
 class Highlight:
 	var link_ys := PackedFloat32Array()
 	var link_color := Color.WHITE
-	## The target's bar, outlined on the map; zero size for none.
-	var target_rect := Rect2()
 	## The span line's top and bottom; NAN for none.
 	var span := Vector2(NAN, NAN)
 	var span_color := Color.WHITE
 
 	func matches(other: Highlight) -> bool:
 		return other != null and other.link_ys == link_ys and other.link_color == link_color \
-				and other.target_rect == target_rect and other.span_color == span_color \
+				and other.span_color == span_color \
 				and (other.span == span or is_nan(span.x) and is_nan(other.span.x))
 
 	func is_empty() -> bool:
@@ -102,19 +99,22 @@ class Bar:
 		color = bar_color
 
 
-## A shown label row on the map: its rule, and its icon on label_strip.
+## A shown named jump target row on the map: its rule, and its icon on label_strip.
 class LabelMark:
 	var row: DialogicTimelineRowModel.Row
+	## The name jumps aim at.
+	var name: String
 	## The row's top, in map pixels after the map's scroll offset.
 	var y: float
 
-	func _init(mark_row: DialogicTimelineRowModel.Row, mark_y: float) -> void:
+	func _init(mark_row: DialogicTimelineRowModel.Row, mark_name: String, mark_y: float) -> void:
 		row = mark_row
+		name = mark_name
 		y = mark_y
 
 
-## The labels' icons in a column left of the map, at their rules' heights, each named by its
-## tooltip; a click jumps to its label, and the wheel scrolls scroll_bar. An icon closer than its
+## The jump targets' icons in a column left of the map, at their rules' heights, each named by its
+## tooltip; a click jumps to its target, and the wheel scrolls scroll_bar. An icon closer than its
 ## size to the one above is skipped, so neighbours stay whole; its rule still shows it. Each
 ## icon's name runs down under it, rotated to read top to bottom, elided before the next icon.
 class LabelStrip extends Control:
@@ -123,8 +123,9 @@ class LabelStrip extends Control:
 	class Icon:
 		var rect: Rect2
 		var row: DialogicTimelineRowModel.Row
+		var name: String
 		var color: Color
-		## The label's name, elided to the room under the icon; null without room.
+		## The target's name, elided to the room under the icon; null without room.
 		var name_line: TextLine
 
 	## The timeline's scroll bar, set by the map.
@@ -139,9 +140,6 @@ class LabelStrip extends Control:
 		var side := LABEL_ICON_SIZE * DialogicUtil.get_editor_scale()
 		var last_bottom := -INF
 		for mark in marks:
-			# An unnamed label has no name to jump to.
-			if mark.row.event.name.is_empty():
-				continue
 			# Kept whole at the strip's ends.
 			var top := clampf(mark.y - side / 2.0, 0.0, maxf(size.y - side, 0.0))
 			if top < last_bottom:
@@ -150,6 +148,7 @@ class LabelStrip extends Control:
 			var icon := Icon.new()
 			icon.rect = Rect2((size.x - side) / 2.0, top, side, side)
 			icon.row = mark.row
+			icon.name = mark.name
 			icon.color = mark.row.event.event_color
 			_icons.append(icon)
 		_lay_out_names()
@@ -170,7 +169,7 @@ class LabelStrip extends Control:
 			if room < font_size:
 				continue
 			icon.name_line = TextLine.new()
-			icon.name_line.add_string(icon.row.event.name, font, font_size)
+			icon.name_line.add_string(icon.name, font, font_size)
 			icon.name_line.width = room
 			icon.name_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 
@@ -185,11 +184,15 @@ class LabelStrip extends Control:
 				spans.append(Vector3(size.x / 2.0, top, top + icon.name_line.get_line_width()))
 		return spans
 
-	## The label row whose icon is at local, or null.
+	## The target row whose icon is at local, or null.
 	func get_label_at(local: Vector2) -> DialogicTimelineRowModel.Row:
+		var icon := _get_icon_at(local)
+		return icon.row if icon else null
+
+	func _get_icon_at(local: Vector2) -> Icon:
 		for icon in _icons:
 			if icon.rect.has_point(local):
-				return icon.row
+				return icon
 		return null
 
 	## The drawn icons' rects, top to bottom.
@@ -200,8 +203,8 @@ class LabelStrip extends Control:
 		return rects
 
 	func _get_tooltip(at_position: Vector2) -> String:
-		var row := get_label_at(at_position)
-		return row.event.name if row else ""
+		var icon := _get_icon_at(at_position)
+		return icon.name if icon else ""
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), get_theme_color("base_color", "Editor"))
@@ -375,7 +378,6 @@ func _get_highlight(map_scale: float, map_offset: float) -> Highlight:
 	if _link_target and _rows.get_row(_link_target.event) == _link_target:
 		var top := _rows.get_offset(_link_target) * map_scale - map_offset
 		var height := maxf(_link_target.get_height() * map_scale, MIN_BAR_HEIGHT)
-		highlight.target_rect = Rect2(0.0, top, size.x, height)
 		highlight.link_color = _link_target.event.event_color
 		highlight.link_ys.append(top + height / 2.0)
 		for source in _link_sources:
@@ -610,15 +612,18 @@ func _refresh() -> void:
 	_update_label_strip()
 
 
-## The shown label rows from first to last - 1, at their map y after the map's scroll offset.
+## The shown named jump target rows from first to last - 1, at their map y after the map's scroll
+## offset. Names come from the visual editor's jump_links, indexed on every content update.
 func get_label_marks(first: int, last: int) -> Array[LabelMark]:
 	var map_scale := get_map_scale()
 	var map_offset := _get_map_offset()
+	var jump_links := _timeline_area.visual_editor.jump_links
 	var marks: Array[LabelMark] = []
 	for i in range(first, last):
 		var row := _rows.rows[i]
-		if row.event is DialogicLabelEvent and row.is_shown():
-			marks.append(LabelMark.new(row, _rows.get_offset(row) * map_scale - map_offset))
+		var target_name := jump_links.get_target_name(row)
+		if not target_name.is_empty() and row.is_shown():
+			marks.append(LabelMark.new(row, target_name, _rows.get_offset(row) * map_scale - map_offset))
 	return marks
 
 
@@ -627,7 +632,7 @@ static func marks_match(a: Array[LabelMark], b: Array[LabelMark]) -> bool:
 	if a.size() != b.size():
 		return false
 	for i in a.size():
-		if a[i].row != b[i].row or absf(a[i].y - b[i].y) >= 1.0:
+		if a[i].row != b[i].row or a[i].name != b[i].name or absf(a[i].y - b[i].y) >= 1.0:
 			return false
 	return true
 
@@ -654,9 +659,6 @@ func _draw() -> void:
 			var at := Vector2(minf(bar.rect.end.x, size.x - radius - outline), bar.rect.position.y)
 			draw_circle(at, radius + outline, Color.WHITE)
 			draw_circle(at, radius, ISSUE_DOT_COLOR)
-	if _highlight and _highlight.target_rect.size.y > 0.0:
-		draw_rect(_highlight.target_rect, _highlight.link_color, false,
-				maxf(TARGET_OUTLINE_WIDTH * DialogicUtil.get_editor_scale(), 1.0))
 
 
 func _notification(what: int) -> void:

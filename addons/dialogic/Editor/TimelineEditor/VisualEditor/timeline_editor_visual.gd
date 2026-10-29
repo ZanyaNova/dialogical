@@ -280,7 +280,7 @@ func clear_timeline_nodes() -> void:
 	_pins.clear()
 	_focus_row = null
 	# Rows held past this frame leave with the model: deferred calls would read their old offsets.
-	_list_palette_labels([])
+	_list_palette_labels([], [])
 	_holds_label = false
 	_held_label = null
 	_filter_matches.clear()
@@ -580,15 +580,14 @@ func _get_timeline_identifier() -> String:
 	return resource.get_identifier() if resource else ""
 
 
-# The sidebar's content list names its label; the first label of that name is jumped to.
+# The sidebar's content list names its jump target; the first target of that name is jumped to.
 func _on_content_item_clicked(label:String) -> void:
 	if label == TOP_ITEM:
 		_jump_to_top()
 		return
-	for row in _row_model.rows:
-		if row.event is DialogicLabelEvent and row.event.name == label:
-			jump_to_label_row(row)
-			return
+	var row := jump_links.get_target_row(label)
+	if row:
+		jump_to_label_row(row)
 
 
 ## Selects the label row and jumps to it (see DialogicTimelineArea.JUMP_FRACTION), out of any
@@ -612,7 +611,7 @@ func _jump_to_top() -> void:
 	_hold_current_label(null)
 
 
-# The label rows %LabelList lists, in order: item i + 1 is _palette_label_rows[i], after TOP_ITEM.
+# The jump target rows %LabelList lists, in order: item i + 1 is _palette_label_rows[i], after TOP_ITEM.
 var _palette_label_rows: Array[DialogicTimelineRowModel.Row] = []
 var _label_popout: DialogicLabelListPopout
 # The %LabelList item _update_current_label() last highlighted, or -1.
@@ -639,14 +638,13 @@ func update_content_list() -> void:
 		var target := row.event._get_jump_target_name(events, row.index)
 		if not target.is_empty():
 			labels.append(target)
-		if row.event is DialogicLabelEvent:
 			label_rows.append(row)
 		if row.event is DialogicAudioEvent and not row.event.channel_name in channels:
 			channels.append(row.event.channel_name)
 
 	timeline_editor.update_label_cache(labels)
 	timeline_editor.update_audio_channel_cache(channels)
-	_list_palette_labels(label_rows)
+	_list_palette_labels(label_rows, labels)
 	_index_jumps(events)
 	# A jump's issue hangs on the targets just listed.
 	_row_model.forget_issues()
@@ -803,19 +801,16 @@ func _go_to_row(row: DialogicTimelineRowModel.Row) -> void:
 	%TimelineArea.jump_to_row(row)
 
 
-## Lists the named label rows in the palette's label section, after TOP_ITEM, as the sidebar's
-## content list does. The section hides while there are none.
-func _list_palette_labels(label_rows: Array[DialogicTimelineRowModel.Row]) -> void:
+## Lists the named jump target rows (labels and named choice groups) in the palette's label section,
+## after TOP_ITEM, as the sidebar's content list does; names[i] is label_rows[i]'s. The section
+## hides while there are none.
+func _list_palette_labels(label_rows: Array[DialogicTimelineRowModel.Row], names: PackedStringArray) -> void:
 	%LabelList.clear()
 	# No tooltips: _label_popout shows the names the collapsed palette elides.
 	%LabelList.set_item_tooltip_enabled(%LabelList.add_item(TOP_ITEM), false)
-	_palette_label_rows.clear()
-	for row in label_rows:
-		var label: String = row.event.name
-		if label.is_empty():
-			continue
+	_palette_label_rows.assign(label_rows)
+	for label in names:
 		%LabelList.set_item_tooltip_enabled(%LabelList.add_item(label), false)
-		_palette_label_rows.append(row)
 	%LabelMargin.visible = %LabelList.item_count > 1
 	%LabelList.force_update_list_size()
 	_current_label_item = -1
