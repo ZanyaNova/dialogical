@@ -112,6 +112,9 @@ class LabelMark:
 	var name: String
 	## The row's top, in map pixels after the map's scroll offset.
 	var y: float
+	## Whether the map draws a rule across it. A named choice group's rule shows only while it is
+	## folded, so an open question doesn't cut the map.
+	var ruled := true
 
 	func _init(mark_row: DialogicTimelineRowModel.Row, mark_name: String, mark_y: float) -> void:
 		row = mark_row
@@ -634,7 +637,9 @@ func get_label_marks(first: int, last: int) -> Array[LabelMark]:
 		var row := _rows.rows[i]
 		var target_name := jump_links.get_target_name(row)
 		if not target_name.is_empty() and row.is_shown():
-			marks.append(LabelMark.new(row, target_name, _rows.get_offset(row) * map_scale - map_offset))
+			var mark := LabelMark.new(row, target_name, _rows.get_offset(row) * map_scale - map_offset)
+			mark.ruled = not row.event is DialogicQuestionEvent or row.is_group_folded()
+			marks.append(mark)
 	return marks
 
 
@@ -643,7 +648,7 @@ static func marks_match(a: Array[LabelMark], b: Array[LabelMark]) -> bool:
 	if a.size() != b.size():
 		return false
 	for i in a.size():
-		if a[i].row != b[i].row or a[i].name != b[i].name or absf(a[i].y - b[i].y) >= 1.0:
+		if a[i].row != b[i].row or a[i].name != b[i].name or a[i].ruled != b[i].ruled or absf(a[i].y - b[i].y) >= 1.0:
 			return false
 	return true
 
@@ -661,6 +666,8 @@ func _draw() -> void:
 	var thick := maxf(LABEL_RULE_HEIGHT * DialogicUtil.get_editor_scale(), 1.0)
 	var rule_color := Color(1, 1, 1, LABEL_RULE_ALPHA)
 	for mark in _label_marks:
+		if not mark.ruled:
+			continue
 		draw_rect(Rect2(0.0, clampf(mark.y - thick / 2.0, 0.0, size.y - thick), size.x, thick), rule_color)
 	# Last, so no bar covers a dot; it pokes out past its bar's corner.
 	var radius := ISSUE_DOT_RADIUS * DialogicUtil.get_editor_scale()
