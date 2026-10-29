@@ -197,8 +197,6 @@ func initialize_ui() -> void:
 	_row_style.border_blend = true
 	_row_style.set_border_width_all(roundi(EDGE_WIDTH * _scale))
 	%PanelContainer.add_theme_stylebox_override("panel", _row_style)
-	# The bar sits outside the row's panel; matching its right margin lines its chevron up with the rows'.
-	%GroupBar.add_theme_constant_override("margin_right", int(_row_style.get_margin(SIDE_RIGHT)))
 	_connect_editor_signals()
 
 	# Warning Icon
@@ -430,10 +428,11 @@ func get_group_end() -> DialogicTimelineEntry:
 	return row.get_group_end().entry
 
 
-## A question's row is its group bar alone; other rows show their own panel.
+## A question's row is its group bar in place of the header, inside the row's panel, so it takes
+## the row's state like any other row (see _apply_row_state()).
 func update_group_bar() -> void:
 	%GroupBar.visible = is_group_starter()
-	%PanelIndent.visible = not is_group_starter()
+	%Header.visible = not is_group_starter()
 	update_contain_ui()
 	if not is_group_starter():
 		return
@@ -2104,7 +2103,6 @@ func show_as_mirror(group_bar_only: bool) -> void:
 	if group_bar_only:
 		group_starter = self
 		update_group_bar()
-		%PanelIndent.hide()
 	# Rows only show open branches, so the button offers collapsing.
 	%CollapseButton.icon = DialogicUtil.get_chevron_icon(self, false)
 	set_indent(mirror_of.depth)
@@ -2143,7 +2141,9 @@ func _on_EventNode_gui_input(event:InputEvent) -> void:
 	if event is InputEventMouseButton and event.is_pressed() and event.button_index == 1:
 		grab_focus() # Grab focus to avoid copy pasting text or events
 		if event.double_click:
-			if body_is_content and can_collapse():
+			if is_group_starter():
+				set_group_folded(not group_folded)
+			elif body_is_content and can_collapse():
 				set_collapsed(not collapsed)
 			elif _has_enabled_properties:
 				set_properties_open(not properties_open)

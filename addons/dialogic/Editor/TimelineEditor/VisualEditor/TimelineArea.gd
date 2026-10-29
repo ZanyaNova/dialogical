@@ -581,7 +581,7 @@ func get_branch_line_end(opener: DialogicTimelineRowModel.Row) -> float:
 	return _get_timeline_x() + end
 
 
-# Where a row's icon sits past its indent, and a group line past its bar's left edge, learned from
+# Where a row's icon and a group's line sit past the row's indent, learned from
 # built blocks: neither changes with depth, so a row without a block places its lines by depth.
 var _icon_inset := 0.0
 var _group_line_inset := 0.0
@@ -598,7 +598,7 @@ func _learn_line_insets(line_rows: Array[DialogicTimelineRowModel.Row]) -> void:
 			icon_learned = true
 		var bar := block.get_group_bar()
 		if bar.visible:
-			_group_line_inset = bar.get_line_origin().x - bar.global_position.x
+			_group_line_inset = bar.get_line_origin().x - block.get_node("%PanelContainer").global_position.x
 			return
 
 

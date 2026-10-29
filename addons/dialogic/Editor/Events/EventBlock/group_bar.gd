@@ -36,6 +36,8 @@ func _ready() -> void:
 func refresh(color: Color, count_text: String, folded: bool, summaries: PackedStringArray) -> void:
 	_color = color
 	_update_pill_color()
+	# As the row chevron's, its hover background takes the event's color.
+	(%FoldButton as DialogicFlatButton).tint = color
 	%CountLabel.text = count_text
 	_count_style.content_margin_left = 0.0 if %GroupFields.get_child_count() > 0 else _count_margin_left
 	%FoldButton.set_pressed_no_signal(folded)
