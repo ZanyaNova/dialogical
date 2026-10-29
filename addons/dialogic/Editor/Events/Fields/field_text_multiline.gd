@@ -7,6 +7,8 @@ extends DialogicVisualEditorField
 
 ## A chip from the popup went into this field; emitted inside its edit, before value_changed.
 signal chip_applied(shortcode: String)
+## Enter was pressed in a field whose display_info has "no_line_breaks"; it inserts nothing.
+signal line_submitted
 
 @onready var code_completion_helper: Node = find_parent('EditorsManager').get_node('CodeCompletionHelper')
 
@@ -18,6 +20,9 @@ var chips: DialogicChipEditing
 var chip_context_source: Callable
 
 var _single_line := false
+## From display_info "no_line_breaks": the text wraps but holds no line breaks, as a choice's,
+## which its timeline line can't store.
+var _no_line_breaks := false
 
 
 #region MAIN METHODS
@@ -30,10 +35,13 @@ func _ready() -> void:
 	chips.chip_applied.connect(chip_applied.emit.unbind(1))
 	self.text_changed.connect(_on_text_changed)
 	self.syntax_highlighter = code_completion_helper.text_syntax_highlighter
+	if _no_line_breaks:
+		self.gui_input.connect(_on_no_line_breaks_gui_input)
 
 
 func _load_display_info(info:Dictionary) -> void:
 	_single_line = info.get('single_line', false)
+	_no_line_breaks = info.get('no_line_breaks', false)
 	self.placeholder_text = info.get('placeholder', '')
 	if _single_line:
 		self.wrap_mode = TextEdit.LINE_WRAPPING_NONE
@@ -52,6 +60,13 @@ func _autofocus() -> void:
 
 #region SIGNAL METHODS
 ################################################################################
+
+func _on_no_line_breaks_gui_input(event: InputEvent) -> void:
+	var key := event as InputEventKey
+	if key and key.pressed and key.keycode in [KEY_ENTER, KEY_KP_ENTER]:
+		(self as Node as Control).accept_event()
+		line_submitted.emit()
+
 
 func _on_text_changed(_value := "") -> void:
 	if not chips.consume_text_change():

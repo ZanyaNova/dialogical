@@ -70,6 +70,9 @@ class Row:
 	## Whether a line (a text event's) shows in the header rather than the body. Starts true, so a
 	## row's first decision only asks whether the line fits; DialogicRowMetrics.decide_inline().
 	var text_inline := true
+	## Whether the line, in the body, wraps to one row: slimmed to its one-row preview it would
+	## look the same, so the chevron leaves it alone. Settled like text_inline.
+	var line_one_row := false
 	## What the row's block last showed of its own layout, for predicting it once freed.
 	var shape: DialogicRowMetrics.RowShape = null
 	## The row's last height prediction and its inputs; see DialogicRowMetrics.predict().
@@ -116,10 +119,11 @@ class Row:
 		return not is_end() and DialogicTimelineRowModel.get_event_fields(event).has_content
 
 	## Whether the chevron has anything to collapse: contained events, or a content body that shows
-	## (a line in the header has nothing to slim). DialogicEventBlock.can_collapse() reads this.
+	## (a line in the header or one row long has nothing to slim). DialogicEventBlock.can_collapse()
+	## reads this.
 	func can_collapse() -> bool:
 		return collapses_branch() or not is_end() and DialogicTimelineRowModel.get_event_fields(event) \
-				.shows_content(event, text_inline, is_group_starter())
+				.shows_content(event, text_inline or line_one_row, is_group_starter())
 
 	## Height the row takes in the timeline: its block's when built, else kept_height, else
 	## predicted, else DialogicRowMetrics.ESTIMATED_ROW_HEIGHT; 0 hidden.
@@ -206,11 +210,11 @@ class EventFields:
 			field.condition = condition
 			_content.append(field)
 
-	## Whether a content field of event shows: the line only while in the body, a group-starter-only
-	## field only on a starter, a conditioned one while its condition holds.
-	func shows_content(event: DialogicEvent, text_inline: bool, group_starter: bool) -> bool:
+	## Whether a content field of event shows: the line unless skip_line, a group-starter-only field
+	## only on a starter, a conditioned one while its condition holds.
+	func shows_content(event: DialogicEvent, skip_line: bool, group_starter: bool) -> bool:
 		for field in _content:
-			if field.is_line and text_inline or field.group_starter_only and not group_starter:
+			if field.is_line and skip_line or field.group_starter_only and not group_starter:
 				continue
 			if field.condition == null or field.condition.execute([], event):
 				return true
