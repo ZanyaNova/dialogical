@@ -759,6 +759,8 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			editor_node.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			editor_node.set('custom_colors/font_color', Color("#7b7b7b"))
 			editor_node.add_theme_color_override('font_color', resource.event_color.lerp(get_theme_color("font_color", "Editor"), 0.8))
+			if p.display_info.get('issue', false):
+				editor_node.add_theme_color_override('font_color', get_theme_color("error_color", "Editor"))
 
 		elif p.field_type == resource.ValueType.BUTTON:
 			editor_node = Button.new()

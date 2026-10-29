@@ -160,6 +160,7 @@ var drag_press_position := Vector2.ZERO
 ################################################################################
 
 func something_changed() -> void:
+	_row_model.forget_issues()
 	timeline_editor.current_resource_state = DialogicEditor.ResourceStates.UNSAVED
 
 func save_timeline() -> void:
@@ -647,6 +648,9 @@ func update_content_list() -> void:
 	timeline_editor.update_audio_channel_cache(channels)
 	_list_palette_labels(label_rows)
 	_index_jumps(events)
+	# A jump's issue hangs on the targets just listed.
+	_row_model.forget_issues()
+	%TimelineArea.minimap.refresh()
 
 
 # Indexes the jumps among the rows and shows the built blocks' target buttons to match.

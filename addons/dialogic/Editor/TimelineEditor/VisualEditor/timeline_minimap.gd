@@ -63,6 +63,11 @@ const SPAN_LINE_WIDTH := 2.0
 const SPAN_LINE_ALPHA := 0.7
 ## Thickness of the outline round the jump target's bar on the map, in unscaled pixels.
 const TARGET_OUTLINE_WIDTH := 1.0
+## The issue dot on a bar's top right corner, in unscaled pixels, and its color. Its white outline
+## keeps it apart from red bars.
+const ISSUE_DOT_RADIUS := 2.5
+const ISSUE_DOT_OUTLINE := 1.0
+const ISSUE_DOT_COLOR := Color(0.9, 0.2, 0.2)
 
 
 ## What the map and label_strip draw for the selected row, in map pixels: its jump links (the
@@ -89,6 +94,8 @@ class Highlight:
 class Bar:
 	var rect: Rect2
 	var color: Color
+	## Whether its row shows an issue: a dot marks its corner.
+	var has_issue := false
 
 	func _init(bar_rect: Rect2, bar_color: Color) -> void:
 		rect = bar_rect
@@ -262,6 +269,7 @@ class Descriptor:
 	## Bar color before selection.
 	var color := Color.WHITE
 	var selected := false
+	var has_issue := false
 	var is_end_marker := false
 	## The bar's horizontal extent, from the timeline's left edge.
 	var span := Vector2.ZERO
@@ -388,7 +396,7 @@ func get_bars(first: int, last: int) -> Array[Bar]:
 	for i in range(first, last):
 		if rows[i].is_shown():
 			var next: DialogicTimelineRowModel.Row = rows[i + 1] if i + 1 < rows.size() else null
-			shown.append(describe(rows[i], next, _rows.get_offset(rows[i]), _rows.group_bar_height))
+			shown.append(describe(rows[i], next, _rows.get_offset(rows[i]), _rows.group_bar_height, _rows.issue_epoch))
 	return stitch_bars(shown, size.x, _timeline.size.x, get_map_scale())
 
 
@@ -407,8 +415,9 @@ func is_scrolling(margin := 0.0) -> bool:
 ## A shown row's bar at y; next is the row after it, or null. group_bar_height is the learned
 ## group bar's height, -1 until known.
 static func describe(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, y: float,
-		group_bar_height := -1.0) -> Descriptor:
+		group_bar_height := -1.0, issue_epoch := -1) -> Descriptor:
 	var descriptor := Descriptor.new()
+	descriptor.has_issue = issue_epoch >= 0 and row.has_issue(issue_epoch)
 	descriptor.y = y
 	descriptor.height = row.get_height()
 	descriptor.indent = row.depth
@@ -484,6 +493,7 @@ static func stitch_bars(rows: Array[Descriptor], map_width: float, timeline_widt
 		if bar_height >= MIN_BAR_HEIGHT * _scale:
 			var width := maxf((row.span.y - row.span.x) * to_map, MIN_BAR_WIDTH * _scale)
 			bars.append(Bar.new(Rect2(padding + row.span.x * to_map, bar_y, width, bar_height), color))
+			bars[-1].has_issue = row.has_issue
 		# Rows hidden under a collapsed branch or folded group are marked by a line along the bar's
 		# bottom from its indent to the map's edge. A collapsed body hides no rows, so no line; nor
 		# does a branch whose rows a filter shows anyway.
@@ -531,7 +541,7 @@ static func bars_match(a: Array[Bar], b: Array[Bar]) -> bool:
 		var to := b[i].rect
 		var moved := maxf(maxf(absf(from.position.x - to.position.x), absf(from.position.y - to.position.y)),
 				maxf(absf(from.size.x - to.size.x), absf(from.size.y - to.size.y)))
-		if moved >= 1.0 or a[i].color != b[i].color:
+		if moved >= 1.0 or a[i].color != b[i].color or a[i].has_issue != b[i].has_issue:
 			return false
 	return true
 
@@ -636,6 +646,14 @@ func _draw() -> void:
 	var rule_color := Color(1, 1, 1, LABEL_RULE_ALPHA)
 	for mark in _label_marks:
 		draw_rect(Rect2(0.0, clampf(mark.y - thick / 2.0, 0.0, size.y - thick), size.x, thick), rule_color)
+	# Last, so no bar covers a dot; it pokes out past its bar's corner.
+	var radius := ISSUE_DOT_RADIUS * DialogicUtil.get_editor_scale()
+	var outline := ISSUE_DOT_OUTLINE * DialogicUtil.get_editor_scale()
+	for bar in _drawn_bars:
+		if bar.has_issue:
+			var at := Vector2(minf(bar.rect.end.x, size.x - radius - outline), bar.rect.position.y)
+			draw_circle(at, radius + outline, Color.WHITE)
+			draw_circle(at, radius, ISSUE_DOT_COLOR)
 	if _highlight and _highlight.target_rect.size.y > 0.0:
 		draw_rect(_highlight.target_rect, _highlight.link_color, false,
 				maxf(TARGET_OUTLINE_WIDTH * DialogicUtil.get_editor_scale(), 1.0))

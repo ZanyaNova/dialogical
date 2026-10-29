@@ -121,9 +121,27 @@ func build_event_editor() -> void:
 		'empty_text':'the beginning',
 		'suggestions_func':get_label_suggestions,
 		'editor_icon':["ArrowRight", "EditorIcons"]})
+	add_header_edit("", ValueType.LABEL, {"text": "No target", "issue": true}, 'get_target_issue() == "label"')
+	add_header_edit("", ValueType.LABEL, {"text": "Target not valid", "issue": true}, 'get_target_issue() == "timeline"')
 	# The editor follows it (display_info "go_to_jump"): its target's timeline opens if need be.
 	add_header_button("", Callable(), "Go to the target, opening its timeline if it is another.",
 			["ArrowRight", "EditorIcons"], "", {"go_to_jump": true})
+
+
+## Why the editor can't find this jump's target: "timeline" when its timeline doesn't exist, "label"
+## when nothing there has its name, "" when found. A variable target, or a timeline whose targets
+## the editor hasn't listed yet, is no issue.
+func get_target_issue() -> String:
+	if label_name.begins_with("{"):
+		return ""
+	if not timeline_identifier.is_empty() and not DialogicResourceUtil.get_timeline_directory().has(timeline_identifier):
+		return "timeline"
+	if label_name.is_empty():
+		return ""
+	var cache := DialogicResourceUtil.get_label_cache()
+	if not cache.has(timeline_identifier):
+		return ""
+	return "" if label_name in cache[timeline_identifier] else "label"
 
 
 func get_timeline_suggestions(_filter:String= "") -> Dictionary:

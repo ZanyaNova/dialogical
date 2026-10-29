@@ -59,6 +59,9 @@ class Row:
 	var filter := Filter.OFF
 	## Whether the row is selected; its entry, when built, draws to match.
 	var selected := false
+	# has_issue()'s answer, and the model's issue_epoch it was judged in.
+	var _issue := false
+	var _issue_epoch := -1
 	## Whether the properties panel is open (see DialogicEventBlock.properties_open). Held here so
 	## a block freed out of view and built again opens it again.
 	var properties_open := false
@@ -124,6 +127,14 @@ class Row:
 	func can_collapse() -> bool:
 		return collapses_branch() or not is_end() and DialogicTimelineRowModel.get_event_fields(event) \
 				.shows_content(event, text_inline or line_one_row, is_group_starter())
+
+	## Whether one of the event's issue fields shows (DialogicTimelineRowModel.EventFields.has_issue()),
+	## judged once per epoch, since the minimap asks for every row it draws.
+	func has_issue(epoch: int) -> bool:
+		if _issue_epoch != epoch:
+			_issue_epoch = epoch
+			_issue = not is_end() and DialogicTimelineRowModel.get_event_fields(event).has_issue(event)
+		return _issue
 
 	## Height the row takes in the timeline: its block's when built, else kept_height, else
 	## predicted, else DialogicRowMetrics.ESTIMATED_ROW_HEIGHT; 0 hidden.
@@ -191,6 +202,8 @@ class EventFields:
 	## Every field's visibility condition, parsed, in editor order.
 	var conditions: Array[Expression] = []
 	var _content: Array[ContentField] = []
+	# The conditions of the fields that show an issue (display_info "issue"), such as a missing value.
+	var _issues: Array[Expression] = []
 
 	func _init(event: DialogicEvent) -> void:
 		for info: Dictionary in event.get_event_editor_info():
@@ -200,6 +213,8 @@ class EventFields:
 				condition.parse(info.condition)
 				conditions.append(condition)
 			var display_info: Dictionary = info.get("display_info", {})
+			if condition and display_info.get("issue", false):
+				_issues.append(condition)
 			var is_line: bool = display_info.get("inline_when_fits", false)
 			if info.get("location") != DialogicEvent.Location.BODY or not (is_line or display_info.get("content", false)):
 				continue
@@ -217,6 +232,13 @@ class EventFields:
 			if field.is_line and skip_line or field.group_starter_only and not group_starter:
 				continue
 			if field.condition == null or field.condition.execute([], event):
+				return true
+		return false
+
+	## Whether one of event's issue fields shows.
+	func has_issue(event: DialogicEvent) -> bool:
+		for condition in _issues:
+			if condition.execute([], event):
 				return true
 		return false
 
@@ -251,6 +273,9 @@ static func get_event_fields(event: DialogicEvent) -> EventFields:
 
 ## Every row in timeline order.
 var rows: Array[Row] = []
+## Bumped by every edit (forget_issues()), so rows judge their issues again: one may hang on others,
+## as a jump on its target's name.
+var issue_epoch := 0
 ## A choice group's bar height, from DialogicRowMetrics at the last prediction; -1 until learned.
 ## The minimap draws a group starter's bar this tall across its width.
 var group_bar_height := -1.0
@@ -668,6 +693,10 @@ func select(selection: Array[Row], additive := false) -> void:
 		deselect_all()
 	for row in selection:
 		row.selected = true
+
+
+func forget_issues() -> void:
+	issue_epoch += 1
 
 
 func deselect_all() -> void:
