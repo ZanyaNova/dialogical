@@ -57,7 +57,7 @@ const LINK_LINE_X := 0.3
 const LINK_LINE_WIDTH := 1.0
 ## Radius of the dot that ends the target's notch, in unscaled pixels.
 const LINK_TARGET_DOT := 1.5
-## The span line, in unscaled pixels from the strip's edge beside the map, and its thickness.
+## The span line, in unscaled pixels from the map's left edge (inside its padding), and its thickness.
 const SPAN_LINE_INSET := 2.0
 const SPAN_LINE_WIDTH := 2.0
 ## Opacity of the span line.
@@ -74,7 +74,7 @@ const ISSUE_DOT_COLOR := Color(0.9, 0.2, 0.2)
 
 
 ## What the map and label_strip draw for the selected row, in map pixels: its jump links (the
-## target's notch first) and the span of what it contains.
+## target's notch first, on label_strip) and the span of what it contains (on the map).
 class Highlight:
 	var link_ys := PackedFloat32Array()
 	var link_color := Color.WHITE
@@ -229,8 +229,8 @@ class LabelStrip extends Control:
 				icon.name_line.draw(get_canvas_item(), Vector2.ZERO, name_color)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
 
-	# One line joins the jumps and their target, notched out to the map at each; the span line hugs
-	# the strip's edge beside the map. Both are kept on the strip at its ends.
+	# One line joins the jumps and their target, notched out to the map at each, kept on the strip
+	# at its ends.
 	func _draw_highlight() -> void:
 		if highlight == null:
 			return
@@ -248,13 +248,6 @@ class LabelStrip extends Control:
 			if target_y >= 0.0 and target_y <= size.y:
 				draw_circle(Vector2(size.x - LINK_TARGET_DOT * _scale, target_y), LINK_TARGET_DOT * _scale,
 						highlight.link_color)
-		if not is_nan(highlight.span.x):
-			var x := size.x - SPAN_LINE_INSET * _scale
-			var top := clampf(highlight.span.x, 0.0, size.y)
-			var bottom := clampf(highlight.span.y, 0.0, size.y)
-			if bottom > top:
-				draw_line(Vector2(x, top), Vector2(x, bottom), Color(highlight.span_color, SPAN_LINE_ALPHA),
-						SPAN_LINE_WIDTH * _scale)
 
 	func _gui_input(event: InputEvent) -> void:
 		var button := event as InputEventMouseButton
@@ -679,6 +672,14 @@ func _draw() -> void:
 			draw_circle(at, radius, ISSUE_DOT_COLOR)
 	if _highlight and _highlight.target_icon_rect.has_area():
 		draw_texture_rect(_target_icon, _highlight.target_icon_rect, false, _highlight.link_color)
+	# The selected row's span, along the map's left edge and kept on the map at its ends.
+	if _highlight and not is_nan(_highlight.span.x):
+		var top := clampf(_highlight.span.x, 0.0, size.y)
+		var bottom := clampf(_highlight.span.y, 0.0, size.y)
+		if bottom > top:
+			var x := SPAN_LINE_INSET * DialogicUtil.get_editor_scale()
+			draw_line(Vector2(x, top), Vector2(x, bottom), Color(_highlight.span_color, SPAN_LINE_ALPHA),
+					SPAN_LINE_WIDTH * DialogicUtil.get_editor_scale())
 
 
 func _notification(what: int) -> void:
@@ -803,7 +804,7 @@ func _set_strip_hovered(hovered: bool) -> void:
 # none. Unpinned, a strip with no labels in the map's range stays hidden, off the rows under it.
 func _update_label_strip() -> void:
 	label_strip.visible = visible and (labels_pinned
-			or (_hovered or _strip_hovered) and (not _label_marks.is_empty() or _highlight and not _highlight.is_empty()))
+			or (_hovered or _strip_hovered) and (not _label_marks.is_empty() or _highlight and not _highlight.link_ys.is_empty()))
 
 
 func _place_label_icons() -> void:
