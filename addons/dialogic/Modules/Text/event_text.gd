@@ -372,8 +372,7 @@ static func expand_pause_marks(text: String) -> String:
 
 ## Column of text's closing INTERRUPT_MARK, or -1 when it ends without one.
 static func get_interrupt_mark_column(text: String) -> int:
-	var trimmed := text.rstrip(" 	
-")
+	var trimmed := text.rstrip(" \t\n")
 	return trimmed.length() - INTERRUPT_MARK.length() if trimmed.ends_with(INTERRUPT_MARK) else -1
 
 
