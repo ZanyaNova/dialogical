@@ -2021,9 +2021,11 @@ func _rebind_field(field: Dictionary, p: Dictionary) -> void:
 		(node as Label).text = p.display_info.text
 	elif p.field_type == DialogicEvent.ValueType.BUTTON:
 		var button := node as Button
-		button.pressed.disconnect(field.callable)
-		field.callable = p.display_info.callable
-		button.pressed.connect(field.callable)
+		# A go-to-jump button calls this block, whichever event it shows.
+		if not p.display_info.get('go_to_jump', false):
+			button.pressed.disconnect(field.callable)
+			field.callable = p.display_info.callable
+			button.pressed.connect(field.callable)
 		button.text = p.display_info.text
 		button.tooltip_text = p.display_info.get('tooltip', '')
 	if not node is DialogicVisualEditorField:
