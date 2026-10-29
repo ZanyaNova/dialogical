@@ -265,11 +265,20 @@ func build_event_editor() -> void:
 	add_group_edit("visited_action", ValueType.FIXED_OPTIONS, {
 		'tooltip': "Picked before: what these choices show for one the player already picked. Default follows the Choices settings.",
 		'options': [
-			{'label': 'Picked: Default', 'value': VisitedActions.DEFAULT},
+			{'label': 'Picked: Default (%s)' % _get_default_visited_label(), 'value': VisitedActions.DEFAULT},
 			{'label': 'Picked: Show', 'value': VisitedActions.SHOW},
 			{'label': 'Picked: Dim', 'value': VisitedActions.DIM},
 			{'label': 'Picked: Hide', 'value': VisitedActions.HIDE},
 		]})
+
+
+## What DEFAULT resolves to: the 'dialogic/choices/visited_behaviour' setting's name, so the
+## dropdown says what Default means. Matches DialogicChoicesSubsystem's fallback to SHOW.
+static func _get_default_visited_label() -> String:
+	var action: int = ProjectSettings.get_setting('dialogic/choices/visited_behaviour', VisitedActions.SHOW)
+	if action == VisitedActions.DEFAULT or not VisitedActions.values().has(action):
+		action = VisitedActions.SHOW
+	return str(VisitedActions.find_key(action)).capitalize()
 
 #endregion
 
