@@ -243,6 +243,7 @@ func build_event_editor() -> void:
 			"placeholder": "Choices",
 			"autofocus": true,
 			"jump_target": true,
+			"in_pill": true,
 			"tooltip": "A name for this question. Jumps can target it to ask the question again."})
 	# The cue field only means something to a game that registers chip providers; others never see it.
 	if DialogicChipRegistry.has_providers():

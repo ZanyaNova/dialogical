@@ -931,6 +931,9 @@ static func _get_room(width: float, offset: float) -> float:
 
 func _get_type_key(row: DialogicTimelineRowModel.Row) -> String:
 	if row.is_end():
+		if row.opener and row.opener.event is DialogicQuestionEvent:
+			# A question ends in a choice's end marker (ui_choice_end.tscn), so it has that shape.
+			return "end Choice"
 		return "end " + (row.opener.event.event_name if row.opener else "")
 	return row.event.event_name
 

@@ -146,6 +146,8 @@ var group_folded: bool:
 			_own_group_folded = value
 var _own_group_starter: DialogicEventBlock = null
 var _own_group_folded := false
+# Set by show_pill_fields_only().
+var _pill_only := false
 
 ## CONSTANTS
 const icon_size := DialogicUtil.EVENT_ICON_SIZE
@@ -710,7 +712,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		var shows_inline: bool = in_body and display_info.get('inline_when_fits', false)
 		var is_content: bool = in_body and (shows_inline or display_info.get('content', false))
 		field_list.append({'node':null, 'info_index':info_index, 'location':p.location, 'inline_when_fits':shows_inline, 'content':is_content,
-				'read_only':display_info.get('read_only', false)})
+				'read_only':display_info.get('read_only', false), 'in_pill':display_info.get('in_pill', false)})
 		if display_info.get('autofocus', false) and p.location != DialogicEvent.Location.GROUP \
 				and _handoff_property.is_empty():
 			_handoff_property = p.name
@@ -946,6 +948,9 @@ func recalculate_field_visibility() -> void:
 		var enabled := true
 		# Shown in the header instead, so it neither shows here nor counts as body content.
 		if p.get("inline_when_fits", false) and text_inline:
+			enabled = false
+		# Beside a sticky row's header a question's pill keeps only its in_pill fields (the name).
+		elif _pill_only and p.location == DialogicEvent.Location.GROUP and not p.get("in_pill", false):
 			enabled = false
 		elif p.has("condition") and not p.condition.is_empty():
 			enabled = _evaluate_visibility_condition(p)
@@ -2088,6 +2093,13 @@ func get_collapse_button() -> Button:
 
 ## Turns this block into a sticky-row copy of mirror_of: its header, or only its group bar. Reads
 ## only the row and its event, so the row needs no block.
+## A sticky copy of a question's bar keeps only its in_pill fields (its name): a pinned row gives
+## context, and every pinned bar is one height whether or not a choice's header sits beside it.
+func show_pill_fields_only() -> void:
+	_pill_only = true
+	recalculate_field_visibility()
+
+
 func show_as_mirror(group_bar_only: bool) -> void:
 	if group_bar_only:
 		group_starter = self

@@ -449,6 +449,7 @@ func _create_row(branch: DialogicTimelineRowModel.Row, starter: DialogicTimeline
 	add_child(row.container)
 	if starter:
 		row.bar_copy = _create_copy(row, starter, true)
+		row.bar_copy.show_pill_fields_only()
 		# Alone, the pill row spans the width so its chevron ends it; beside a header, the header's
 		# chevron ends the row and clicking the pill still folds the group.
 		row.bar_copy.size_flags_horizontal = SIZE_SHRINK_BEGIN if branch else SIZE_EXPAND_FILL
