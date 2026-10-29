@@ -52,9 +52,10 @@ const LABEL_STRIP_PADDING := 5.0
 ## its line fits the strip's width. Names draw white at LABEL_NAME_ALPHA.
 const LABEL_NAME_FONT_SIZE := 13
 const LABEL_NAME_ALPHA := 0.8
-## The jump links line in label_strip: its x as a fraction of the strip's width, and its thickness,
-## in unscaled pixels. Its notches run from it to the strip's edge beside the map.
-const LINK_LINE_X := 0.3
+## The lane down label_strip's right edge for the jump links line, in unscaled pixels: icons and
+## names center in the room left of it, so the line never crosses them. The line runs down the
+## lane's middle, its notches out to the strip's edge beside the map; LINK_LINE_WIDTH is its thickness.
+const LINK_LANE_WIDTH := 4.0
 const LINK_LINE_WIDTH := 1.0
 ## Radius of the dot that ends the target's notch, in unscaled pixels.
 const LINK_TARGET_DOT := 1.5
@@ -155,7 +156,7 @@ class LabelStrip extends Control:
 				continue
 			last_bottom = top + side
 			var icon := Icon.new()
-			icon.rect = Rect2((size.x - side) / 2.0, top, side, side)
+			icon.rect = Rect2(_get_content_center() - side / 2.0, top, side, side)
 			icon.row = mark.row
 			icon.name = mark.name
 			icon.color = mark.row.event.event_color
@@ -183,14 +184,14 @@ class LabelStrip extends Control:
 			icon.name_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 
 	## Where each drawn name starts and runs to, top to bottom, in the strip's space: x is the
-	## strip's center, y its start and end.
+	## center of the room left of the link lane, y its start and end.
 	func get_name_spans() -> Array[Vector3]:
 		var spans: Array[Vector3] = []
 		var padding := LABEL_STRIP_PADDING * DialogicUtil.get_editor_scale()
 		for icon in _icons:
 			if icon.name_line:
 				var top := icon.rect.end.y + padding
-				spans.append(Vector3(size.x / 2.0, top, top + icon.name_line.get_line_width()))
+				spans.append(Vector3(_get_content_center(), top, top + icon.name_line.get_line_width()))
 		return spans
 
 	## The target row whose icon is at local, or null.
@@ -222,12 +223,12 @@ class LabelStrip extends Control:
 			var event := icon.row.event
 			draw_texture_rect(DialogicUtil.get_event_icon(event), icon.rect, false,
 					DialogicUtil.get_event_icon_tint(event, icon.color))
-		# Turned a quarter clockwise, the line's top faces right: its box spans the strip's center.
+		# Turned a quarter clockwise, the line's top faces right: its box spans the icons' center.
 		var padding := LABEL_STRIP_PADDING * DialogicUtil.get_editor_scale()
 		var name_color := Color(1, 1, 1, LABEL_NAME_ALPHA)
 		for icon in _icons:
 			if icon.name_line:
-				var origin := Vector2((size.x + icon.name_line.get_size().y) / 2.0, icon.rect.end.y + padding)
+				var origin := Vector2(_get_content_center() + icon.name_line.get_size().y / 2.0, icon.rect.end.y + padding)
 				draw_set_transform(origin, PI / 2.0)
 				icon.name_line.draw(get_canvas_item(), Vector2.ZERO, name_color)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
@@ -240,7 +241,7 @@ class LabelStrip extends Control:
 		var _scale := DialogicUtil.get_editor_scale()
 		if not highlight.link_ys.is_empty():
 			var width := maxf(LINK_LINE_WIDTH * _scale, 1.0)
-			var x := roundf(size.x * LINK_LINE_X)
+			var x := roundf(size.x - LINK_LANE_WIDTH * _scale / 2.0)
 			var top := clampf(Array(highlight.link_ys).min(), 0.0, size.y)
 			var bottom := clampf(Array(highlight.link_ys).max(), 0.0, size.y)
 			draw_line(Vector2(x, top), Vector2(x, bottom), highlight.link_color, width)
@@ -251,6 +252,10 @@ class LabelStrip extends Control:
 			if target_y >= 0.0 and target_y <= size.y:
 				draw_circle(Vector2(size.x - LINK_TARGET_DOT * _scale, target_y), LINK_TARGET_DOT * _scale,
 						highlight.link_color)
+
+	# The icons' and names' center: the middle of the room left of the link lane.
+	func _get_content_center() -> float:
+		return (size.x - LINK_LANE_WIDTH * DialogicUtil.get_editor_scale()) / 2.0
 
 	func _gui_input(event: InputEvent) -> void:
 		var button := event as InputEventMouseButton
@@ -653,9 +658,9 @@ static func marks_match(a: Array[LabelMark], b: Array[LabelMark]) -> bool:
 	return true
 
 
-## label_strip's width, in pixels.
+## label_strip's width, in pixels: the icons with their padding, and the link lane.
 static func get_label_strip_width() -> float:
-	return (LABEL_ICON_SIZE + 2.0 * LABEL_STRIP_PADDING) * DialogicUtil.get_editor_scale()
+	return (LABEL_ICON_SIZE + 2.0 * LABEL_STRIP_PADDING + LINK_LANE_WIDTH) * DialogicUtil.get_editor_scale()
 
 
 func _draw() -> void:
