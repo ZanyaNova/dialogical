@@ -3,8 +3,9 @@ class_name DialogicStickyHeaders
 extends DialogicTimelineRows
 
 ## Context rows pinned over the top of the visual timeline: one row per branch the topmost
-## visible event sits inside, a question's as its bar. Each is a real DialogicEventBlock copying
-## its timeline row, so it looks the same and its fields stay editable. Everything here reads the row model, never the
+## visible event sits inside. A choice shows its question's pill and its own header side by side,
+## standing for both. Each part is a real DialogicEventBlock copying its timeline row, so it
+## looks the same and its fields stay editable. Everything here reads the row model, never the
 ## timeline's blocks, so a row shows whether or not its block is built. Clicks, drops and reveals
 ## resolve to the timeline row.
 
@@ -33,11 +34,12 @@ const PREVIEW_SEPARATOR := "  ·  "
 ## refresh() showed other rows or changed the stack's height.
 signal stack_changed
 
-## One sticky row: a branch row shows branch's header; a question row shows starter's bar.
+## One sticky row. A branch row shows branch's header, after its question's pill when it is a
+## choice. A group row shows only a question's pill, for when its own choices are at the top.
 class Row:
-	## The branch whose header this row shows, or null for a question row.
+	## The branch whose header this row shows, or null for a group row.
 	var branch: DialogicTimelineRowModel.Row
-	## The question whose bar this row shows, or null for a branch row.
+	## The starter of the group whose pill this row shows, or null.
 	var starter: DialogicTimelineRowModel.Row
 	var container: HBoxContainer
 	var header_copy: DialogicEventBlock
@@ -201,14 +203,16 @@ func sync_selection() -> void:
 				part[0].visual_deselect()
 
 
-## The row under global_pos, resolved to its timeline row; null when not over a row. A question's
-## bar drops at the top of its question, so it has no lower half.
+## The row part under global_pos, resolved to its timeline row; null when not over a row.
+## A pill drops at the top of its group, so it has no lower half.
 func get_drop_hit(global_pos: Vector2) -> DialogicTimelineArea.DropHit:
 	for row in _rows:
 		var rect := row.container.get_global_rect()
 		if global_pos.y < rect.position.y or global_pos.y > rect.end.y:
 			continue
-		var on_pill := row.bar_copy != null
+		var on_pill := false
+		if row.bar_copy:
+			on_pill = row.branch == null or global_pos.x < row.bar_copy.get_global_rect().end.x
 		var lower_half := not on_pill and global_pos.y > rect.get_center().y
 		var hit := DialogicTimelineArea.DropHit.new(row.starter if on_pill else row.branch, lower_half)
 		hit.from_sticky_row = true
@@ -293,21 +297,23 @@ func _get_top_row(area_y: float) -> DialogicTimelineRowModel.Row:
 	return null
 
 
-## The rows giving top its context, outermost first: one per enclosing branch, a question as its
-## bar.
-func _get_context(top: DialogicTimelineRowModel.Row, _stack_bottom: float) -> Array[Row]:
+## The rows giving top its context, outermost first: one per enclosing branch, plus a group row
+## when top is itself a grouped event whose bar has scrolled under the rows (above stack_bottom,
+## in the timeline area's space).
+func _get_context(top: DialogicTimelineRowModel.Row, stack_bottom: float) -> Array[Row]:
 	var context: Array[Row] = []
 	if top == null:
 		return context
-	# Nothing collapsed or folded can be context: you can't be inside it. A folded question's bar
-	# is the question itself, and a collapsed branch's end row is the only shown row claiming it.
+	# Nothing collapsed or folded can be context: you can't be inside it. A folded group's bar is
+	# the group itself, and a collapsed branch's end row is the only shown row claiming it.
+	var starter := top.group_starter
+	if starter and not starter.is_group_folded() and _timeline_area.get_row_top(starter) < stack_bottom:
+		context.push_front(Row.new(null, starter))
 	var branch := top.parent
 	while branch:
-		if branch.is_group_starter():
-			if not branch.is_group_folded():
-				context.push_front(Row.new(null, branch))
-		elif not branch.collapsed:
-			context.push_front(Row.new(branch, null))
+		# A question shows as the pill beside its choice's header, so one row holds both.
+		if not branch.collapsed and not branch.is_group_starter():
+			context.push_front(Row.new(branch, branch.group_starter))
 		branch = branch.parent
 	return context.slice(maxi(context.size() - MAX_ROWS, 0))
 
@@ -321,6 +327,10 @@ func _apply(wanted: Array[Row]) -> bool:
 		var rows_by_key := _group_rows if is_group_row else _branch_rows
 		var key := want.starter if is_group_row else want.branch
 		var row: Row = rows_by_key.get(key)
+		# A branch regrouped since its row was built needs a different row.
+		if row != null and row.starter != want.starter:
+			_park_row(row)
+			row = null
 		if row == null:
 			row = _take_pooled(want.branch, want.starter)
 			if row == null:
@@ -367,7 +377,7 @@ func _is_removed(timeline_row: DialogicTimelineRowModel.Row) -> bool:
 	return _timeline_area.rows.get_row(timeline_row.event) != timeline_row
 
 
-## A cached row's event may have been edited or re-indented while it was hidden.
+## A cached row's event may have been edited, re-indented or regrouped while it was hidden.
 func _sync_cached_row(row: Row) -> void:
 	if row.bar_copy:
 		row.bar_copy.sync_mirror()
@@ -375,9 +385,11 @@ func _sync_cached_row(row: Row) -> void:
 	if row.header_copy:
 		row.header_copy.sync_mirror()
 		row.header_copy.show_as_mirror(false)
+		if row.starter:
+			row.header_copy.set_indent(0)
 
 
-# The event scripts of a row's bar and header: rows of one kind have the same copies.
+# The event scripts of a row's group pill and header: rows of one kind have the same copies.
 static func _get_kind(branch: DialogicTimelineRowModel.Row, starter: DialogicTimelineRowModel.Row) -> Array:
 	return [starter.event.get_script() if starter else null, branch.event.get_script() if branch else null]
 
@@ -423,6 +435,8 @@ func _take_pooled(branch: DialogicTimelineRowModel.Row, starter: DialogicTimelin
 		_rebind_copy(row.bar_copy, starter, bar_info, true)
 	if row.header_copy:
 		_rebind_copy(row.header_copy, branch, header_info, false)
+		if starter:
+			row.header_copy.set_indent(0)
 		row.preview_text = ""
 		row.preview.queue_redraw()
 	return row
@@ -435,8 +449,11 @@ func _create_row(branch: DialogicTimelineRowModel.Row, starter: DialogicTimeline
 	add_child(row.container)
 	if starter:
 		row.bar_copy = _create_copy(row, starter, true)
-		# The bar spans the width, so its chevron ends the row.
-		row.bar_copy.size_flags_horizontal = SIZE_EXPAND_FILL
+		# Alone, the pill row spans the width so its chevron ends it; beside a header, the header's
+		# chevron ends the row and clicking the pill still folds the group.
+		row.bar_copy.size_flags_horizontal = SIZE_SHRINK_BEGIN if branch else SIZE_EXPAND_FILL
+		if branch:
+			row.bar_copy.get_group_bar().show_pill_only()
 		row.bar_copy.get_group_bar().fold_toggled.connect(_on_pill_fold_toggled.bind(row))
 		row.bar_copy.gui_input.connect(_on_part_gui_input.bind(row, true))
 	if branch:
@@ -444,6 +461,9 @@ func _create_row(branch: DialogicTimelineRowModel.Row, starter: DialogicTimeline
 		row.header_copy.gui_input.connect(_on_part_gui_input.bind(row, false))
 		row.header_copy.get_collapse_button().toggled.connect(_on_header_collapse_toggled.bind(row))
 		row.header_copy.size_flags_horizontal = SIZE_EXPAND_FILL
+		# Beside a pill the header follows it rather than sitting at its own indent.
+		if starter:
+			row.header_copy.set_indent(0)
 		row.preview = Control.new()
 		row.preview.mouse_filter = MOUSE_FILTER_IGNORE
 		row.preview.clip_contents = true

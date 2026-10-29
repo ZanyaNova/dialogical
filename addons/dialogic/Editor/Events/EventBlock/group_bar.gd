@@ -63,6 +63,14 @@ func get_fold_button() -> Button:
 	return %FoldButton
 
 
+## Just the pill, as beside a sticky row's header: no summary room and no chevron, so the header
+## follows the pill as closely as a row's own fields follow each other.
+func show_pill_only() -> void:
+	%SummaryLabel.hide()
+	%FoldButton.hide()
+	add_theme_constant_override("margin_right", 0)
+
+
 func _update_pill_color() -> void:
 	# Fixed at the line opacity setting, selected or not: a block reads far brighter than a line of
 	# the same alpha, so a run of choices stays quiet.

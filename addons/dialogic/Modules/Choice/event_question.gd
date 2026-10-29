@@ -163,6 +163,17 @@ func _init() -> void:
 	can_contain_events = true
 
 
+## A choice's end marker: it names the question and adds a choice as its last.
+func _get_end_branch_control() -> Control:
+	if _end_control_scene == null:
+		_end_control_scene = load(DialogicChoiceEvent.CHOICE_END_SCENE_PATH)
+	return _end_control_scene.instantiate()
+
+
+# Held once loaded, so each end marker doesn't parse the scene again.
+static var _end_control_scene: PackedScene = null
+
+
 ## By path, so a subclass in another folder shows it too.
 func _get_icon() -> Resource:
 	return load("res://addons/dialogic/Modules/Choice/icon_choice_group.svg")
