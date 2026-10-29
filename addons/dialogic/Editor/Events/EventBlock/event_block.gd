@@ -32,6 +32,8 @@ var end_node: DialogicBranchEndBlock:
 
 ## FLAGS
 var body_was_build := false
+# Whether the body's content fields are built; body_was_build covers the properties too.
+var _content_built := false
 ## Whether any body field shows, content or property; the hierarchy line runs down a shown body.
 var has_any_enabled_body_content := false
 # Whether a content body field shows (see DialogicTimelineRowModel.EventFields.shows_content()),
@@ -699,10 +701,14 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 	var editor_info: Array = resource.get_event_editor_info()
 	if _info_signature.is_empty():
 		_info_signature = _get_info_signature(editor_info)
-	# Content shows from the start, so a block with content builds its body with its header; a
-	# restored collapse hides it again.
-	if build_header and mirror_of == null and body_is_content:
-		build_body = true
+	# Content shows from the start, so a block with content builds it with its header; a restored
+	# collapse hides it again. The properties wait for their panel: a choice's cost more to build than
+	# the rest of its block, and most are never opened.
+	var build_content := build_body or build_header and mirror_of == null and body_is_content
+	if build_content and _content_built:
+		build_content = false
+	if build_content:
+		_content_built = true
 	if build_body and body_was_build:
 		build_body = false
 	if build_body:
@@ -735,7 +741,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		if in_body and not is_content and not shortcode_defaults.is_empty():
 			_add_indicator(p, shortcode_defaults)
 
-		if !build_body and p.location == DialogicEvent.Location.BODY:
+		if in_body and not (build_content if is_content else build_body):
 			continue
 		elif !build_header and p.location != DialogicEvent.Location.BODY:
 			continue
@@ -1974,7 +1980,7 @@ func _on_collapse_toggled(toggled:bool) -> void:
 ## A content body opens or closes with it.
 func restore_collapsed(value: bool) -> void:
 	collapsed = value
-	if body_is_content and not value and not body_was_build:
+	if body_is_content and not value and not _content_built:
 		build_editor(false, true)
 	_sync_chevron()
 	_update_body_visibility()
