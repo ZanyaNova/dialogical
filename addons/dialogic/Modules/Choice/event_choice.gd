@@ -11,8 +11,11 @@ enum VisitedActions {DEFAULT=0, SHOW=1, DIM=2, HIDE=3}
 
 
 ### Settings
-## The text that is displayed on the choice button.
-@export var text := ""
+## The text that is displayed on the choice button. One line: the timeline stores a choice on one,
+## so line breaks become spaces.
+@export var text := "":
+	set(value):
+		text = value.replace("\n", " ")
 ## If not empty this condition will determine if this choice is active.
 @export var condition := ""
 ## Determines what happens if  [condition] is false. Default will use the action set in the settings.
@@ -350,7 +353,9 @@ func build_event_editor() -> void:
 				"read_only": true,
 				"tooltip": "A cue the game runs when these choices appear (e.g. a camera); leaving a hovered choice returns to it."},
 				"!group_cue.is_empty()")
-	add_header_edit("text", ValueType.SINGLELINE_TEXT, {'autofocus':true, 'dialogue':true})
+	# A line, as a text event's: in the header while it fits there, wrapping in the body beyond.
+	add_body_edit("text", ValueType.MULTILINE_TEXT, {'autofocus':true, 'inline_when_fits':true, 'dialogue':true,
+			'no_line_breaks':true})
 	add_body_edit("", ValueType.LABEL, {"text":"Condition:"})
 	add_body_edit("_has_condition", ValueType.BOOL_BUTTON, {"editor_icon":["Add", "EditorIcons"], "tooltip":"Add Condition"}, "not _has_condition")
 	add_body_edit("condition", ValueType.CONDITION, {"indicator": "?"}, "_has_condition")

@@ -32,6 +32,8 @@ var end_node: DialogicBranchEndBlock:
 
 ## FLAGS
 var body_was_build := false
+# Whether the body's content fields are built; body_was_build covers the properties too.
+var _content_built := false
 ## Whether any body field shows, content or property; the hierarchy line runs down a shown body.
 var has_any_enabled_body_content := false
 # Whether a content body field shows (see DialogicTimelineRowModel.EventFields.shows_content()),
@@ -111,6 +113,8 @@ var _group_autofocus_field: DialogicVisualEditorField = null
 # handed down from the branch above (see take_handoff_focus()), and whether it shows inline.
 var _handoff_property := ""
 var _handoff_inline := false
+# Whether the line takes no line breaks (display_info "no_line_breaks", a choice's): Enter moves on.
+var _line_no_breaks := false
 
 ## GROUPING (events with wants_to_group, e.g. Choices). Read from the block's row, which the
 ## visual editor lays out; only a block without one (a sticky copy) sets the starter.
@@ -597,6 +601,15 @@ func _update_collapse_button() -> void:
 	%CollapseButton.disabled = not active
 	%CollapseButton.mouse_filter = MOUSE_FILTER_STOP if active else MOUSE_FILTER_IGNORE
 	%CollapseButton.modulate.a = 1.0 if active else 0.0
+	if not active and collapsed and row:
+		_expand_with_nothing_to_collapse.call_deferred()
+
+
+# A collapsed block whose chevron hides (its line now inline or one row) would keep its line as a
+# preview with no way to open it, so it expands. Deferred: it lays out, which this update is part of.
+func _expand_with_nothing_to_collapse() -> void:
+	if collapsed and row and not can_collapse():
+		set_collapsed(false)
 
 
 ## Ends the row with the chevron: it takes the free room unless a field already does, since
@@ -688,10 +701,14 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 	var editor_info: Array = resource.get_event_editor_info()
 	if _info_signature.is_empty():
 		_info_signature = _get_info_signature(editor_info)
-	# Content shows from the start, so a block with content builds its body with its header; a
-	# restored collapse hides it again.
-	if build_header and mirror_of == null and body_is_content:
-		build_body = true
+	# Content shows from the start, so a block with content builds it with its header; a restored
+	# collapse hides it again. The properties wait for their panel: a choice's cost more to build than
+	# the rest of its block, and most are never opened.
+	var build_content := build_body or build_header and mirror_of == null and body_is_content
+	if build_content and _content_built:
+		build_content = false
+	if build_content:
+		_content_built = true
 	if build_body and body_was_build:
 		build_body = false
 	if build_body:
@@ -724,7 +741,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		if in_body and not is_content and not shortcode_defaults.is_empty():
 			_add_indicator(p, shortcode_defaults)
 
-		if !build_body and p.location == DialogicEvent.Location.BODY:
+		if in_body and not (build_content if is_content else build_body):
 			continue
 		elif !build_header and p.location != DialogicEvent.Location.BODY:
 			continue
@@ -828,6 +845,8 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 				_inline_slot.item_rect_changed.connect(_layout_body_text)
 			editor_node.text_changed.connect(_layout_body_text)
 			editor_node.minimum_size_changed.connect(_layout_body_text)
+			if _line_no_breaks:
+				(editor_node as Node as DialogicVisualEditorFieldTextMultiline).line_submitted.connect(_submit_line)
 
 		# Some things need to be called AFTER the field is added to the tree
 		if editor_node is DialogicVisualEditorField:
@@ -1027,6 +1046,10 @@ func _on_enter_hand_off() -> void:
 
 func _on_enter_focuses(property_name: String) -> void:
 	if not str(resource.get(property_name)).is_empty():
+		return
+	# The line shows in whichever editor fits it; the body one may be hidden.
+	if property_name == _inline_property:
+		_focus_text(0)
 		return
 	var field := get_field_node(property_name) as DialogicVisualEditorField
 	if field and field.is_visible_in_tree():
@@ -1355,6 +1378,7 @@ const INLINE_PREVIEW_OPACITY := 0.5
 
 func _create_inline_text(p: Dictionary) -> void:
 	_inline_property = p.name
+	_line_no_breaks = p.display_info.get('no_line_breaks', false)
 	# A plain Control, laid out by _layout_inline(), so the edit's width never sets the slot's.
 	_inline_slot = Control.new()
 	_inline_slot.mouse_filter = MOUSE_FILTER_IGNORE
@@ -1496,6 +1520,11 @@ func _layout_body_text() -> void:
 	var shown := field.text if not field.text.is_empty() else field.placeholder_text
 	var width := style.get_body_width(shown, minf(room, _get_line_max_width()))
 	field.size.x = width
+	if row:
+		var one_row := style.get_body_rows(shown, width) <= 1
+		if row.line_one_row != one_row:
+			row.line_one_row = one_row
+			_update_collapse_button()
 	# Hugging, it ends where the header slot does, before the chevron, as a line in the header
 	# does; so it meets the speaker with no gap and never covers the chevron.
 	var right := _body_text_holder.size.x
@@ -1796,11 +1825,21 @@ func _on_chip_body_focus_exited() -> void:
 	_update_inline_text()
 
 
-## Enter in the header starts a new line, which only the body editor holds.
+## Enter in the header starts a new line, which only the body editor holds; on a line that takes no
+## line breaks it moves on instead.
 func _on_inline_text_submitted() -> void:
+	if _line_no_breaks:
+		_submit_line()
+		return
 	var caret := _inline_edit.caret_column
 	set_property(_inline_property, _get_inline_value().insert(caret, "\n"))
 	_focus_text.call_deferred(caret + 1)
+
+## Enter on a line that takes no line breaks: a branch opener hands focus into its branch, as Enter
+## in its one-line field does.
+func _submit_line() -> void:
+	if resource.can_contain_events and _handoff_property == _inline_property:
+		_on_enter_hand_off()
 
 #endregion
 
@@ -1941,7 +1980,7 @@ func _on_collapse_toggled(toggled:bool) -> void:
 ## A content body opens or closes with it.
 func restore_collapsed(value: bool) -> void:
 	collapsed = value
-	if body_is_content and not value and not body_was_build:
+	if body_is_content and not value and not _content_built:
 		build_editor(false, true)
 	_sync_chevron()
 	_update_body_visibility()

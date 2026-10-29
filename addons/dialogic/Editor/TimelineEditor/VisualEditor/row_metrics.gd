@@ -107,6 +107,15 @@ class TextStyle:
 
 	## Height the body editor fits text in at width, wrapped as TextEdit wraps it.
 	func get_body_height(text: String, width: float) -> float:
+		var wrapped := _wrap(text, width)
+		return wrapped.x * maxf(wrapped.y + line_spacing, 1.0) + style_height
+
+	## Rows the body editor wraps text to at width.
+	func get_body_rows(text: String, width: float) -> int:
+		return int(_wrap(text, width).x)
+
+	# text wrapped as TextEdit wraps it at width: its row count and tallest row.
+	func _wrap(text: String, width: float) -> Vector2:
 		var rows := 0
 		if _paragraph == null:
 			_paragraph = TextParagraph.new()
@@ -116,11 +125,10 @@ class TextStyle:
 			_paragraph.break_flags = BREAK_FLAGS
 			_paragraph.width = maxf(width - wrap_inset, 1.0)
 			_paragraph.add_string(line, font, font_size)
-			var count := maxi(_paragraph.get_line_count(), 1)
-			rows += count
+			rows += maxi(_paragraph.get_line_count(), 1)
 			for i in _paragraph.get_line_count():
 				line_height = maxf(line_height, _paragraph.get_line_size(i).y)
-		return rows * maxf(line_height + line_spacing, 1.0) + style_height
+		return Vector2(rows, line_height)
 
 
 ## What a built block shows of its row's layout; see DialogicEventBlock.sample_metrics().
@@ -845,6 +853,8 @@ func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, geometry:
 		room = get_hug_room(room, header_room, type.body_style.get_min_rise_room())
 	var field_width := type.body_style.get_body_width(text, minf(room, max_width))
 	var field_height := type.body_style.get_body_height(text, field_width)
+	if row.entry == null:
+		row.line_one_row = type.body_style.get_body_rows(text, field_width) <= 1
 	var rises := decide_rise(hug, minf(room, header_room), type.body_style.get_min_rise_room(), field_height,
 			geometry.header_height)
 	return Vector2(field_width, get_body_extent(field_height, geometry.rise if rises else 0.0))
