@@ -759,6 +759,8 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			editor_node.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 			editor_node.set('custom_colors/font_color', Color("#7b7b7b"))
 			editor_node.add_theme_color_override('font_color', resource.event_color.lerp(get_theme_color("font_color", "Editor"), 0.8))
+			if p.display_info.get('issue', false):
+				editor_node.add_theme_color_override('font_color', get_theme_color("error_color", "Editor"))
 
 		elif p.field_type == resource.ValueType.BUTTON:
 			editor_node = Button.new()
@@ -770,7 +772,10 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 				editor_node.icon = p.display_info.icon
 			editor_node.flat = true
 			editor_node.custom_minimum_size.x = 30 * DialogicUtil.get_editor_scale()
-			editor_node.pressed.connect(p.display_info.callable)
+			if p.display_info.get('go_to_jump', false):
+				editor_node.pressed.connect(_on_go_to_jump_pressed)
+			else:
+				editor_node.pressed.connect(p.display_info.callable)
 			field_list[-1]['callable'] = p.display_info.callable
 
 		## CUSTOM
@@ -834,6 +839,8 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			_body_text_holder.add_child(editor_node)
 			placed = _body_text_holder
 		location.add_child(placed)
+		if p.get('display_info', {}).get('jump_target', false) and mirror_of == null:
+			_add_target_button(location, placed.get_index() + 1)
 		var is_dialogue: bool = p.get('display_info', {}).get('dialogue', false)
 		_style_field(editor_node, is_dialogue, p.get('display_info', {}).get('character', false))
 		if is_dialogue and p.location == 0:
@@ -878,6 +885,11 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 				else:
 					_autofocus_field = editor_node
 				_apply_autofocus.call_deferred()
+
+			# display_info "jump_target": a field naming a jump target renames it, jumps included,
+			# when its edit is committed rather than at every keystroke.
+			if p.display_info.get('jump_target', false) and editor_node is LineEdit and mirror_of == null:
+				_watch_jump_target_name(editor_node as LineEdit, p.name)
 
 			# display_info "enter_focuses" names a property whose field Enter moves on to while
 			# that property is empty, e.g. from a group's name to its first choice's text.
@@ -1037,6 +1049,70 @@ func take_handoff_focus() -> void:
 	var field := get_field_node(_handoff_property) as DialogicVisualEditorField
 	if field:
 		field.take_autofocus()
+
+
+# The name a jump target field held when it took focus, by property.
+var _jump_names_before := {}
+# Beside a jump target's name: returns to the jump last arrived from, and lists them all on hover.
+var _target_button: Button = null
+
+const TARGET_ICON_PATH := "res://addons/dialogic/Editor/Images/Pieces/jump_target.svg"
+
+
+func _on_go_to_jump_pressed() -> void:
+	if row and visual_editor:
+		visual_editor.go_to_jump_target(row)
+
+
+# Its slot stays while no jump aims here, unseen and inert, so the row's layout doesn't change with it.
+func _add_target_button(location: Control, at: int) -> void:
+	_target_button = Button.new()
+	_target_button.flat = true
+	_target_button.icon = load(TARGET_ICON_PATH)
+	_target_button.tooltip_text = "Back to the jump you came from. Hover to list every jump aiming here."
+	_target_button.pressed.connect(_on_target_button_pressed)
+	_target_button.mouse_entered.connect(_on_target_button_hovered)
+	location.add_child(_target_button)
+	location.move_child(_target_button, at)
+	update_jump_target_button()
+
+
+## Shows the target button while a jump aims at this block's target.
+func update_jump_target_button() -> void:
+	if _target_button == null:
+		return
+	var targeted: bool = row != null and visual_editor != null \
+			and visual_editor.jump_links.has_sources(visual_editor.jump_links.get_target_name(row))
+	_target_button.modulate.a = 1.0 if targeted else 0.0
+	_target_button.mouse_filter = MOUSE_FILTER_STOP if targeted else MOUSE_FILTER_IGNORE
+	_target_button.focus_mode = FOCUS_NONE
+
+
+func _on_target_button_pressed() -> void:
+	if row and visual_editor:
+		visual_editor.return_to_jump_source(row)
+
+
+func _on_target_button_hovered() -> void:
+	if row and visual_editor:
+		visual_editor.show_jump_sources(row, _target_button)
+
+
+func _watch_jump_target_name(edit: LineEdit, property: String) -> void:
+	edit.focus_entered.connect(func() -> void: _jump_names_before[property] = str(resource.get(property)))
+	edit.text_submitted.connect(_commit_jump_target_name.bind(property).unbind(1))
+	edit.focus_exited.connect(_commit_jump_target_name.bind(property))
+
+
+func _commit_jump_target_name(property: String) -> void:
+	if not _jump_names_before.has(property):
+		return
+	var old_name: String = _jump_names_before[property]
+	# Enter keeps focus, so the field is watched from here as if focus had just come in.
+	_jump_names_before[property] = str(resource.get(property))
+	if row and visual_editor and str(resource.get(property)) != old_name:
+		visual_editor.commit_jump_target_name(row, property, old_name)
+		_jump_names_before[property] = str(resource.get(property))
 
 
 func _on_enter_hand_off() -> void:
@@ -1945,9 +2021,11 @@ func _rebind_field(field: Dictionary, p: Dictionary) -> void:
 		(node as Label).text = p.display_info.text
 	elif p.field_type == DialogicEvent.ValueType.BUTTON:
 		var button := node as Button
-		button.pressed.disconnect(field.callable)
-		field.callable = p.display_info.callable
-		button.pressed.connect(field.callable)
+		# A go-to-jump button calls this block, whichever event it shows.
+		if not p.display_info.get('go_to_jump', false):
+			button.pressed.disconnect(field.callable)
+			field.callable = p.display_info.callable
+			button.pressed.connect(field.callable)
 		button.text = p.display_info.text
 		button.tooltip_text = p.display_info.get('tooltip', '')
 	if not node is DialogicVisualEditorField:

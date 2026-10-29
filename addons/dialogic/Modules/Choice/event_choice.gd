@@ -168,6 +168,11 @@ func _get_group_summary() -> String:
 
 ## Whether the choice at index in events starts its run, the question's first choice: the event
 ## before it is not the end of another choice. events include end branches, as a timeline's do.
+## A named question is a jump target: jumping to its name asks it again.
+func _get_jump_target_name(events: Array, index: int) -> String:
+	return group_name if starts_group(events, index) else ""
+
+
 ## The run's first choice holds group_name and group_cue.
 static func starts_group(events: Array, index: int) -> bool:
 	if index <= 0 or not events[index - 1] is DialogicEndBranchEvent:
@@ -343,7 +348,8 @@ func build_event_editor() -> void:
 			"placeholder": "Choices",
 			"autofocus": true,
 			"enter_focuses": "text",
-			"tooltip": "A name for this group of choices, as a note; nothing reads it in game."})
+			"jump_target": true,
+			"tooltip": "A name for this group of choices. Jumps can target it to ask the question again."})
 	# The cue fields only mean something to a game that registers chip providers; others never see them.
 	var has_cues := DialogicChipRegistry.has_providers()
 	if has_cues:

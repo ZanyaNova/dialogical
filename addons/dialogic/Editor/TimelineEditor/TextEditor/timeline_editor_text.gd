@@ -7,6 +7,8 @@ extends CodeEdit
 @onready var code_completion_helper: Node = find_parent('EditorsManager').get_node('CodeCompletionHelper')
 
 var label_regex := RegEx.create_from_string('label +(?<name>[^\n]+)')
+## A choice group's name, which jumps can target as they target labels.
+var group_name_regex := RegEx.create_from_string('group_name="(?<name>[^"]+)"')
 var channel_regex := RegEx.create_from_string(r'audio +(?<channel>[\w-]{2,}|[\w]+)')
 
 ## Shows provider-claimed shortcodes as chips; every read of the text goes through it.
@@ -342,6 +344,8 @@ func update_content_list() -> void:
 	var raw := chips.get_raw_text()
 	var labels: PackedStringArray = []
 	for i in label_regex.search_all(raw):
+		labels.append(i.get_string('name'))
+	for i in group_name_regex.search_all(raw):
 		labels.append(i.get_string('name'))
 	timeline_editor.update_label_cache(labels)
 

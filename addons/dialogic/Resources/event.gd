@@ -517,6 +517,19 @@ func _get_editor_shortcut() -> InputEventKey:
 func _take_editor_shortcut() -> bool:
 	return false
 
+
+## To be overridden by events a jump can target (a label, a named choice group): the name a jump
+## uses for it, or "" for none. events are the timeline's, end branches included; index is this
+## event's.
+func _get_jump_target_name(_events: Array, _index: int) -> String:
+	return ""
+
+
+## Called in the editor after the jump target name this event is changed from old_name to new_name,
+## by an edit or its undo, once the jumps aimed at it follow. For state named after it.
+func _on_jump_target_renamed(_old_name: String, _new_name: String) -> void:
+	pass
+
 #endregion
 
 
@@ -600,14 +613,16 @@ func add_header_edit(variable:String, editor_type := ValueType.LABEL, extra_info
 		})
 
 
-func add_header_button(text:String, callable:Callable, tooltip:String, icon: Variant = null, condition:= "") -> void:
+func add_header_button(text:String, callable:Callable, tooltip:String, icon: Variant = null, condition:= "", extra_info := {}) -> void:
+	var display_info := {'text':text, 'tooltip':tooltip, 'callable':callable, 'icon':icon}
+	display_info.merge(extra_info)
 	editor_list.append({
 		"name"			: "Button",
 		"type" 			: TYPE_STRING,
 		"location" 		: Location.HEADER,
 		"usage" 		: PROPERTY_USAGE_DEFAULT,
 		"field_type" : ValueType.BUTTON,
-		"display_info" 	: {'text':text, 'tooltip':tooltip, 'callable':callable, 'icon':icon},
+		"display_info" 	: display_info,
 		"condition" 	: condition,
 	})
 

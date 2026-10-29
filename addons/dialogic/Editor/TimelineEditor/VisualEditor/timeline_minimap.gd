@@ -50,12 +50,52 @@ const LABEL_STRIP_PADDING := 5.0
 ## its line fits the strip's width. Names draw white at LABEL_NAME_ALPHA.
 const LABEL_NAME_FONT_SIZE := 13
 const LABEL_NAME_ALPHA := 0.8
+## The jump links line in label_strip: its x as a fraction of the strip's width, and its thickness,
+## in unscaled pixels. Its notches run from it to the strip's edge beside the map.
+const LINK_LINE_X := 0.3
+const LINK_LINE_WIDTH := 1.0
+## Radius of the dot that ends the target's notch, in unscaled pixels.
+const LINK_TARGET_DOT := 1.5
+## The span line, in unscaled pixels from the strip's edge beside the map, and its thickness.
+const SPAN_LINE_INSET := 2.0
+const SPAN_LINE_WIDTH := 2.0
+## Opacity of the span line.
+const SPAN_LINE_ALPHA := 0.7
+## Thickness of the outline round the jump target's bar on the map, in unscaled pixels.
+const TARGET_OUTLINE_WIDTH := 1.0
+## The issue dot on a bar's top right corner, in unscaled pixels, and its color. Its white outline
+## keeps it apart from red bars.
+const ISSUE_DOT_RADIUS := 2.5
+const ISSUE_DOT_OUTLINE := 1.0
+const ISSUE_DOT_COLOR := Color(0.9, 0.2, 0.2)
+
+
+## What the map and label_strip draw for the selected row, in map pixels: its jump links (the
+## target's notch first) and the span of what it contains.
+class Highlight:
+	var link_ys := PackedFloat32Array()
+	var link_color := Color.WHITE
+	## The target's bar, outlined on the map; zero size for none.
+	var target_rect := Rect2()
+	## The span line's top and bottom; NAN for none.
+	var span := Vector2(NAN, NAN)
+	var span_color := Color.WHITE
+
+	func matches(other: Highlight) -> bool:
+		return other != null and other.link_ys == link_ys and other.link_color == link_color \
+				and other.target_rect == target_rect and other.span_color == span_color \
+				and (other.span == span or is_nan(span.x) and is_nan(other.span.x))
+
+	func is_empty() -> bool:
+		return link_ys.is_empty() and is_nan(span.x)
 
 
 ## One row's bar, in map space before the map's own scroll offset.
 class Bar:
 	var rect: Rect2
 	var color: Color
+	## Whether its row shows an issue: a dot marks its corner.
+	var has_issue := false
 
 	func _init(bar_rect: Rect2, bar_color: Color) -> void:
 		rect = bar_rect
@@ -89,6 +129,8 @@ class LabelStrip extends Control:
 
 	## The timeline's scroll bar, set by the map.
 	var scroll_bar: VScrollBar
+	## The selected row's links and span, set by the map.
+	var highlight: Highlight = null
 	var _icons: Array[Icon] = []
 
 	## Lays out the icons of marks, top to bottom, colored as the map's bars.
@@ -163,6 +205,7 @@ class LabelStrip extends Control:
 
 	func _draw() -> void:
 		draw_rect(Rect2(Vector2.ZERO, size), get_theme_color("base_color", "Editor"))
+		_draw_highlight()
 		for icon in _icons:
 			var event := icon.row.event
 			draw_texture_rect(DialogicUtil.get_event_icon(event), icon.rect, false,
@@ -176,6 +219,33 @@ class LabelStrip extends Control:
 				draw_set_transform(origin, PI / 2.0)
 				icon.name_line.draw(get_canvas_item(), Vector2.ZERO, name_color)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
+
+	# One line joins the jumps and their target, notched out to the map at each; the span line hugs
+	# the strip's edge beside the map. Both are kept on the strip at its ends.
+	func _draw_highlight() -> void:
+		if highlight == null:
+			return
+		var _scale := DialogicUtil.get_editor_scale()
+		if not highlight.link_ys.is_empty():
+			var width := maxf(LINK_LINE_WIDTH * _scale, 1.0)
+			var x := roundf(size.x * LINK_LINE_X)
+			var top := clampf(Array(highlight.link_ys).min(), 0.0, size.y)
+			var bottom := clampf(Array(highlight.link_ys).max(), 0.0, size.y)
+			draw_line(Vector2(x, top), Vector2(x, bottom), highlight.link_color, width)
+			for y in highlight.link_ys:
+				if y >= 0.0 and y <= size.y:
+					draw_line(Vector2(x, y), Vector2(size.x, y), highlight.link_color, width)
+			var target_y := highlight.link_ys[0]
+			if target_y >= 0.0 and target_y <= size.y:
+				draw_circle(Vector2(size.x - LINK_TARGET_DOT * _scale, target_y), LINK_TARGET_DOT * _scale,
+						highlight.link_color)
+		if not is_nan(highlight.span.x):
+			var x := size.x - SPAN_LINE_INSET * _scale
+			var top := clampf(highlight.span.x, 0.0, size.y)
+			var bottom := clampf(highlight.span.y, 0.0, size.y)
+			if bottom > top:
+				draw_line(Vector2(x, top), Vector2(x, bottom), Color(highlight.span_color, SPAN_LINE_ALPHA),
+						SPAN_LINE_WIDTH * _scale)
 
 	func _gui_input(event: InputEvent) -> void:
 		var button := event as InputEventMouseButton
@@ -199,6 +269,7 @@ class Descriptor:
 	## Bar color before selection.
 	var color := Color.WHITE
 	var selected := false
+	var has_issue := false
 	var is_end_marker := false
 	## The bar's horizontal extent, from the timeline's left edge.
 	var span := Vector2.ZERO
@@ -241,6 +312,12 @@ var _hovered := false
 var _strip_hovered := false
 # The shown label rows in the map's visible range, whose rules _draw() draws; see _refresh().
 var _label_marks: Array[LabelMark] = []
+# The selected row's jump links and span, in rows (see set_highlight()), and as last drawn.
+var _link_target: DialogicTimelineRowModel.Row = null
+var _link_sources: Array[DialogicTimelineRowModel.Row] = []
+var _span_top: DialogicTimelineRowModel.Row = null
+var _span_bottom: DialogicTimelineRowModel.Row = null
+var _highlight: Highlight = null
 var _bar_style := StyleBoxFlat.new()
 # A scroll only moves the box; the bars redraw only when the map offset moves with it.
 var _viewport_box := ColorRect.new()
@@ -279,6 +356,39 @@ func setup(timeline_area: DialogicTimelineArea, timeline: Control, rows: Dialogi
 	_update_label_strip()
 
 
+## Shows the jumps in sources joined to target, outlining target's bar, and a span line from
+## span_top's top to span_bottom's bottom; null and empty for none. The visual editor sets it as the
+## selection changes.
+func set_highlight(target: DialogicTimelineRowModel.Row, sources: Array[DialogicTimelineRowModel.Row],
+		span_top: DialogicTimelineRowModel.Row, span_bottom: DialogicTimelineRowModel.Row) -> void:
+	_link_target = target
+	_link_sources = sources
+	_span_top = span_top
+	_span_bottom = span_bottom
+	refresh()
+
+
+# The highlight's geometry at the map's scale and scroll; rows read through the model's offsets, so
+# it costs the links' count, not the timeline's.
+func _get_highlight(map_scale: float, map_offset: float) -> Highlight:
+	var highlight := Highlight.new()
+	if _link_target and _rows.get_row(_link_target.event) == _link_target:
+		var top := _rows.get_offset(_link_target) * map_scale - map_offset
+		var height := maxf(_link_target.get_height() * map_scale, MIN_BAR_HEIGHT)
+		highlight.target_rect = Rect2(0.0, top, size.x, height)
+		highlight.link_color = _link_target.event.event_color
+		highlight.link_ys.append(top + height / 2.0)
+		for source in _link_sources:
+			if _rows.get_row(source.event) == source:
+				highlight.link_ys.append((_rows.get_offset(source) + source.get_height() / 2.0) * map_scale - map_offset)
+	if _span_top and _span_bottom and _rows.get_row(_span_top.event) == _span_top \
+			and _rows.get_row(_span_bottom.event) == _span_bottom:
+		highlight.span = Vector2(_rows.get_offset(_span_top) * map_scale - map_offset,
+				(_rows.get_offset(_span_bottom) + _span_bottom.get_height()) * map_scale - map_offset)
+		highlight.span_color = _span_top.event.event_color
+	return highlight
+
+
 ## The bars of the shown rows from first to last - 1.
 func get_bars(first: int, last: int) -> Array[Bar]:
 	var shown: Array[Descriptor] = []
@@ -286,7 +396,7 @@ func get_bars(first: int, last: int) -> Array[Bar]:
 	for i in range(first, last):
 		if rows[i].is_shown():
 			var next: DialogicTimelineRowModel.Row = rows[i + 1] if i + 1 < rows.size() else null
-			shown.append(describe(rows[i], next, _rows.get_offset(rows[i]), _rows.group_bar_height))
+			shown.append(describe(rows[i], next, _rows.get_offset(rows[i]), _rows.group_bar_height, _rows.issue_epoch))
 	return stitch_bars(shown, size.x, _timeline.size.x, get_map_scale())
 
 
@@ -305,8 +415,9 @@ func is_scrolling(margin := 0.0) -> bool:
 ## A shown row's bar at y; next is the row after it, or null. group_bar_height is the learned
 ## group bar's height, -1 until known.
 static func describe(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, y: float,
-		group_bar_height := -1.0) -> Descriptor:
+		group_bar_height := -1.0, issue_epoch := -1) -> Descriptor:
 	var descriptor := Descriptor.new()
+	descriptor.has_issue = issue_epoch >= 0 and row.has_issue(issue_epoch)
 	descriptor.y = y
 	descriptor.height = row.get_height()
 	descriptor.indent = row.depth
@@ -382,6 +493,7 @@ static func stitch_bars(rows: Array[Descriptor], map_width: float, timeline_widt
 		if bar_height >= MIN_BAR_HEIGHT * _scale:
 			var width := maxf((row.span.y - row.span.x) * to_map, MIN_BAR_WIDTH * _scale)
 			bars.append(Bar.new(Rect2(padding + row.span.x * to_map, bar_y, width, bar_height), color))
+			bars[-1].has_issue = row.has_issue
 		# Rows hidden under a collapsed branch or folded group are marked by a line along the bar's
 		# bottom from its indent to the map's edge. A collapsed body hides no rows, so no line; nor
 		# does a branch whose rows a filter shows anyway.
@@ -429,7 +541,7 @@ static func bars_match(a: Array[Bar], b: Array[Bar]) -> bool:
 		var to := b[i].rect
 		var moved := maxf(maxf(absf(from.position.x - to.position.x), absf(from.position.y - to.position.y)),
 				maxf(absf(from.size.x - to.size.x), absf(from.size.y - to.size.y)))
-		if moved >= 1.0 or a[i].color != b[i].color:
+		if moved >= 1.0 or a[i].color != b[i].color or a[i].has_issue != b[i].has_issue:
 			return false
 	return true
 
@@ -479,7 +591,16 @@ func _refresh() -> void:
 		for bar in bars:
 			bar.rect.position.y -= map_offset
 		marks = get_label_marks(first, last)
+	var highlight := _get_highlight(map_scale, map_offset)
+	var highlight_changed := not highlight.matches(_highlight)
+	if highlight_changed:
+		_highlight = highlight
+		label_strip.highlight = highlight
+		label_strip.queue_redraw()
 	if bars_match(bars, _drawn_bars) and marks_match(marks, _label_marks):
+		if highlight_changed:
+			queue_redraw()
+			_update_label_strip()
 		return
 	_drawn_bars = bars
 	_label_marks = marks
@@ -525,6 +646,17 @@ func _draw() -> void:
 	var rule_color := Color(1, 1, 1, LABEL_RULE_ALPHA)
 	for mark in _label_marks:
 		draw_rect(Rect2(0.0, clampf(mark.y - thick / 2.0, 0.0, size.y - thick), size.x, thick), rule_color)
+	# Last, so no bar covers a dot; it pokes out past its bar's corner.
+	var radius := ISSUE_DOT_RADIUS * DialogicUtil.get_editor_scale()
+	var outline := ISSUE_DOT_OUTLINE * DialogicUtil.get_editor_scale()
+	for bar in _drawn_bars:
+		if bar.has_issue:
+			var at := Vector2(minf(bar.rect.end.x, size.x - radius - outline), bar.rect.position.y)
+			draw_circle(at, radius + outline, Color.WHITE)
+			draw_circle(at, radius, ISSUE_DOT_COLOR)
+	if _highlight and _highlight.target_rect.size.y > 0.0:
+		draw_rect(_highlight.target_rect, _highlight.link_color, false,
+				maxf(TARGET_OUTLINE_WIDTH * DialogicUtil.get_editor_scale(), 1.0))
 
 
 func _notification(what: int) -> void:
@@ -649,7 +781,7 @@ func _set_strip_hovered(hovered: bool) -> void:
 # none. Unpinned, a strip with no labels in the map's range stays hidden, off the rows under it.
 func _update_label_strip() -> void:
 	label_strip.visible = visible and (labels_pinned
-			or (_hovered or _strip_hovered) and not _label_marks.is_empty())
+			or (_hovered or _strip_hovered) and (not _label_marks.is_empty() or _highlight and not _highlight.is_empty()))
 
 
 func _place_label_icons() -> void:

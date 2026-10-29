@@ -121,6 +121,27 @@ func build_event_editor() -> void:
 		'empty_text':'the beginning',
 		'suggestions_func':get_label_suggestions,
 		'editor_icon':["ArrowRight", "EditorIcons"]})
+	add_header_edit("", ValueType.LABEL, {"text": "No target", "issue": true}, 'get_target_issue() == "label"')
+	add_header_edit("", ValueType.LABEL, {"text": "Target not valid", "issue": true}, 'get_target_issue() == "timeline"')
+	# The editor follows it (display_info "go_to_jump"): its target's timeline opens if need be.
+	add_header_button("", Callable(), "Go to the target, opening its timeline if it is another.",
+			["ArrowRight", "EditorIcons"], "", {"go_to_jump": true})
+
+
+## Why the editor can't find this jump's target: "timeline" when its timeline doesn't exist, "label"
+## when nothing there has its name, "" when found. A variable target, or a timeline whose targets
+## the editor hasn't listed yet, is no issue.
+func get_target_issue() -> String:
+	if label_name.begins_with("{"):
+		return ""
+	if not timeline_identifier.is_empty() and not DialogicResourceUtil.get_timeline_directory().has(timeline_identifier):
+		return "timeline"
+	if label_name.is_empty():
+		return ""
+	var cache := DialogicResourceUtil.get_label_cache()
+	if not cache.has(timeline_identifier):
+		return ""
+	return "" if label_name in cache[timeline_identifier] else "label"
 
 
 func get_timeline_suggestions(_filter:String= "") -> Dictionary:
@@ -139,7 +160,7 @@ func get_label_suggestions(_filter:String="") -> Dictionary:
 		for label in DialogicResourceUtil.get_label_cache()[timeline_identifier]:
 			suggestions[label] = {'value': label, 'tooltip':label, 'editor_icon': ["ArrowRight", "EditorIcons"]}
 	if len(suggestions) == 1:
-		suggestions["No label events found."] = {'value': "NOTHING", 'tooltip':"By adding label events to this timeline you can jump directly to them.", "disabled":true,}
+		suggestions["No labels or named choice groups found."] = {'value': "NOTHING", 'tooltip':"Add a label, or name a choice group, to jump directly to it.", "disabled":true,}
 	if _filter.begins_with("{"):
 		for var_path in DialogicUtil.list_variables(DialogicUtil.get_default_variables()):
 			suggestions["{"+var_path+"}"] = {'value':"{"+var_path+"}", 'icon':load("res://addons/dialogic/Editor/Images/Pieces/variable.svg")}

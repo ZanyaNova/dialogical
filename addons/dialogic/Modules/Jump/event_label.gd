@@ -94,12 +94,16 @@ func _get_property_original_translation(property_name:String) -> String:
 #endregion
 
 
+func _get_jump_target_name(_events: Array, _index: int) -> String:
+	return name
+
+
 #region EDITOR REPRESENTATION
 ################################################################################
 
 func build_event_editor() -> void:
 	# A heading: the icon names the event.
-	add_header_edit('name', ValueType.SINGLELINE_TEXT, {'autofocus':true, 'font_scale':1.5})
+	add_header_edit('name', ValueType.SINGLELINE_TEXT, {'autofocus':true, 'font_scale':1.5, 'jump_target':true})
 	add_body_edit('display_name', ValueType.SINGLELINE_TEXT, {'left_text':'Display Name:'})
 
 #endregion

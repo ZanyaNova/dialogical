@@ -160,6 +160,7 @@ var drag_press_position := Vector2.ZERO
 ################################################################################
 
 func something_changed() -> void:
+	_row_model.forget_issues()
 	timeline_editor.current_resource_state = DialogicEditor.ResourceStates.UNSAVED
 
 func save_timeline() -> void:
@@ -243,6 +244,8 @@ func load_timeline(resource:DialogicTimeline) -> void:
 	_update_window()
 	%TimelineArea.anchor_row(null)
 	update_content_list()
+	jump_links.index_other_timelines()
+	_update_jump_target_buttons()
 	_building_timeline = false
 	_queue_settle()
 	# A frame for the first blocks to lay out; a caller awaits timeline_loaded after this returns.
@@ -314,6 +317,7 @@ func _drop_pools() -> void:
 func _ready() -> void:
 	# _settle_rows() runs only when queued.
 	set_process(false)
+	add_child(_jump_sources_popup)
 	if get_parent() is SubViewport or owner.get_parent() is SubViewport:
 		return
 
@@ -516,6 +520,66 @@ func _on_event_color_settled() -> void:
 #region CONTENT LIST
 ################################################################################
 
+## Which jumps reach which targets; see DialogicJumpLinks.
+var jump_links := DialogicJumpLinks.new()
+var _jump_sources_popup := DialogicJumpSourcesPopup.new()
+
+
+## The rows' events in order, end branches included, as a timeline's events list them.
+func _get_row_events() -> Array:
+	var events: Array = []
+	for row in _row_model.rows:
+		events.append(row.event)
+	return events
+
+
+## Called by a block when the jump target name in property (display_info "jump_target") is committed:
+## a name another target uses takes a number, and the rename, jumps included, becomes one undoable
+## step whose undo renames everything back.
+func commit_jump_target_name(row: DialogicTimelineRowModel.Row, property: String, old_name: String) -> void:
+	var new_name: String = str(row.event.get(property))
+	var events := _get_row_events()
+	var taken := {}
+	for other in _row_model.rows:
+		if other != row:
+			taken[other.event._get_jump_target_name(events, other.index)] = true
+	var unique := DialogicJumpTargetRename.get_unique_name(new_name, taken)
+	if unique == old_name:
+		if unique != new_name:
+			_set_row_property(row.index, property, unique)
+		return
+	TimelineUndoRedo.create_action("[D] Rename jump target")
+	TimelineUndoRedo.add_do_method(_rename_jump_target.bind(row.index, property, old_name, unique))
+	TimelineUndoRedo.add_undo_method(_rename_jump_target.bind(row.index, property, unique, old_name))
+	TimelineUndoRedo.commit_action()
+
+
+# Names the row's target to_name and points the jumps at from_name there: this timeline's through
+# their rows, other timelines' on disk. A name cleared or newly given moves no jumps.
+func _rename_jump_target(index: int, property: String, from_name: String, to_name: String) -> void:
+	var row := _row_model.rows[index]
+	if str(row.event.get(property)) != to_name:
+		_set_row_property(index, property, to_name)
+	if not from_name.is_empty() and not to_name.is_empty():
+		var identifier := _get_timeline_identifier()
+		for jump_row in _row_model.rows:
+			var jump := jump_row.event as DialogicJumpEvent
+			if jump and jump.label_name == from_name and jump.timeline_identifier in ["", identifier]:
+				_set_row_property(jump_row.index, "label_name", to_name)
+		var changed := DialogicJumpTargetRename.rewrite_other_timelines(identifier, from_name, to_name,
+				timeline_editor.current_resource.resource_path)
+		if changed > 0:
+			print("[Dialogic] '%s' -> '%s': updated the jumps in %d other timeline(s)." % [from_name, to_name, changed])
+	row.event._on_jump_target_renamed(from_name, to_name)
+	update_content_list()
+
+
+# The open timeline's identifier, as other timelines' jumps name it.
+func _get_timeline_identifier() -> String:
+	var resource: DialogicTimeline = timeline_editor.current_resource
+	return resource.get_identifier() if resource else ""
+
+
 # The sidebar's content list names its label; the first label of that name is jumped to.
 func _on_content_item_clicked(label:String) -> void:
 	if label == TOP_ITEM:
@@ -569,9 +633,13 @@ func update_content_list() -> void:
 	var labels: PackedStringArray = []
 	var label_rows: Array[DialogicTimelineRowModel.Row] = []
 
+	var events := _get_row_events()
 	for row in _row_model.rows:
+		# Jumps pick from the cache: every target, a label or a named choice group.
+		var target := row.event._get_jump_target_name(events, row.index)
+		if not target.is_empty():
+			labels.append(target)
 		if row.event is DialogicLabelEvent:
-			labels.append(row.event.name)
 			label_rows.append(row)
 		if row.event is DialogicAudioEvent and not row.event.channel_name in channels:
 			channels.append(row.event.channel_name)
@@ -579,6 +647,160 @@ func update_content_list() -> void:
 	timeline_editor.update_label_cache(labels)
 	timeline_editor.update_audio_channel_cache(channels)
 	_list_palette_labels(label_rows)
+	_index_jumps(events)
+	# A jump's issue hangs on the targets just listed.
+	_row_model.forget_issues()
+	%TimelineArea.minimap.refresh()
+
+
+# Indexes the jumps among the rows and shows the built blocks' target buttons to match.
+func _index_jumps(events: Array) -> void:
+	jump_links.identifier = _get_timeline_identifier()
+	jump_links.path = timeline_editor.current_resource.resource_path if timeline_editor.current_resource else ""
+	jump_links.index_rows(_row_model.rows, events)
+	_update_jump_target_buttons()
+	_update_minimap_highlight()
+
+
+# The minimap shows the selected row's jump links (a jump to its target, a target to the jumps aiming
+# at it) and the span of what a selected branch or group contains.
+func _update_minimap_highlight() -> void:
+	var minimap: DialogicTimelineMinimap = %TimelineArea.minimap
+	if minimap == null:
+		return
+	var selected := _row_model.get_selected()
+	var target: DialogicTimelineRowModel.Row = null
+	var sources: Array[DialogicTimelineRowModel.Row] = []
+	var span_top: DialogicTimelineRowModel.Row = null
+	var span_bottom: DialogicTimelineRowModel.Row = null
+	if selected.size() == 1:
+		var row := selected[0]
+		var jump := row.event as DialogicJumpEvent
+		if jump and jump_links.aims_here(jump):
+			target = jump_links.get_target_row(jump.label_name)
+			if target:
+				sources.append(row)
+		elif jump_links.has_sources(jump_links.get_target_name(row)):
+			target = row
+			sources.assign(jump_links.get_local_jumps(jump_links.get_target_name(row)))
+		if row.end:
+			span_top = row
+			span_bottom = row.end
+	elif selected.size() > 1:
+		# A selected group: its members, selected together by its bar.
+		var starter := selected[0].group_starter
+		if starter and selected.size() == starter.group_members.size() and selected.all(func(r): return r.group_starter == starter):
+			var last: DialogicTimelineRowModel.Row = starter.group_members[-1]
+			span_top = starter
+			span_bottom = last.end if last.end else last
+	minimap.set_highlight(target, sources, span_top, span_bottom)
+
+
+func _update_jump_target_buttons() -> void:
+	for row in _row_model.rows:
+		var block := row.entry as DialogicEventBlock
+		if block:
+			block.update_jump_target_button()
+
+
+## Goes to the target the jump in row aims at, opening its timeline if it is another, and remembers
+## the jump so the target's button returns to it.
+func go_to_jump_target(row: DialogicTimelineRowModel.Row) -> void:
+	var jump := row.event as DialogicJumpEvent
+	if jump == null:
+		return
+	if jump.label_name.begins_with("{"):
+		push_warning("[Dialogic] This jump's target is a variable, which the editor can't follow.")
+		return
+	var target_identifier := jump_links.resolve_identifier(jump)
+	var target_path: String = jump_links.path
+	if target_identifier != jump_links.identifier:
+		target_path = DialogicResourceUtil.get_timeline_directory().get(target_identifier, "")
+		if target_path.is_empty():
+			push_warning("[Dialogic] This jump's timeline '%s' doesn't exist." % target_identifier)
+			return
+	if not jump.label_name.is_empty():
+		var source := jump_links.make_local_source(jump.label_name,
+				jump_links.get_ordinal(row, _row_model.rows, target_identifier), describe_jump_row(row))
+		source.target_identifier = target_identifier
+		jump_links.remember_arrival(target_path, jump.label_name, source)
+	if target_path != jump_links.path and not await _open_timeline(target_path):
+		return
+	var target: DialogicTimelineRowModel.Row = null
+	if jump.label_name.is_empty():
+		target = _row_model.rows[0] if not _row_model.rows.is_empty() else null
+	else:
+		target = jump_links.get_target_row(jump.label_name)
+	if target == null:
+		push_warning("[Dialogic] No label or choice group named '%s' to jump to." % jump.label_name)
+		return
+	_go_to_row(target)
+
+
+## Goes back to the jump the writer last arrived at row's target from, else the first aiming there.
+func return_to_jump_source(row: DialogicTimelineRowModel.Row) -> void:
+	var name := jump_links.get_target_name(row)
+	var source := jump_links.get_arrival(name)
+	if source == null:
+		var sources := jump_links.get_sources(name, describe_jump_row)
+		if sources.is_empty():
+			return
+		source = sources[0]
+	go_to_jump_source(source)
+
+
+## Lists the jumps aiming at row's target under anchor.
+func show_jump_sources(row: DialogicTimelineRowModel.Row, anchor: Control) -> void:
+	var name := jump_links.get_target_name(row)
+	var sources := jump_links.get_sources(name, describe_jump_row)
+	if sources.is_empty():
+		return
+	_jump_sources_popup.show_sources(anchor, sources, jump_links.get_arrival(name), go_to_jump_source)
+
+
+## Goes to the jump source names, opening its timeline if it is another.
+func go_to_jump_source(source: DialogicJumpLinks.Source) -> void:
+	if source.path != jump_links.path and not await _open_timeline(source.path):
+		return
+	var jump_row := jump_links.find_source_row(_row_model.rows, source)
+	if jump_row == null:
+		push_warning("[Dialogic] That jump to '%s' is no longer there." % source.target_name)
+		return
+	_go_to_row(jump_row)
+
+
+## How the list of jumps names a jump row: its row number and the choice or target it sits under.
+func describe_jump_row(row: DialogicTimelineRowModel.Row) -> String:
+	var opener := row.parent
+	while opener and not opener.event is DialogicChoiceEvent:
+		opener = opener.parent
+	if opener:
+		return "Row %d · in “%s”" % [row.index + 1, (opener.event as DialogicChoiceEvent).text]
+	for index in range(row.index - 1, -1, -1):
+		var name := jump_links.get_target_name(_row_model.rows[index])
+		if not name.is_empty():
+			return "Row %d · after %s" % [row.index + 1, name]
+	return "Row %d" % (row.index + 1)
+
+
+# Opens the timeline at path and waits for its rows. False when it didn't open.
+func _open_timeline(path: String) -> bool:
+	var resource := load(path) as DialogicTimeline
+	if resource == null:
+		push_error("[Dialogic] Can't open timeline '%s'." % path)
+		return false
+	timeline_editor.editors_manager.edit_resource(resource)
+	if jump_links.path != path:
+		await timeline_loaded
+	return jump_links.path == path
+
+
+# Selects row and shows it, out of any collapsed branch or folded group around it.
+func _go_to_row(row: DialogicTimelineRowModel.Row) -> void:
+	_reveal_row(row)
+	_row_model.deselect_all()
+	select_row(row)
+	%TimelineArea.jump_to_row(row)
 
 
 ## Lists the named label rows in the palette's label section, after TOP_ITEM, as the sidebar's
@@ -902,6 +1124,7 @@ func _build_entry(row: DialogicTimelineRowModel.Row) -> DialogicTimelineEntry:
 			block.build_editor()
 		if block.properties_open:
 			block.set_properties_open(true)
+		block.update_jump_target_button()
 		_highlight_search(block)
 	elif reused:
 		(entry as DialogicBranchEndBlock).parent_node_changed()
@@ -1457,6 +1680,7 @@ func visual_update_selection() -> void:
 	for row in _row_model.rows:
 		if row.entry:
 			_draw_selection(row)
+	_update_minimap_highlight()
 	%TimelineArea.update_selection()
 	%StickyHeaders.sync_selection()
 
