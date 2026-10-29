@@ -707,7 +707,7 @@ func build_event_editor() -> void:
 			]})
 	# A new line focuses its speaker, so typing filters the characters; with none, its text.
 	add_body_edit('text', ValueType.MULTILINE_TEXT, {'autofocus':not do_any_characters_exist(), 'inline_when_fits':true, 'dialogue':true})
-	add_body_edit('voice', ValueType.SINGLELINE_TEXT, {'left_text':'Voice:', 'indicator':'🔊', 'indicator_leads':true,
+	add_body_edit('voice', ValueType.SINGLELINE_TEXT, {'left_text':'Voice:', 'indicator_icon':'AudioStreamPlayer', 'indicator_leads':true,
 			'placeholder':'(Unvoiced)'}, '!voice.is_empty()')
 
 

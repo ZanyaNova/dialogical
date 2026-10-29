@@ -1217,8 +1217,9 @@ func _apply_header_justify() -> void:
 # The properties button shows the body fields that aren't content. Faint glyphs beside it mark
 # each of those fields whose value isn't its default, so set properties show while it is closed.
 # Defaults come from get_shortcode_parameters(); a field outside them opts in with display_info
-# "indicator", taking its script default. display_info "indicator" picks the glyph and
-# "indicator_label" its hover label (else left_text, else the property name).
+# "indicator" or "indicator_icon", taking its script default. display_info "indicator" picks the
+# glyph, "indicator_icon" an editor icon in its place, and "indicator_label" its hover label
+# (else left_text, else the property name).
 
 ## Glyph of a field whose display_info names none.
 const DEFAULT_INDICATOR := "•"
@@ -1226,6 +1227,9 @@ const DEFAULT_INDICATOR := "•"
 const INDICATOR_OPACITY := 0.45
 ## A glyph whose field has a problem: the chips' maroon, lightened, since it multiplies the glyph.
 const PROBLEM_GLYPH_COLOR := Color(0.67, 0.3, 0.3)
+## An icon indicator's size, in unscaled pixels: the row icon's, about twice a text glyph. It draws
+## in the event's color at full opacity, as a mark of the event rather than a dimmed setting.
+const INDICATOR_ICON_SIZE := DialogicUtil.EVENT_ICON_SIZE
 ## Longest value a glyph's tooltip shows before it truncates.
 const INDICATOR_VALUE_MAX_LENGTH := 60
 ## Opacity of the event-colored tint behind the open panel, and of its edge.
@@ -1239,7 +1243,8 @@ class _Indicator:
 	var default_value: Variant
 	var condition: String
 	var options: Array
-	var glyph: Label
+	## A Label holding the glyph, or a TextureRect for an "indicator_icon".
+	var glyph: Control
 
 
 var _indicators: Array[_Indicator] = []
@@ -1256,8 +1261,8 @@ func set_properties_open(value: bool) -> void:
 
 
 ## The glyphs of the fields whose values aren't their defaults, for checks.
-func get_shown_indicators() -> Array[Label]:
-	var shown: Array[Label] = []
+func get_shown_indicators() -> Array[Control]:
+	var shown: Array[Control] = []
 	for indicator in _indicators:
 		if indicator.glyph.visible:
 			shown.append(indicator.glyph)
@@ -1345,7 +1350,7 @@ func _get_shortcode_defaults() -> Dictionary:
 
 func _add_indicator(p: Dictionary, shortcode_defaults: Dictionary) -> void:
 	var display_info: Dictionary = p.get("display_info", {})
-	if not (shortcode_defaults.has(p.name) or display_info.has("indicator")):
+	if not (shortcode_defaults.has(p.name) or display_info.has("indicator") or display_info.has("indicator_icon")):
 		return
 	for existing in _indicators:
 		if existing.property == p.name:
@@ -1359,11 +1364,20 @@ func _add_indicator(p: Dictionary, shortcode_defaults: Dictionary) -> void:
 		indicator.label_text = p.name.capitalize()
 	indicator.condition = p.get("condition", "")
 	indicator.options = display_info.get("options", [])
-	indicator.glyph = Label.new()
-	indicator.glyph.text = display_info.get("indicator", DEFAULT_INDICATOR)
-	indicator.glyph.modulate.a = INDICATOR_OPACITY
-	indicator.glyph.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	# Labels ignore the mouse by default, which would drop their tooltips.
+	var icon_name: String = display_info.get("indicator_icon", "")
+	if icon_name.is_empty():
+		var label := Label.new()
+		label.text = display_info.get("indicator", DEFAULT_INDICATOR)
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		indicator.glyph = label
+	else:
+		var icon := TextureRect.new()
+		icon.texture = get_theme_icon(icon_name, "EditorIcons")
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		icon.custom_minimum_size = Vector2.ONE * INDICATOR_ICON_SIZE * DialogicUtil.get_editor_scale()
+		indicator.glyph = icon
+	# Labels and TextureRects ignore the mouse by default, which would drop their tooltips.
 	indicator.glyph.mouse_filter = MOUSE_FILTER_PASS
 	# A leading marker (display_info "indicator_leads", a line's voice) starts the header instead.
 	if display_info.get("indicator_leads", false):
@@ -1388,7 +1402,8 @@ func _update_indicators() -> void:
 		# A provider's problem with the field (a stale voice) tints its glyph, in full, and explains.
 		var problem := DialogicChipRegistry.get_field_problem(resource, indicator.property)
 		# modulate, not font_color: an emoji glyph ignores its font color.
-		indicator.glyph.modulate = Color(1, 1, 1, INDICATOR_OPACITY)
+		indicator.glyph.modulate = Color(resource.event_color, 1.0) if indicator.glyph is TextureRect \
+				else Color(1, 1, 1, INDICATOR_OPACITY)
 		if problem and not problem.problem.is_empty():
 			indicator.glyph.modulate = PROBLEM_GLYPH_COLOR
 			indicator.glyph.tooltip_text += "\n" + problem.problem

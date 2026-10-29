@@ -55,7 +55,7 @@ func get_timeline_actions() -> Array[DialogicTimelineAction]:
 
 
 ## A problem with event's property, shown on that field's glyph in the visual editor (a stale voice
-## draws its 🔊 maroon); null or an empty problem when there is none. Asked on every change of the
+## draws its voice icon maroon); null or an empty problem when there is none. Asked on every change of the
 ## event, so it should be cheap.
 func get_field_problem(_event: DialogicEvent, _property: String) -> DialogicChipInfo:
 	return null
