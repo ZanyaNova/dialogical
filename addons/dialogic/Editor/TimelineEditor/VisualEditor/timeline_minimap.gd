@@ -62,6 +62,10 @@ const SPAN_LINE_INSET := 2.0
 const SPAN_LINE_WIDTH := 2.0
 ## Opacity of the span line.
 const SPAN_LINE_ALPHA := 0.7
+## Side of the target icon drawn left of the jump target's bar, and its gap to the bar, in unscaled
+## pixels. It is the block's jump target button icon, so the two read as one.
+const TARGET_ICON_SIZE := 8.0
+const TARGET_ICON_GAP := 1.0
 ## The issue dot on a bar's top right corner, in unscaled pixels, and its color. Its white outline
 ## keeps it apart from red bars.
 const ISSUE_DOT_RADIUS := 2.5
@@ -74,13 +78,15 @@ const ISSUE_DOT_COLOR := Color(0.9, 0.2, 0.2)
 class Highlight:
 	var link_ys := PackedFloat32Array()
 	var link_color := Color.WHITE
+	## The target icon left of the target's bar, on the map; zero size for none.
+	var target_icon_rect := Rect2()
 	## The span line's top and bottom; NAN for none.
 	var span := Vector2(NAN, NAN)
 	var span_color := Color.WHITE
 
 	func matches(other: Highlight) -> bool:
 		return other != null and other.link_ys == link_ys and other.link_color == link_color \
-				and other.span_color == span_color \
+				and other.target_icon_rect == target_icon_rect and other.span_color == span_color \
 				and (other.span == span or is_nan(span.x) and is_nan(other.span.x))
 
 	func is_empty() -> bool:
@@ -322,6 +328,7 @@ var _span_top: DialogicTimelineRowModel.Row = null
 var _span_bottom: DialogicTimelineRowModel.Row = null
 var _highlight: Highlight = null
 var _bar_style := StyleBoxFlat.new()
+var _target_icon: Texture2D = load(DialogicEventBlock.TARGET_ICON_PATH)
 # A scroll only moves the box; the bars redraw only when the map offset moves with it.
 var _viewport_box := ColorRect.new()
 # What _draw() draws, offset by the map's scroll, and that offset; see _refresh().
@@ -359,8 +366,8 @@ func setup(timeline_area: DialogicTimelineArea, timeline: Control, rows: Dialogi
 	_update_label_strip()
 
 
-## Shows the jumps in sources joined to target, outlining target's bar, and a span line from
-## span_top's top to span_bottom's bottom; null and empty for none. The visual editor sets it as the
+## Shows the jumps in sources joined to target, with a target icon left of target's bar, and a
+## span line from span_top's top to span_bottom's bottom; null and empty for none. The visual editor sets it as the
 ## selection changes.
 func set_highlight(target: DialogicTimelineRowModel.Row, sources: Array[DialogicTimelineRowModel.Row],
 		span_top: DialogicTimelineRowModel.Row, span_bottom: DialogicTimelineRowModel.Row) -> void:
@@ -380,6 +387,7 @@ func _get_highlight(map_scale: float, map_offset: float) -> Highlight:
 		var height := maxf(_link_target.get_height() * map_scale, MIN_BAR_HEIGHT)
 		highlight.link_color = _link_target.event.event_color
 		highlight.link_ys.append(top + height / 2.0)
+		highlight.target_icon_rect = _get_target_icon_rect(_link_target, top + height / 2.0)
 		for source in _link_sources:
 			if _rows.get_row(source.event) == source:
 				highlight.link_ys.append((_rows.get_offset(source) + source.get_height() / 2.0) * map_scale - map_offset)
@@ -389,6 +397,21 @@ func _get_highlight(map_scale: float, map_offset: float) -> Highlight:
 				(_rows.get_offset(_span_bottom) + _span_bottom.get_height()) * map_scale - map_offset)
 		highlight.span_color = _span_top.event.event_color
 	return highlight
+
+
+# Centered on center_y, ending TARGET_ICON_GAP left of row's leftmost bar as stitch_bars() places
+# it: a group's bar at its indent, else the row's own bar. Kept on the map, over the bar's start
+# when there's no room.
+func _get_target_icon_rect(row: DialogicTimelineRowModel.Row, center_y: float) -> Rect2:
+	var _scale := DialogicUtil.get_editor_scale()
+	var padding := PADDING * _scale
+	var to_map := maxf(size.x - 2.0 * padding, 0.0) / _timeline.size.x if _timeline.size.x > 0.0 else 0.0
+	var bar_x := padding + row.get_span().x * to_map
+	if row.is_group_starter() or row.is_group_folded():
+		bar_x = padding + row.depth * DialogicEventBlock.indent_size * _scale * to_map
+	var side := TARGET_ICON_SIZE * _scale
+	var x := maxf(bar_x - TARGET_ICON_GAP * _scale - side, 0.0)
+	return Rect2(x, center_y - side / 2.0, side, side)
 
 
 ## The bars of the shown rows from first to last - 1.
@@ -659,6 +682,8 @@ func _draw() -> void:
 			var at := Vector2(minf(bar.rect.end.x, size.x - radius - outline), bar.rect.position.y)
 			draw_circle(at, radius + outline, Color.WHITE)
 			draw_circle(at, radius, ISSUE_DOT_COLOR)
+	if _highlight and _highlight.target_icon_rect.has_area():
+		draw_texture_rect(_target_icon, _highlight.target_icon_rect, false, _highlight.link_color)
 
 
 func _notification(what: int) -> void:
