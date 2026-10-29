@@ -1856,9 +1856,18 @@ func set_question_kind(question: DialogicTimelineRowModel.Row, word: String) -> 
 # Sets whether the question at index explores; its choices' end markers show where they return.
 func _set_question_explores(index: int, explores: bool) -> void:
 	_set_row_property(index, "explores", explores)
-	for member in _row_model.rows[index].group_members:
+	var question := _row_model.rows[index]
+	for member in question.group_members:
 		if member.end and member.end.entry is DialogicBranchEndBlock:
 			(member.end.entry as DialogicBranchEndBlock).parent_node_changed()
+	# Blocks color themselves as they build, so the group's are rebuilt in the mode's color.
+	for row: DialogicTimelineRowModel.Row in [question] + question.group_members:
+		if row.entry:
+			_free_entry(row)
+	_drop_pools()
+	%StickyHeaders.refresh()
+	_update_window()
+	_row_model.mark_layout_changed()
 
 
 ## The question holding choice, or null for an event that isn't a choice in one.

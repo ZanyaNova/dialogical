@@ -61,6 +61,14 @@ var event_color := Color("FBB13C"):
 		return DialogicUtil.get_event_color(self, event_color)
 ## The palette color this event shows, set by set_default_color(); empty for its own event_color.
 var dialogic_color_name: = ""
+
+
+## How far, in hue (a fraction of the wheel), the editor shifts this event's color from the one it
+## resolves, so a state of one event reads apart from its siblings. Editor only; event_color applies it.
+func _get_hue_shift() -> float:
+	return 0.0
+
+
 ## To sort the buttons shown in the editor. Lower index is placed at the top of a category
 var event_sorting_index: int = 0
 ## If true the event will not have a button in the visual editor sidebar

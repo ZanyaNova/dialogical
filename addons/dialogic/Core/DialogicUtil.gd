@@ -352,10 +352,26 @@ static var _event_colors: Dictionary[String, Color] = {}
 
 
 ## event's color in the editor: the user's override, else its palette color
-## (DialogicEvent.dialogic_color_name), else own, the color its script set. Games show own.
+## (DialogicEvent.dialogic_color_name), else own, the color its script set, then shifted by
+## DialogicEvent._get_hue_shift(). Games show own.
 static func get_event_color(event: DialogicEvent, own: Color) -> Color:
 	if not Engine.is_editor_hint():
 		return own
+	var color := _get_script_color(event, own)
+	var shift := event._get_hue_shift()
+	if is_zero_approx(shift):
+		return color
+	return Color.from_hsv(fposmod(color.h + shift, 1.0), color.s, color.v, color.a)
+
+
+## The hue shift an exploring question and its choices take: as far from the palette's pink
+## (Color3) toward blue as Exclusive's magenta-red (Color10) lies from it toward red.
+static func get_explore_hue_shift() -> float:
+	var palette := get_color_palette()
+	return palette["Color3"].h - palette["Color10"].h
+
+
+static func _get_script_color(event: DialogicEvent, own: Color) -> Color:
 	var script: Script = event.get_script()
 	if _event_colors.has(script.resource_path):
 		return _event_colors[script.resource_path]

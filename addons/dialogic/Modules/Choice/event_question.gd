@@ -148,6 +148,11 @@ func _set_mode_word(word: String) -> void:
 func _get_mode_word() -> String:
 	return EXPLORE_WORD if explores else ""
 
+
+## An exploring question and its choices read apart from a branching one's.
+func _get_hue_shift() -> float:
+	return DialogicUtil.get_explore_hue_shift() if explores else 0.0
+
 #endregion
 
 

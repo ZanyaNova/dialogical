@@ -509,11 +509,15 @@ func _assign_group(row: Row) -> void:
 	var was_starter := row.is_group_starter()
 	row.group_starter = null
 	row.group_members = []
+	var choice := row.event as DialogicChoiceEvent
+	if choice:
+		choice.editor_question = null
 	if row.event is DialogicQuestionEvent:
 		row.group_starter = row
-	elif row.event is DialogicChoiceEvent and row.parent and row.parent.event is DialogicQuestionEvent:
+	elif choice and row.parent and row.parent.event is DialogicQuestionEvent:
 		row.group_starter = row.parent
 		row.parent.group_members.append(row)
+		choice.editor_question = row.parent.event
 	# A fold belongs to the question it was set on.
 	if not (row.is_group_starter() and was_starter):
 		row.group_folded = false

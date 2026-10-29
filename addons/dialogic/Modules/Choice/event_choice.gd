@@ -48,6 +48,15 @@ var _has_requirement := false:
 			requirement_uid = ""
 ## File name of the picked RequirementSet, for the opener field. Not serialized.
 var requirement_display_name := ""
+## The question this choice sits in, set by the visual editor's row model so the choice shows its
+## question's mode color. Not serialized.
+var editor_question: DialogicQuestionEvent = null
+
+
+func _get_hue_shift() -> float:
+	if editor_question and editor_question.explores:
+		return DialogicUtil.get_explore_hue_shift()
+	return 0.0
 
 #endregion
 
