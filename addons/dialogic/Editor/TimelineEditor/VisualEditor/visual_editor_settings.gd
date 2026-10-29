@@ -96,6 +96,9 @@ static var DEFINITIONS: Array[Definition] = [
 	Definition.new(&"background_falloff", "Background falloff", THEME,
 			"How the opacity moves from center to edge. Higher keeps the center opacity further out and gathers the edge opacity into the corners; lower spreads it inward.",
 			Kind.FLOAT, 0.25, 8.0, 0.05),
+	Definition.new(&"background_blur", "Background blur", THEME,
+			"Blurs the background image, so it reads as colour and shape behind the rows. Roughly the blur's reach in image pixels; 0 is sharp.",
+			Kind.FLOAT, 0.0, 64.0, 1.0),
 	Definition.new(&"bold_dialogue", "Bold dialogue", FONT,
 			"Spoken lines and choice text use the editor's bold font."),
 	Definition.new(&"dialogue_opacity", "Dialogue opacity", FONT,
@@ -156,6 +159,9 @@ var background_edge_opacity := 0.3:
 ## Exponent on the distance from center, 0 there and 1 at the corners.
 var background_falloff := 2.0:
 	set(value): background_falloff = value; _changed(&"background_falloff")
+## Image pixels the blur reaches; 0 shows the image sharp.
+var background_blur := 0.0:
+	set(value): background_blur = value; _changed(&"background_blur")
 var bold_dialogue := true:
 	set(value): bold_dialogue = value; _changed(&"bold_dialogue")
 var dialogue_opacity := 1.0:
