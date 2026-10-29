@@ -61,6 +61,9 @@ const PAUSE_MARK_OPACITY := 0.35
 ## reveal for the beat letters setting, plus the extra letters setting per mark after the
 ## first, at the line's letter speed. Voiced lines ignore it. Kept as [hold=n] in the text.
 const BEAT_MARK := "|"
+## Typed at the end of a line for an interruption: the line advances the moment it is written
+## out, so the next line cuts in. Kept as typed; it plays as [aa=0].
+const INTERRUPT_MARK := ">>"
 ## Letters of the line's letter speed a single BEAT_MARK holds the reveal for.
 const BEAT_LETTERS_SETTING := 'dialogic/text/beat_letters'
 ## Letters each BEAT_MARK after the first in a run adds.
@@ -148,7 +151,8 @@ func _execute() -> void:
 		dialogic.Inputs.auto_skip.reach_input_wait()
 
 	var character_name_text := dialogic.Text.get_character_name_parsed(character)
-	var final_text: String = expand_beat_marks(expand_pause_marks(get_property_translated('text')))
+	var final_text: String = expand_beat_marks(expand_pause_marks(
+			expand_interrupt_mark(get_property_translated('text'))))
 	if ProjectSettings.get_setting('dialogic/text/split_at_new_lines', false):
 		match ProjectSettings.get_setting('dialogic/text/split_at_new_lines_as', 0):
 			0:
@@ -307,6 +311,8 @@ func waits_for_input() -> bool:
 	var auto_advance: DialogicAutoAdvance = dialogic.Inputs.auto_advance
 	if auto_advance.enabled_until_user_input or auto_advance.enabled_forced or not voice.is_empty():
 		return false
+	if get_interrupt_mark_column(get_property_translated('text')) >= 0:
+		return false
 	for found in _auto_advance_effect_regex.search_all(get_property_translated('text')):
 		if not found.get_string("argument").ends_with("?"):
 			return false
@@ -362,6 +368,21 @@ static func expand_pause_marks(text: String) -> String:
 		if not beat.is_empty():
 			kept.append(beat)
 	return "[n+] ".join(kept)
+
+
+## Column of text's closing INTERRUPT_MARK, or -1 when it ends without one.
+static func get_interrupt_mark_column(text: String) -> int:
+	var trimmed := text.rstrip(" 	
+")
+	return trimmed.length() - INTERRUPT_MARK.length() if trimmed.ends_with(INTERRUPT_MARK) else -1
+
+
+## text with its closing INTERRUPT_MARK as [aa=0], which advances once the line is written out.
+static func expand_interrupt_mark(text: String) -> String:
+	var column := get_interrupt_mark_column(text)
+	if column < 0:
+		return text
+	return text.substr(0, column).rstrip(" ") + "[aa=0]"
 
 
 ## text with each run of BEAT_MARKs as [hold=n], n the run's length. The spaces around a
@@ -825,9 +846,13 @@ func _get_syntax_highlighting(Highlighter:SyntaxHighlighter, dict:Dictionary, li
 			dict[eff.get_end()] = {"color":prev_color}
 		dict = Highlighter.color_region(dict, Highlighter.variable_color, line, '{', '}', result.get_start('text'))
 
-		## Dim pause and beat marks, so they read as beats rather than text
+		## Dim pause, beat and interrupt marks, so they read as beats rather than text
 		var mark_columns := get_pause_mark_columns(result.get_string('text'))
 		mark_columns.append_array(get_pause_mark_columns(result.get_string('text'), BEAT_MARK))
+		var interrupt_column := get_interrupt_mark_column(result.get_string('text'))
+		if interrupt_column >= 0:
+			for i in INTERRUPT_MARK.length():
+				mark_columns.append(interrupt_column + i)
 		for column in mark_columns:
 			var at := result.get_start('text') + column
 			var prev_color: Color = Highlighter.dict_get_color_at_column(dict, at)

@@ -2433,7 +2433,8 @@ func _input(event:InputEvent) -> void:
 
 
 # Adds a fresh event of the type whose DialogicEvent._get_editor_shortcut() key is pressed, as the
-# Add Event buttons do.
+# Add Event buttons do, unless the one selected event is of that type and takes the key itself
+# (DialogicEvent._take_editor_shortcut()), as a relationship event adds a change row.
 func _add_event_by_shortcut(key: InputEventKey) -> void:
 	var found: DialogicEvent = null
 	for cached: DialogicEvent in DialogicResourceUtil.get_event_cache():
@@ -2454,6 +2455,9 @@ func _add_event_by_shortcut(key: InputEventKey) -> void:
 	if found == null:
 		return
 	get_viewport().set_input_as_handled()
+	var selection := _row_model.get_selected()
+	if selection.size() == 1 and selection[0].event.get_script() == found.get_script() 			and selection[0].event._take_editor_shortcut():
+		return
 	var resource: DialogicEvent = found.duplicate()
 	resource._load_custom_defaults()
 	_add_event_button_pressed(resource, true)

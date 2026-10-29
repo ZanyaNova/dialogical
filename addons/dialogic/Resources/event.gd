@@ -510,6 +510,13 @@ func _get_editor_layout_units() -> int:
 func _get_editor_shortcut() -> InputEventKey:
 	return null
 
+
+## To be overridden by events whose _get_editor_shortcut() key, pressed while the event is the
+## one selected, edits it instead of adding another (a relationship event adds a change row).
+## True when it took the key.
+func _take_editor_shortcut() -> bool:
+	return false
+
 #endregion
 
 
