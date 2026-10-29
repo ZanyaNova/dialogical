@@ -35,6 +35,8 @@ enum ElseActions {HIDE=0, DISABLE=1, DEFAULT=2}
 ## An opaque cue the game runs while this choice is hovered or focused, handed over by
 ## the Choices subsystem's choice_hovered signal. Dialogic never reads it; a chip field edits it.
 @export var hover_cue := ""
+## In an exploring question, moves on past it after this choice's branch instead of asking again.
+@export var exits := false
 
 
 ## UI helper
@@ -87,6 +89,7 @@ func copy_choice_from(other: DialogicChoiceEvent) -> void:
 	extra_data = other.extra_data.duplicate()
 	requirement_uid = other.requirement_uid
 	hover_cue = other.hover_cue
+	exits = other.exits
 	empty_lines_above = other.empty_lines_above
 
 
@@ -100,6 +103,16 @@ func _on_chosen(_events: Array, _index: int) -> void:
 ## plain choice by it; it must be a regex literal.
 func _get_line_prefix() -> String:
 	return "-"
+
+
+## An exploring question asks again once the branch ends, unless this choice exits it.
+func _get_branch_return_index(events: Array, index: int) -> int:
+	if exits:
+		return -1
+	var question_index := DialogicQuestionEvent.get_question_index(events, index)
+	if question_index >= 0 and (events[question_index] as DialogicQuestionEvent).explores:
+		return question_index
+	return -1
 
 
 ## A picked choice's branch ends past its siblings: only its question starts the branch.
@@ -283,6 +296,7 @@ func get_shortcode_parameters() -> Dictionary:
 		"alt_text"		: {"property": "disabled_text", 	"default": ""},
 		"requirement"	: {"property": "requirement_uid", 	"default": ""},
 		"hover"			: {"property": "hover_cue", 		"default": ""},
+		"exit"			: {"property": "exits", 			"default": false},
 		"extra_data"	: {"property": "extra_data", 		"default": {}, "custom_stored":true},
 		}
 
@@ -365,6 +379,9 @@ func build_event_editor() -> void:
 				"placeholder": "(None)",
 				"tooltip": "A cue the game runs while this choice is hovered or focused (e.g. a camera)."})
 		add_body_line_break()
+	add_body_edit("exits", ValueType.BOOL, {"left_text":"Exits:", "indicator":"⇥",
+			"tooltip":"In an Explore question: moves on past the question after this choice instead of asking again."})
+	add_body_line_break()
 	add_body_edit("extra_data", ValueType.DICTIONARY, {"left_text":"Extra Data:", "indicator":"+"})
 
 

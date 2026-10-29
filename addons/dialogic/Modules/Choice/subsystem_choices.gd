@@ -109,6 +109,7 @@ func hide_all_choices() -> void:
 ## 'cue':"" # the question's cue, opaque to Dialogic
 ## }
 ## Each choice also has 'visited_before' and 'dimmed' (picked before, and the question dims those).
+## An exploring question's last entry is its Continue: 'continue' true, 'event_index' the question's.
 func get_current_question_info() -> Dictionary:
 	return get_question_info(dialogic.current_event_idx)
 
@@ -173,6 +174,12 @@ func get_question_info(question_index: int) -> Dictionary:
 
 		question_info['choices'].append(choice_info)
 
+	# An exploring question always offers to move on, so it's never invalid or exhausted.
+	if question.explores:
+		question_info['choices'].append({'event_index': question_index, 'button_index': button_idx,
+				'disabled': false, 'visible': true, 'visited_before': false, 'dimmed': false,
+				'continue': true, 'hover_cue': "", 'text': dialogic.Text.parse_text(question.get_continue_text(), 1)})
+		any_valid = true
 	question_info["invalid"] = not any_valid
 	question_info["exhausted"] = not any_valid and any_hidden_as_visited
 	return question_info
@@ -381,6 +388,12 @@ func get_choice_button(button_index:int) -> DialogicNode_ChoiceButton:
 func _on_choice_selected(choice_info := {}) -> void:
 	if dialogic.paused or not _choice_blocker.is_stopped():
 		return
+	if choice_info.get('continue', false):
+		choice_selected.emit(choice_info)
+		hide_all_choices()
+		dialogic.current_state = dialogic.States.IDLE
+		_continue_after(choice_info.event_index)
+		return
 
 	if dialogic.has_subsystem('History'):
 		var all_choices: Array = last_question_info['choices']
@@ -409,6 +422,8 @@ func _on_choice_selected(choice_info := {}) -> void:
 func _get_path_choice(question_info: Dictionary) -> Dictionary:
 	var auto_skip: DialogicAutoSkip = dialogic.Inputs.auto_skip
 	for choice: Dictionary in question_info.choices:
+		if choice.get('continue', false):
+			continue
 		var event: DialogicEvent = dialogic.current_timeline_events[choice.event_index]
 		if auto_skip.is_on_path(dialogic.current_timeline, choice.event_index, event.get_end_branch_index()):
 			return choice

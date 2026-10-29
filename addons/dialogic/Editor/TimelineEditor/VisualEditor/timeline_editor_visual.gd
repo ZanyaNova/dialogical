@@ -1757,7 +1757,12 @@ func _add_with_button(resource: DialogicEvent, at_index: int) -> void:
 
 
 # Adds question at at_index with choice inside it, as one undo step; the question's name takes focus.
+# It starts in the project's new question mode (DialogicQuestionEvent.NEW_QUESTION_MODE_SETTING)
+# when its kind has that mode.
 func _add_question_with_choice(question: DialogicQuestionEvent, choice: DialogicChoiceEvent, at_index: int) -> void:
+	var mode := str(ProjectSettings.get_setting(DialogicQuestionEvent.NEW_QUESTION_MODE_SETTING, ""))
+	if mode in question._get_mode_words():
+		question._set_mode_word(mode)
 	_prefill_new_event(choice, at_index + 1)
 	question.created_by_button = true
 	TimelineUndoRedo.create_action("[D] Add " + question.event_name + " event.")
@@ -1808,20 +1813,33 @@ func _get_insert_parent(index: int) -> DialogicTimelineRowModel.Row:
 	return before.parent
 
 
-## Swaps question and its choices for the question kind whose mode word is word, keeping what the
-## kinds share (DialogicQuestionEvent.copy_question_from(), DialogicChoiceEvent.copy_choice_from()),
-## as one undo step. The choices' branches stay as they are.
+## Puts question in the mode word names, as one undo step. A mode of the question's own kind is set
+## on it; another kind's swaps question and its choices for that kind, keeping what the kinds share
+## (DialogicQuestionEvent.copy_question_from(), DialogicChoiceEvent.copy_choice_from()). The
+## choices' branches stay as they are.
 func set_question_kind(question: DialogicTimelineRowModel.Row, word: String) -> void:
 	if _row_model.get_row(question.event) != question:
 		return
+	var event := question.event as DialogicQuestionEvent
+	if word == event._get_mode_word():
+		return
 	var kind: DialogicQuestionEvent = null
 	for candidate in DialogicQuestionEvent.get_kinds():
-		if candidate._get_mode_word() == word:
+		if word in candidate._get_mode_words():
 			kind = candidate
-	if kind == null or kind.get_script() == question.event.get_script():
+	if kind == null:
+		return
+	if kind.get_script() == event.get_script():
+		var probe: DialogicQuestionEvent = kind.get_script().new()
+		probe._set_mode_word(word)
+		TimelineUndoRedo.create_action("[D] Make question " + DialogicQuestionEvent.get_mode_label(word))
+		TimelineUndoRedo.add_do_method(_set_question_explores.bind(question.index, probe.explores))
+		TimelineUndoRedo.add_undo_method(_set_question_explores.bind(question.index, event.explores))
+		TimelineUndoRedo.commit_action()
 		return
 	var new_question: DialogicQuestionEvent = kind.get_script().new()
-	new_question.copy_question_from(question.event as DialogicQuestionEvent)
+	new_question.copy_question_from(event)
+	new_question._set_mode_word(word)
 	var old_texts := {question.index: question.event._store_as_string()}
 	var new_texts := {question.index: new_question._store_as_string()}
 	for member in question.group_members:
@@ -1829,10 +1847,26 @@ func set_question_kind(question: DialogicTimelineRowModel.Row, word: String) -> 
 		choice.copy_choice_from(member.event as DialogicChoiceEvent)
 		old_texts[member.index] = member.event._store_as_string()
 		new_texts[member.index] = choice._store_as_string()
-	TimelineUndoRedo.create_action("[D] Make question " + ("Branch" if word.is_empty() else word.capitalize()))
+	TimelineUndoRedo.create_action("[D] Make question " + DialogicQuestionEvent.get_mode_label(word))
 	TimelineUndoRedo.add_do_method(_replace_events_indexed.bind(new_texts))
 	TimelineUndoRedo.add_undo_method(_replace_events_indexed.bind(old_texts))
 	TimelineUndoRedo.commit_action()
+
+
+# Sets whether the question at index explores; its choices' end markers show where they return.
+func _set_question_explores(index: int, explores: bool) -> void:
+	_set_row_property(index, "explores", explores)
+	for member in _row_model.rows[index].group_members:
+		if member.end and member.end.entry is DialogicBranchEndBlock:
+			(member.end.entry as DialogicBranchEndBlock).parent_node_changed()
+
+
+## The question holding choice, or null for an event that isn't a choice in one.
+func get_question_of(choice: DialogicEvent) -> DialogicQuestionEvent:
+	var row := _row_model.get_row(choice)
+	if row == null or row.group_starter == null or row.group_starter == row:
+		return null
+	return row.group_starter.event as DialogicQuestionEvent
 
 
 # Replaces the events at texts' indexes with the events their texts parse to.

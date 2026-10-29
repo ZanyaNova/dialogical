@@ -160,6 +160,13 @@ func _get_end_branch_control() -> Control:
 	return null
 
 
+## To be overridden by a branching event whose branch, once played to its end, plays something
+## other than what follows: the index of the event to play next, or -1 to move on as usual.
+## events are the timeline's, end branches included; index is this event's.
+func _get_branch_return_index(_events: Array, _index: int) -> int:
+	return -1
+
+
 ## To be overridden by a question's choices. Short text naming this event in its question's
 ## folded bar, e.g. a choice's text.
 func _get_group_summary() -> String:

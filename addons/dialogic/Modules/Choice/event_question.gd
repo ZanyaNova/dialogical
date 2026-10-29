@@ -3,8 +3,9 @@ class_name DialogicQuestionEvent
 extends DialogicEvent
 
 ## A question: the choices the player picks from, as its children. It holds what belongs to the
-## question as a whole (its name, cue and Picked before), so no choice stands in for the rest.
-## Reached, it shows its choices; a closed or exhausted question is passed over.
+## question as a whole (its name, cue, Picked before and mode), so no choice stands in for the rest.
+## Reached, it shows its choices; a closed or exhausted question is passed over. An exploring
+## question asks again after each choice's branch, and offers a Continue that moves on past it.
 ## A run of choices with no question line (upstream's format) is wrapped in one when the timeline
 ## loads (DialogicTimeline.process()), so every choice has a question.
 
@@ -13,6 +14,13 @@ extends DialogicEvent
 enum VisitedActions {DEFAULT=0, SHOW=1, DIM=2, HIDE=3}
 
 const LINE_PREFIX := "?"
+## The mode word of an exploring question.
+const EXPLORE_WORD := "explore"
+## Where an exploring question's Continue takes its text when the question gives none.
+const CONTINUE_TEXT_SETTING := "dialogic/choices/explore_continue_text"
+const DEFAULT_CONTINUE_TEXT := "(Continue)"
+## The mode a question added in the editor starts in, by mode word.
+const NEW_QUESTION_MODE_SETTING := "dialogic/choices/new_question_mode"
 ## The bar's Mode field. Picking a kind there swaps the question and its choices for that kind
 ## (DialogicVisualTimelineEditor.set_question_kind()), so it never sets a property.
 const KIND_PROPERTY := "kind_word"
@@ -26,6 +34,10 @@ const KIND_PROPERTY := "kind_word"
 @export var cue := ""
 ## What this question shows for choices already picked; DialogicChoiceVisits remembers them.
 @export var visited_action := VisitedActions.DEFAULT
+## Asks again after each choice's branch, until Continue or an exit choice moves on.
+@export var explores := false
+## An exploring question's Continue text; empty takes CONTINUE_TEXT_SETTING.
+@export var continue_text := ""
 ## The kind the Mode field shows: _get_mode_word().
 var kind_word: String:
 	get:
@@ -89,6 +101,11 @@ func _create_choice() -> DialogicChoiceEvent:
 	return DialogicChoiceEvent.new()
 
 
+## A mode word as the Mode field names it.
+static func get_mode_label(word: String) -> String:
+	return "Branch" if word.is_empty() else word.capitalize()
+
+
 ## The registered question kinds, a plain question first: one of each script in the event cache.
 static func get_kinds() -> Array[DialogicQuestionEvent]:
 	var kinds: Array[DialogicQuestionEvent] = []
@@ -108,10 +125,28 @@ func copy_question_from(other: DialogicQuestionEvent) -> void:
 	empty_lines_above = other.empty_lines_above
 
 
+## The text of an exploring question's Continue.
+func get_continue_text() -> String:
+	if not continue_text.is_empty():
+		return continue_text
+	return str(ProjectSettings.get_setting(CONTINUE_TEXT_SETTING, DEFAULT_CONTINUE_TEXT))
+
+
+## The mode words this kind takes, the Mode field's entries for it: a plain question branches
+## ("") or explores. A kind of its own returns its one word.
+func _get_mode_words() -> PackedStringArray:
+	return PackedStringArray(["", EXPLORE_WORD])
+
+
+## Puts the question in the mode word names, one of _get_mode_words().
+func _set_mode_word(word: String) -> void:
+	explores = word == EXPLORE_WORD
+
+
 ## The mode word saved as mode="…"; empty for a plain question. A subclass that is a mode of its
 ## own returns its word, and claims the lines that carry it (is_valid_event()).
 func _get_mode_word() -> String:
-	return ""
+	return EXPLORE_WORD if explores else ""
 
 #endregion
 
@@ -157,11 +192,13 @@ func from_text(string: String) -> void:
 	name = result.get_string('name').strip_edges()
 	if result.get_string('shortcode'):
 		load_from_shortcode_parameters(result.get_string('shortcode'))
+	explores = has_mode_word(string, EXPLORE_WORD)
 
 
 func get_shortcode_parameters() -> Dictionary:
 	return {
 		"cue"		: {"property": "cue", 				"default": ""},
+		"continue"	: {"property": "continue_text", 	"default": ""},
 		"visited"	: {"property": "visited_action", 	"default": VisitedActions.DEFAULT,
 									"suggestions": func(): return {
 										"Default"	:{'value':VisitedActions.DEFAULT, 'text_alt':['default']},
@@ -204,12 +241,15 @@ func build_event_editor() -> void:
 				"tooltip": "A cue the game runs when these choices appear (e.g. a camera); leaving a hovered choice returns to it."})
 	var kind_options := []
 	for kind in get_kinds():
-		var word := kind._get_mode_word()
-		kind_options.append({'label': "Branch" if word.is_empty() else word.capitalize(), 'value': word})
-	if kind_options.size() > 1:
-		add_group_edit(KIND_PROPERTY, ValueType.FIXED_OPTIONS, {
-			'tooltip': "Mode: how this question plays. Branch plays the picked choice and moves on; another kind swaps this question and its choices for that kind.",
-			'options': kind_options})
+		for word in kind._get_mode_words():
+			kind_options.append({'label': get_mode_label(word), 'value': word})
+	add_group_edit(KIND_PROPERTY, ValueType.FIXED_OPTIONS, {
+		'tooltip': "Mode: how this question plays. Branch plays the picked choice and moves on. Explore asks again after each choice until the player picks Continue or an exit choice.",
+		'options': kind_options})
+	add_group_edit("continue_text", ValueType.SINGLELINE_TEXT, {
+			"placeholder": "Continue",
+			"tooltip": "The text of this question's Continue, which moves on past it. Empty uses the Choices settings' text."},
+			"explores")
 	add_group_edit("visited_action", ValueType.FIXED_OPTIONS, {
 		'tooltip': "Picked before: what these choices show for one the player already picked. Default follows the Choices settings.",
 		'options': [
