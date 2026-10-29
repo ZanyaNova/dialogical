@@ -511,8 +511,8 @@ func _draw() -> void:
 			if is_line_in_view(top, get_row_top(group_end) + group_end.get_height(), size.y):
 				_draw_group_line(row, line_width)
 
-		# A folded group shows only its bar; its lines would hang off a hidden icon.
-		if row.is_group_folded():
+		# A question's row is its bar, with no icon for lines to hang off; its group line is its own.
+		if row.is_group_starter():
 			continue
 
 		if not (row.event.can_contain_events or block and block.has_any_enabled_body_content):
@@ -607,7 +607,7 @@ func _learn_line_insets(line_rows: Array[DialogicTimelineRowModel.Row]) -> void:
 ## still draws. y is the icon's when built, else the row's top: such a row lies above the view,
 ## where any start draws the same.
 func get_line_origin(row: DialogicTimelineRowModel.Row, line_width: float) -> Vector2:
-	var x := _get_timeline_x() + DialogicRowMetrics.get_indent_width(row.depth, row.is_group_starter()) \
+	var x := _get_timeline_x() + DialogicRowMetrics.get_indent_width(row.depth) \
 			+ _icon_inset + line_width * 1.5
 	var block := row.entry as DialogicEventBlock
 	if block == null:
@@ -616,11 +616,10 @@ func get_line_origin(row: DialogicTimelineRowModel.Row, line_width: float) -> Ve
 	return Vector2(x, icon_panel.global_position.y - global_position.y + icon_panel.size.y - 4)
 
 
-## Where a group starter's line leaves its bar's pill, in this area's space, placed as
-## get_line_origin() places a row's: the bar sits one indent level left of its run.
+## Where a question's line leaves its bar's pill, in this area's space, placed as
+## get_line_origin() places a row's.
 func get_group_line_origin(starter: DialogicTimelineRowModel.Row) -> Vector2:
-	var x := _get_timeline_x() + DialogicRowMetrics.get_indent_width(maxi(starter.depth - 1, 0), false) \
-			+ _group_line_inset
+	var x := _get_timeline_x() + DialogicRowMetrics.get_indent_width(starter.depth) + _group_line_inset
 	var block := starter.entry as DialogicEventBlock
 	if block == null:
 		return Vector2(x, get_row_top(starter))
@@ -631,16 +630,14 @@ func _get_timeline_x() -> float:
 	return %Timeline.global_position.x - global_position.x
 
 
-# The rows whose lines can reach into the view, in timeline order: the branches and groups around
-# the view's first row, whose lines run down into it from above, then the rows in the view.
+# The rows whose lines can reach into the view, in timeline order: the branches and questions
+# around the view's first row, whose lines run down into it from above, then the rows in the view.
 func _get_line_rows() -> Array[DialogicTimelineRowModel.Row]:
 	var in_view := get_rows_between(0.0, size.y)
 	var first := rows.rows[in_view.x]
 	var around: Dictionary[DialogicTimelineRowModel.Row, bool] = {}
 	var context := first
 	while context:
-		if context.group_starter and context.group_starter != first:
-			around[context.group_starter] = true
 		context = context.parent
 		if context:
 			around[context] = true
@@ -675,7 +672,7 @@ static func get_group_line_alpha(visual_settings: DialogicVisualEditorSettings, 
 	return visual_settings.line_opacity * UNSELECTED_GROUP_LINE_FRACTION
 
 
-## The line from a group bar down past its last member's end marker, ending in a branch stroke.
+## The line from a question's bar down to its end marker, ending in a branch stroke.
 func _draw_group_line(starter: DialogicTimelineRowModel.Row, line_width: float) -> void:
 	var group_end := starter.get_group_end()
 	var origin := get_group_line_origin(starter)

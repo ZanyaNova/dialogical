@@ -39,7 +39,6 @@ var has_any_enabled_body_content := false
 # Whether a content body field shows (see DialogicTimelineRowModel.EventFields.shows_content()),
 # and whether a property one does (see properties_open).
 var _has_enabled_content := false
-var _was_group_starter := false
 var _has_enabled_properties := false
 ## Whether the properties panel is open: the body fields that aren't content (a choice's condition,
 ## requirement, Else). Closed on every load and never saved, so bubbles stay easy to browse. Held by
@@ -419,40 +418,29 @@ func is_group_starter() -> bool:
 	return group_starter == self
 
 
-## A folded group starter shows only its group bar, standing in for the whole run.
+## A folded question lists its choices in its bar and hides them.
 func is_group_folded() -> bool:
 	return is_group_starter() and group_folded
 
 
-## The last entry of this starter's run: the final member's end marker.
+## The last entry of this question: its end marker.
 func get_group_end() -> DialogicTimelineEntry:
 	return row.get_group_end().entry
 
 
-## Over the pill, or anywhere on a folded bar, which stands in for the group. An open bar's free
-## room past the pill belongs to the row.
-func is_group_bar_hovered() -> bool:
-	var rect: Rect2 = %GroupBar.get_global_rect() if group_folded else %GroupBar.get_pill().get_global_rect()
-	return %GroupBar.visible and rect.has_point(get_global_mouse_position())
-
-
-## Shows the group bar on a starter and hides this event's own panel while the run is folded.
+## A question's row is its group bar alone; other rows show their own panel.
 func update_group_bar() -> void:
 	%GroupBar.visible = is_group_starter()
-	%PanelIndent.visible = not is_group_folded()
+	%PanelIndent.visible = not is_group_starter()
 	update_contain_ui()
-	if is_group_starter() != _was_group_starter:
-		_was_group_starter = is_group_starter()
-		if _has_group_starter_only_fields():
-			recalculate_field_visibility()
 	if not is_group_starter():
 		return
 	var members := _get_group_rows()
 	var summaries := PackedStringArray()
 	for member in members:
 		summaries.append(get_display_text(member.event._get_group_summary(), member.event))
-	# Group fields (a name) stand where the event name would.
-	var count_text := "%ss · %d" % [resource.event_name, members.size()]
+	# The question's fields (a name) stand where a label would.
+	var count_text := "Choices · %d" % members.size()
 	if %GroupBar.get_fields().get_child_count() > 0:
 		count_text = "· %d" % members.size()
 	%GroupBar.refresh(resource.event_color, count_text, group_folded, summaries)
@@ -467,15 +455,11 @@ func _get_group_rows() -> Array[DialogicTimelineRowModel.Row]:
 	return []
 
 
-func _has_group_starter_only_fields() -> bool:
-	return field_list.any(func(field: Dictionary) -> bool: return field.get("group_starter_only", false))
-
-
 ## Global x where the row's visible content starts (its icon) and ends (its rightmost visible
-## field). A folded group spans its bar; a line hugging the right edge spans only itself, so its
+## field). A question spans its bar; a line hugging the right edge spans only itself, so its
 ## length shows on the minimap apart from the gap before it. The minimap draws bars from it.
 func get_content_span() -> Vector2:
-	if is_group_folded():
+	if is_group_starter():
 		var bar_rect: Rect2 = %GroupBar.get_global_rect()
 		return Vector2(bar_rect.position.x, bar_rect.end.x)
 	var hugging := _get_hugging_field()
@@ -523,7 +507,7 @@ func _sample_span(left: float, right: float) -> DialogicRowMetrics.SpanShape:
 	var span := DialogicRowMetrics.SpanShape.new()
 	var content := get_content_span()
 	span.start = content.x - left
-	if is_group_folded():
+	if is_group_starter():
 		span.end_inset = right - content.y
 		return span
 	var hugging := _get_hugging_field()
@@ -564,11 +548,8 @@ func set_warning(text:String= "") -> void:
 
 
 func set_indent(indent: int) -> void:
-	# A group starter's bar sits one level left of the run, like a branch header over its contents.
-	var bar_indent := 1 if is_group_starter() and indent > 0 else 0
 	var _scale := DialogicUtil.get_editor_scale()
-	add_theme_constant_override("margin_left", indent_size * (indent - bar_indent) * _scale)
-	%PanelIndent.add_theme_constant_override("margin_left", indent_size * bar_indent * _scale)
+	add_theme_constant_override("margin_left", indent_size * indent * _scale)
 	var moved := indent != current_indent_level
 	current_indent_level = indent
 	post_indent_update()
@@ -632,7 +613,7 @@ func _has_end() -> bool:
 
 
 func _draw() -> void:
-	if is_group_folded():
+	if is_group_starter():
 		return
 	if selected and _has_end() and not contained_events and not collapsed:
 		draw_string(
@@ -729,7 +710,7 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		var shows_inline: bool = in_body and display_info.get('inline_when_fits', false)
 		var is_content: bool = in_body and (shows_inline or display_info.get('content', false))
 		field_list.append({'node':null, 'info_index':info_index, 'location':p.location, 'inline_when_fits':shows_inline, 'content':is_content,
-				'read_only':display_info.get('read_only', false), 'group_starter_only':display_info.get('group_starter_only', false)})
+				'read_only':display_info.get('read_only', false)})
 		if display_info.get('autofocus', false) and p.location != DialogicEvent.Location.GROUP \
 				and _handoff_property.is_empty():
 			_handoff_property = p.name
@@ -932,11 +913,10 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 		var field: Dictionary = field_list[-1]
 		if p.has('condition'):
 			field['condition'] = p.condition
-			var starter_only: bool = field.get('group_starter_only', false)
 			if left_label:
-				field_list.append({'node': left_label, 'condition':p.condition, 'location':p.location, 'group_starter_only':starter_only})
+				field_list.append({'node': left_label, 'condition':p.condition, 'location':p.location})
 			if right_label:
-				field_list.append({'node': right_label, 'condition':p.condition, 'location':p.location, 'group_starter_only':starter_only})
+				field_list.append({'node': right_label, 'condition':p.condition, 'location':p.location})
 
 
 	update_contain_ui()
@@ -960,14 +940,12 @@ func _new_body_row(parent: Control) -> HFlowContainer:
 func recalculate_field_visibility() -> void:
 	# The row's rule, so this block agrees with rows that have none.
 	_has_enabled_content = DialogicTimelineRowModel.get_event_fields(resource).shows_content(
-			resource, text_inline, is_group_starter())
+			resource, text_inline)
 	_has_enabled_properties = false
 	for p in field_list:
 		var enabled := true
 		# Shown in the header instead, so it neither shows here nor counts as body content.
 		if p.get("inline_when_fits", false) and text_inline:
-			enabled = false
-		elif p.get("group_starter_only", false) and not is_group_starter():
 			enabled = false
 		elif p.has("condition") and not p.condition.is_empty():
 			enabled = _evaluate_visibility_condition(p)
@@ -1030,7 +1008,7 @@ func get_field_node(property_name:String) -> Node:
 # fields, so the second deferred call of a block with both does nothing.
 func _apply_autofocus() -> void:
 	var field := _autofocus_field
-	if _group_autofocus_field and is_group_starter() and _group_autofocus_field.is_visible_in_tree():
+	if _group_autofocus_field and _group_autofocus_field.is_visible_in_tree():
 		field = _group_autofocus_field
 	_autofocus_field = null
 	_group_autofocus_field = null
@@ -1253,7 +1231,6 @@ class _Indicator:
 	var default_value: Variant
 	var condition: String
 	var options: Array
-	var group_starter_only: bool
 	var glyph: Label
 
 
@@ -1374,7 +1351,6 @@ func _add_indicator(p: Dictionary, shortcode_defaults: Dictionary) -> void:
 		indicator.label_text = p.name.capitalize()
 	indicator.condition = p.get("condition", "")
 	indicator.options = display_info.get("options", [])
-	indicator.group_starter_only = display_info.get("group_starter_only", false)
 	indicator.glyph = Label.new()
 	indicator.glyph.text = display_info.get("indicator", DEFAULT_INDICATOR)
 	indicator.glyph.modulate.a = INDICATOR_OPACITY
@@ -1396,8 +1372,7 @@ func _update_indicators() -> void:
 		# A default the script can't report counts as an empty value ("", 0, false, {}).
 		var differs: bool = (true if value else false) if indicator.default_value == null 				else not _same_value(value, indicator.default_value)
 		var shown := differs and (indicator.condition.is_empty()
-				or _evaluate_visibility_condition({"condition": indicator.condition, "property": indicator.property})) \
-				and (not indicator.group_starter_only or is_group_starter())
+				or _evaluate_visibility_condition({"condition": indicator.condition, "property": indicator.property}))
 		indicator.glyph.visible = shown
 		if not shown:
 			continue
@@ -1638,7 +1613,7 @@ func _get_line_room(holder: Control) -> float:
 	var room := holder.size.x
 	if timeline_area:
 		var depth: int = row.depth if row else current_indent_level
-		var indent := DialogicRowMetrics.get_indent_width(depth, is_group_starter())
+		var indent := DialogicRowMetrics.get_indent_width(depth)
 		var x: float = global_position.x + indent + holder.global_position.x - %PanelContainer.global_position.x
 		# Whole pixels, as containers place them: a fraction past the edge would widen the row a pixel.
 		room = minf(room, floorf(timeline_area.get_room_to_edge(x) - _get_right_margin()))
@@ -1737,10 +1712,8 @@ func sample_metrics() -> DialogicRowMetrics.Sample:
 	var sample := DialogicRowMetrics.Sample.new()
 	sample.height = size.y
 	sample.properties_open = %PropertiesPanel.visible
-	var indent := DialogicRowMetrics.get_indent_width(current_indent_level, is_group_starter())
+	var indent := DialogicRowMetrics.get_indent_width(current_indent_level)
 	sample.span = _sample_span(global_position.x + indent, global_position.x + size.x)
-	if is_group_starter() and %GroupBar.visible:
-		sample.group_bar_height = %GroupBar.size.y
 	_sample_header_fields(sample, indent)
 	if _inline_slot == null:
 		return sample
@@ -1978,7 +1951,6 @@ func rebind(info: Array) -> void:
 	resource.ui_update_needed.connect(_on_resource_ui_update_needed)
 	resource.ui_update_warning.connect(set_warning)
 	set_warning()
-	_was_group_starter = false
 	_inline_needs_chips = false
 	_chip_scan_raw = ""
 	_chip_scan_has_chips = false

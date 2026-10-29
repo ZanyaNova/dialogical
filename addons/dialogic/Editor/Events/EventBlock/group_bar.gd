@@ -2,9 +2,9 @@
 class_name DialogicGroupBar
 extends MarginContainer
 
-## Header above a run of grouped events (Choices): their count in a pill, and the collapse chevron
-## at the row's right end. Folded, it stands in for the whole run and lists each member's summary
-## beside the pill.
+## A question's whole row (DialogicQuestionEvent): its fields and its choices' count in a pill,
+## and the fold chevron at the row's right end. Folded, it lists each choice's summary beside the
+## pill.
 
 signal fold_toggled(folded: bool)
 
@@ -44,8 +44,7 @@ func refresh(color: Color, count_text: String, folded: bool, summaries: PackedSt
 	%SummaryLabel.text = SUMMARY_SEPARATOR.join(summaries) if folded else ""
 
 
-## The pill's holder for the starter event's group fields (DialogicEvent.Location.GROUP), before
-## the count.
+## The pill's holder for the question's fields (DialogicEvent.Location.GROUP), before the count.
 func get_fields() -> HBoxContainer:
 	return %GroupFields
 
@@ -62,14 +61,6 @@ func get_pill() -> Control:
 
 func get_fold_button() -> Button:
 	return %FoldButton
-
-
-## Just the pill, as beside a sticky row's header: no summary room and no chevron, so the header
-## follows the pill as closely as a row's own fields follow each other.
-func show_pill_only() -> void:
-	%SummaryLabel.hide()
-	%FoldButton.hide()
-	add_theme_constant_override("margin_right", 0)
 
 
 func _update_pill_color() -> void:

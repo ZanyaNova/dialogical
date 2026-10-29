@@ -76,6 +76,12 @@ func _get_jump_target_name(_events: Array, _index: int) -> String:
 	return name
 
 
+## A new choice for this question, as the editor adds one. A question kind whose choices differ
+## returns its own.
+func _create_choice() -> DialogicChoiceEvent:
+	return DialogicChoiceEvent.new()
+
+
 ## The mode word saved as mode="…"; empty for a plain question. A subclass that is a mode of its
 ## own returns its word, and claims the lines that carry it (is_valid_event()).
 func _get_mode_word() -> String:
@@ -98,7 +104,7 @@ func _init() -> void:
 
 ## By path, so a subclass in another folder shows it too.
 func _get_icon() -> Resource:
-	return load("res://addons/dialogic/Modules/Choice/icon.svg")
+	return load("res://addons/dialogic/Modules/Choice/icon_choice_group.svg")
 
 #endregion
 
@@ -157,36 +163,27 @@ static func has_mode_word(string: String, word: String) -> bool:
 #region EDITOR REPRESENTATION
 ################################################################################
 
+## Every field sits in the bar, the question's whole row (DialogicEventBlock.update_group_bar()).
 func build_event_editor() -> void:
-	add_header_edit("name", ValueType.SINGLELINE_TEXT, {
+	add_group_edit("name", ValueType.SINGLELINE_TEXT, {
 			"placeholder": "Choices",
 			"autofocus": true,
 			"jump_target": true,
 			"tooltip": "A name for this question. Jumps can target it to ask the question again."})
 	# The cue field only means something to a game that registers chip providers; others never see it.
-	var has_cues := DialogicChipRegistry.has_providers()
-	if has_cues:
-		# Shown in the header only when set; edited in the properties.
-		add_header_edit("cue", ValueType.MULTILINE_TEXT, {
+	if DialogicChipRegistry.has_providers():
+		add_group_edit("cue", ValueType.MULTILINE_TEXT, {
 				"single_line": true,
-				"read_only": true,
-				"tooltip": "A cue the game runs when these choices appear (e.g. a camera); leaving a hovered choice returns to it."},
-				"!cue.is_empty()")
-	add_body_edit("visited_action", ValueType.FIXED_OPTIONS, {'left_text':'Picked before:',
-		'tooltip': "What these choices show for one the player already picked. Default follows the Choices settings.",
-		'options': [
-			{'label': 'Default', 'value': VisitedActions.DEFAULT},
-			{'label': 'Show', 'value': VisitedActions.SHOW},
-			{'label': 'Dim', 'value': VisitedActions.DIM},
-			{'label': 'Hide', 'value': VisitedActions.HIDE},
-		]})
-	if has_cues:
-		add_body_line_break()
-		add_body_edit("cue", ValueType.MULTILINE_TEXT, {
-				"single_line": true,
-				"left_text": "Cue:",
-				"indicator": "📷",
+				"placeholder": "📷",
 				"tooltip": "A cue the game runs when these choices appear (e.g. a camera); leaving a hovered choice returns to it."})
+	add_group_edit("visited_action", ValueType.FIXED_OPTIONS, {
+		'tooltip': "Picked before: what these choices show for one the player already picked. Default follows the Choices settings.",
+		'options': [
+			{'label': 'Picked: Default', 'value': VisitedActions.DEFAULT},
+			{'label': 'Picked: Show', 'value': VisitedActions.SHOW},
+			{'label': 'Picked: Dim', 'value': VisitedActions.DIM},
+			{'label': 'Picked: Hide', 'value': VisitedActions.HIDE},
+		]})
 
 #endregion
 
