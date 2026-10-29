@@ -655,6 +655,41 @@ func _index_jumps(events: Array) -> void:
 	jump_links.path = timeline_editor.current_resource.resource_path if timeline_editor.current_resource else ""
 	jump_links.index_rows(_row_model.rows, events)
 	_update_jump_target_buttons()
+	_update_minimap_highlight()
+
+
+# The minimap shows the selected row's jump links (a jump to its target, a target to the jumps aiming
+# at it) and the span of what a selected branch or group contains.
+func _update_minimap_highlight() -> void:
+	var minimap: DialogicTimelineMinimap = %TimelineArea.minimap
+	if minimap == null:
+		return
+	var selected := _row_model.get_selected()
+	var target: DialogicTimelineRowModel.Row = null
+	var sources: Array[DialogicTimelineRowModel.Row] = []
+	var span_top: DialogicTimelineRowModel.Row = null
+	var span_bottom: DialogicTimelineRowModel.Row = null
+	if selected.size() == 1:
+		var row := selected[0]
+		var jump := row.event as DialogicJumpEvent
+		if jump and jump_links.aims_here(jump):
+			target = jump_links.get_target_row(jump.label_name)
+			if target:
+				sources.append(row)
+		elif jump_links.has_sources(jump_links.get_target_name(row)):
+			target = row
+			sources.assign(jump_links.get_local_jumps(jump_links.get_target_name(row)))
+		if row.end:
+			span_top = row
+			span_bottom = row.end
+	elif selected.size() > 1:
+		# A selected group: its members, selected together by its bar.
+		var starter := selected[0].group_starter
+		if starter and selected.size() == starter.group_members.size() and selected.all(func(r): return r.group_starter == starter):
+			var last: DialogicTimelineRowModel.Row = starter.group_members[-1]
+			span_top = starter
+			span_bottom = last.end if last.end else last
+	minimap.set_highlight(target, sources, span_top, span_bottom)
 
 
 func _update_jump_target_buttons() -> void:
@@ -1641,6 +1676,7 @@ func visual_update_selection() -> void:
 	for row in _row_model.rows:
 		if row.entry:
 			_draw_selection(row)
+	_update_minimap_highlight()
 	%TimelineArea.update_selection()
 	%StickyHeaders.sync_selection()
 
