@@ -770,7 +770,10 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 				editor_node.icon = p.display_info.icon
 			editor_node.flat = true
 			editor_node.custom_minimum_size.x = 30 * DialogicUtil.get_editor_scale()
-			editor_node.pressed.connect(p.display_info.callable)
+			if p.display_info.get('go_to_jump', false):
+				editor_node.pressed.connect(_on_go_to_jump_pressed)
+			else:
+				editor_node.pressed.connect(p.display_info.callable)
 			field_list[-1]['callable'] = p.display_info.callable
 
 		## CUSTOM
@@ -834,6 +837,8 @@ func build_editor(build_header:bool = true, build_body:bool = false) ->  void:
 			_body_text_holder.add_child(editor_node)
 			placed = _body_text_holder
 		location.add_child(placed)
+		if p.get('display_info', {}).get('jump_target', false) and mirror_of == null:
+			_add_target_button(location, placed.get_index() + 1)
 		var is_dialogue: bool = p.get('display_info', {}).get('dialogue', false)
 		_style_field(editor_node, is_dialogue, p.get('display_info', {}).get('character', false))
 		if is_dialogue and p.location == 0:
@@ -1046,6 +1051,49 @@ func take_handoff_focus() -> void:
 
 # The name a jump target field held when it took focus, by property.
 var _jump_names_before := {}
+# Beside a jump target's name: returns to the jump last arrived from, and lists them all on hover.
+var _target_button: Button = null
+
+const TARGET_ICON_PATH := "res://addons/dialogic/Editor/Images/Pieces/jump_target.svg"
+
+
+func _on_go_to_jump_pressed() -> void:
+	if row and visual_editor:
+		visual_editor.go_to_jump_target(row)
+
+
+# Its slot stays while no jump aims here, unseen and inert, so the row's layout doesn't change with it.
+func _add_target_button(location: Control, at: int) -> void:
+	_target_button = Button.new()
+	_target_button.flat = true
+	_target_button.icon = load(TARGET_ICON_PATH)
+	_target_button.tooltip_text = "Back to the jump you came from. Hover to list every jump aiming here."
+	_target_button.pressed.connect(_on_target_button_pressed)
+	_target_button.mouse_entered.connect(_on_target_button_hovered)
+	location.add_child(_target_button)
+	location.move_child(_target_button, at)
+	update_jump_target_button()
+
+
+## Shows the target button while a jump aims at this block's target.
+func update_jump_target_button() -> void:
+	if _target_button == null:
+		return
+	var targeted: bool = row != null and visual_editor != null \
+			and visual_editor.jump_links.has_sources(visual_editor.jump_links.get_target_name(row))
+	_target_button.modulate.a = 1.0 if targeted else 0.0
+	_target_button.mouse_filter = MOUSE_FILTER_STOP if targeted else MOUSE_FILTER_IGNORE
+	_target_button.focus_mode = FOCUS_NONE
+
+
+func _on_target_button_pressed() -> void:
+	if row and visual_editor:
+		visual_editor.return_to_jump_source(row)
+
+
+func _on_target_button_hovered() -> void:
+	if row and visual_editor:
+		visual_editor.show_jump_sources(row, _target_button)
 
 
 func _watch_jump_target_name(edit: LineEdit, property: String) -> void:

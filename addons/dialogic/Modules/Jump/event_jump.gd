@@ -121,6 +121,9 @@ func build_event_editor() -> void:
 		'empty_text':'the beginning',
 		'suggestions_func':get_label_suggestions,
 		'editor_icon':["ArrowRight", "EditorIcons"]})
+	# The editor follows it (display_info "go_to_jump"): its target's timeline opens if need be.
+	add_header_button("", Callable(), "Go to the target, opening its timeline if it is another.",
+			["ArrowRight", "EditorIcons"], "", {"go_to_jump": true})
 
 
 func get_timeline_suggestions(_filter:String= "") -> Dictionary:

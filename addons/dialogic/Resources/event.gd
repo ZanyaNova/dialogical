@@ -613,14 +613,16 @@ func add_header_edit(variable:String, editor_type := ValueType.LABEL, extra_info
 		})
 
 
-func add_header_button(text:String, callable:Callable, tooltip:String, icon: Variant = null, condition:= "") -> void:
+func add_header_button(text:String, callable:Callable, tooltip:String, icon: Variant = null, condition:= "", extra_info := {}) -> void:
+	var display_info := {'text':text, 'tooltip':tooltip, 'callable':callable, 'icon':icon}
+	display_info.merge(extra_info)
 	editor_list.append({
 		"name"			: "Button",
 		"type" 			: TYPE_STRING,
 		"location" 		: Location.HEADER,
 		"usage" 		: PROPERTY_USAGE_DEFAULT,
 		"field_type" : ValueType.BUTTON,
-		"display_info" 	: {'text':text, 'tooltip':tooltip, 'callable':callable, 'icon':icon},
+		"display_info" 	: display_info,
 		"condition" 	: condition,
 	})
 
