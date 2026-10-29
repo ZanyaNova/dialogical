@@ -2,12 +2,11 @@
 class_name DialogicChoiceEvent
 extends DialogicEvent
 
-## Event that allows adding choices. Needs to go after a text event (or another choices EndBranch).
+## One choice of a question (DialogicQuestionEvent, its parent): its text, the condition and
+## requirement that allow it, and the events that play when it is picked. What belongs to the
+## question as a whole lives on the question.
 
 enum ElseActions {HIDE=0, DISABLE=1, DEFAULT=2}
-## What a question shows for a choice the player already picked once. DEFAULT takes the
-## 'dialogic/choices/visited_behaviour' project setting.
-enum VisitedActions {DEFAULT=0, SHOW=1, DIM=2, HIDE=3}
 
 
 ### Settings
@@ -36,16 +35,6 @@ enum VisitedActions {DEFAULT=0, SHOW=1, DIM=2, HIDE=3}
 ## An opaque cue the game runs while this choice is hovered or focused, handed over by
 ## the Choices subsystem's choice_hovered signal. Dialogic never reads it; a chip field edits it.
 @export var hover_cue := ""
-## A note naming this run of choices in the editor's group bar; empty shows "Choices". Only the
-## run's first choice's is shown, and nothing reads it at runtime.
-@export var group_name := ""
-## An opaque cue the game runs when this run of choices appears (question_shown's 'group_cue'),
-## and again when a hovered choice is left. Only the run's first choice's is used; Dialogic never
-## reads it.
-@export var group_cue := ""
-## What this run of choices shows for choices already picked; DialogicChoiceVisits remembers
-## them. Only the run's first choice's is used.
-@export var visited_action := VisitedActions.DEFAULT
 
 
 ## UI helper
@@ -75,22 +64,17 @@ static var _regex_by_prefix: Dictionary[String, RegEx] = {}
 #region EXECUTION
 ################################################################################
 
-## A closed question (see _is_question_closed()) is passed over as if its choices weren't there.
+## Its question shows it and runs its branch from the event after it, so a choice is only reached
+## outside a question, which loading the timeline never leaves.
 func _execute() -> void:
-	var index := dialogic.current_event_idx
-	if not dialogic.Choices.is_question(index):
-		return
-	if dialogic.Choices.is_open_question(index):
-		dialogic.current_state = dialogic.States.AWAITING_CHOICE
-		dialogic.Choices.show_current_question(false)
-	else:
-		dialogic.Choices.pass_question(index)
+	push_error("[Dialogic] Choice '%s' was reached outside a question." % text)
+	finish()
 
 
-## Asked of a question's first choice: whether the question is spent and is passed over without
-## showing. events are the timeline's, end branches included; index is this event's.
-func _is_question_closed(_events: Array, _index: int) -> bool:
-	return false
+## The question a run of this choice is wrapped in when it has none (DialogicTimeline.process()).
+## A choice kind whose question differs returns its own.
+func _create_question() -> DialogicQuestionEvent:
+	return DialogicQuestionEvent.new()
 
 
 ## Called when the player picks this choice, before its branch runs. events are the timeline's,
@@ -105,8 +89,9 @@ func _get_line_prefix() -> String:
 	return "-"
 
 
+## A picked choice's branch ends past its siblings: only its question starts the branch.
 func _is_branch_starter() -> bool:
-	return dialogic.Choices.is_question(dialogic.current_timeline_events.find(self))
+	return false
 
 
 ## The picker gives a res:// path; the UID survives the file moving. A file without a UID yet
@@ -141,7 +126,6 @@ func _init() -> void:
 	event_category = "Branch"
 	event_sorting_index = 0
 	can_contain_events = true
-	wants_to_group = true
 
 
 # return a control node that should show on the END BRANCH node
@@ -166,43 +150,25 @@ func _get_group_summary() -> String:
 	return text.strip_edges()
 
 
-## Whether the choice at index in events starts its run, the question's first choice: the event
-## before it is not the end of another choice. events include end branches, as a timeline's do.
-## A named question is a jump target: jumping to its name asks it again.
-func _get_jump_target_name(events: Array, index: int) -> String:
-	return group_name if starts_group(events, index) else ""
-
-
-## The run's first choice holds group_name and group_cue.
-static func starts_group(events: Array, index: int) -> bool:
+## Whether the choice at index in events is the first of a run of choices: the event before it
+## is not the end of another choice. events include end branches, as a timeline's do.
+static func starts_run(events: Array, index: int) -> bool:
 	if index <= 0 or not events[index - 1] is DialogicEndBranchEvent:
 		return true
+	return not events[get_opener_index(events, index - 1)] is DialogicChoiceEvent
+
+
+## The index of the branching event whose branch holds index; -1 at the top level.
+static func get_parent_index(events: Array, index: int) -> int:
 	var depth := 0
 	for i in range(index - 1, -1, -1):
 		if events[i] is DialogicEndBranchEvent:
 			depth += 1
 		elif events[i].can_contain_events:
-			depth -= 1
 			if depth == 0:
-				return not events[i] is DialogicChoiceEvent
-	return true
-
-
-## The index of the first choice of the question holding the choice at index.
-static func get_question_start(events: Array, index: int) -> int:
-	while not starts_group(events, index):
-		index = get_opener_index(events, index - 1)
-	return index
-
-
-## The indexes of the choices of the question starting at first_index.
-static func get_question_choices(events: Array, first_index: int) -> Array[int]:
-	var choices: Array[int] = []
-	var index := first_index
-	while index < len(events) and events[index] is DialogicChoiceEvent:
-		choices.append(index)
-		index = get_end_index(events, index) + 1
-	return choices
+				return i
+			depth -= 1
+	return -1
 
 
 ## The index of the end branch closing the branching event at opener_index.
@@ -296,8 +262,6 @@ func from_text(string:String) -> void:
 
 func get_shortcode_parameters() -> Dictionary:
 	return {
-		"group_name"	: {"property": "group_name", 		"default": ""},
-		"group_cue"		: {"property": "group_cue", 		"default": ""},
 		"else"			: {"property": "else_action", 		"default": ElseActions.DEFAULT,
 									"suggestions": func(): return {
 										"Default"	:{'value':ElseActions.DEFAULT, 'text_alt':['default']},
@@ -306,12 +270,6 @@ func get_shortcode_parameters() -> Dictionary:
 		"alt_text"		: {"property": "disabled_text", 	"default": ""},
 		"requirement"	: {"property": "requirement_uid", 	"default": ""},
 		"hover"			: {"property": "hover_cue", 		"default": ""},
-		"visited"		: {"property": "visited_action", 	"default": VisitedActions.DEFAULT,
-									"suggestions": func(): return {
-										"Default"	:{'value':VisitedActions.DEFAULT, 'text_alt':['default']},
-										"Show"		:{'value':VisitedActions.SHOW, 'text_alt':['show']},
-										"Dim"		:{'value':VisitedActions.DIM, 'text_alt':['dim']},
-										"Hide"		:{'value':VisitedActions.HIDE, 'text_alt':['hide']}}},
 		"extra_data"	: {"property": "extra_data", 		"default": {}, "custom_stored":true},
 		}
 
@@ -344,21 +302,8 @@ func _get_property_original_translation(property:String) -> String:
 ################################################################################
 
 func build_event_editor() -> void:
-	add_group_edit("group_name", ValueType.SINGLELINE_TEXT, {
-			"placeholder": "Choices",
-			"autofocus": true,
-			"enter_focuses": "text",
-			"jump_target": true,
-			"tooltip": "A name for this group of choices. Jumps can target it to ask the question again."})
-	# The cue fields only mean something to a game that registers chip providers; others never see them.
+	# The cue field only means something to a game that registers chip providers; others never see it.
 	var has_cues := DialogicChipRegistry.has_providers()
-	if has_cues:
-		# Shown in the bar only when set; edited in the run's first choice's properties.
-		add_group_edit("group_cue", ValueType.MULTILINE_TEXT, {
-				"single_line": true,
-				"read_only": true,
-				"tooltip": "A cue the game runs when these choices appear (e.g. a camera); leaving a hovered choice returns to it."},
-				"!group_cue.is_empty()")
 	# A line, as a text event's: in the header while it fits there, wrapping in the body beyond.
 	add_body_edit("text", ValueType.MULTILINE_TEXT, {'autofocus':true, 'inline_when_fits':true, 'dialogue':true,
 			'no_line_breaks':true})
@@ -399,24 +344,7 @@ func build_event_editor() -> void:
 			'indicator':'"',
 			'placeholder':'(Empty for same)'}, 'allow_alt_text()')
 	add_body_line_break()
-	add_body_edit("visited_action", ValueType.FIXED_OPTIONS, {'left_text':'Picked before:',
-		'group_starter_only': true,
-		'tooltip': "What these choices show for one the player already picked. Default follows the Choices settings.",
-		'options': [
-			{'label': 'Default', 'value': VisitedActions.DEFAULT},
-			{'label': 'Show', 'value': VisitedActions.SHOW},
-			{'label': 'Dim', 'value': VisitedActions.DIM},
-			{'label': 'Hide', 'value': VisitedActions.HIDE},
-		]})
-	add_body_line_break()
 	if has_cues:
-		add_body_edit("group_cue", ValueType.MULTILINE_TEXT, {
-				"single_line": true,
-				"left_text": "Group cue:",
-				"indicator": "📷",
-				"group_starter_only": true,
-				"tooltip": "A cue the game runs when these choices appear (e.g. a camera); leaving a hovered choice returns to it."})
-		add_body_line_break()
 		add_body_edit("hover_cue", ValueType.MULTILINE_TEXT, {
 				"single_line": true,
 				"left_text": "Hover:",

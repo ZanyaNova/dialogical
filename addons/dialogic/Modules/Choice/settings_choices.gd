@@ -7,7 +7,7 @@ func _refresh() -> void:
 	%FalseBehaviour.select(ProjectSettings.get_setting('dialogic/choices/def_false_behaviour', 0))
 	%HotkeyType.select(ProjectSettings.get_setting('dialogic/choices/hotkey_behaviour', 0))
 	%VisitedBehaviour.select(%VisitedBehaviour.get_item_index(ProjectSettings.get_setting(
-			'dialogic/choices/visited_behaviour', DialogicChoiceEvent.VisitedActions.SHOW)))
+			'dialogic/choices/visited_behaviour', DialogicQuestionEvent.VisitedActions.SHOW)))
 
 	var reveal_delay: float = ProjectSettings.get_setting('dialogic/choices/reveal_delay', 0)
 	var reveal_by_input: bool = ProjectSettings.get_setting('dialogic/choices/reveal_by_input', false)

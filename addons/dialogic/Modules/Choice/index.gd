@@ -3,7 +3,7 @@ extends DialogicIndexer
 
 
 func _get_events() -> Array:
-	return [this_folder.path_join('event_choice.gd')]
+	return [this_folder.path_join('event_question.gd'), this_folder.path_join('event_choice.gd')]
 
 
 func _get_subsystems() -> Array:

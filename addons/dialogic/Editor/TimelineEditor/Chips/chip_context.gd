@@ -12,7 +12,7 @@ var timeline: DialogicTimeline = null
 var events: Array[DialogicEvent] = []
 ## Index in events of the event holding the chip; -1 when its line is no event.
 var event_index := -1
-## The event property of the chip field the chip is in (e.g. "text", "hover_cue", "group_cue");
+## The event property of the chip field the chip is in (e.g. "text", "hover_cue", a question's "cue");
 ## empty in the text editor, whose lines hold whole events.
 var property := ""
 ## Raw shortcode of the chip the popup was opened on; empty when inserting a new one.
