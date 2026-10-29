@@ -5,8 +5,8 @@ extends Control
 ## Code-editor style overview of the timeline, in place of its vertical scroll bar. Each visible
 ## row is a rounded bar in its event color; a box marks the viewport. A click centers the view on
 ## the row under it, for local hops; the scroll bar beside it is for long moves. A rule across the
-## map marks each named jump target (a label or a named choice group), and label_strip names them
-## and jumps to them.
+## map marks each row that hides rows (a collapsed branch or folded group), and label_strip names
+## the jump targets (a label or a named choice group) and jumps to them.
 ## Reads rows, offsets and spans from the row model, never from blocks.
 
 ## Width of the minimap, in unscaled pixels.
@@ -41,9 +41,10 @@ const COLLAPSED_LINE_HEIGHT := 1.0
 ## Opacity of the viewport box at rest, and while hovered or dragged.
 const VIEWPORT_ALPHA := 0.08
 const VIEWPORT_ACTIVE_ALPHA := 0.16
-## The rule across the map at each label row: its thickness, in unscaled pixels, and its opacity.
-const LABEL_RULE_HEIGHT := 1.0
-const LABEL_RULE_ALPHA := 0.3
+## The rule across the map under each row that hides rows (a collapsed branch or folded group): its
+## thickness, in unscaled pixels, and its opacity.
+const HIDDEN_RULE_HEIGHT := 1.0
+const HIDDEN_RULE_ALPHA := 0.3
 ## Label icons on label_strip, in unscaled pixels: half the timeline's icon, and the room either side.
 const LABEL_ICON_SIZE := DialogicUtil.EVENT_ICON_SIZE / 2.0
 const LABEL_STRIP_PADDING := 5.0
@@ -99,6 +100,8 @@ class Bar:
 	var color: Color
 	## Whether its row shows an issue: a dot marks its corner.
 	var has_issue := false
+	## Whether it is the line marking the rows its row hides: a rule crosses the map there.
+	var marks_hidden := false
 
 	func _init(bar_rect: Rect2, bar_color: Color) -> void:
 		rect = bar_rect
@@ -112,9 +115,6 @@ class LabelMark:
 	var name: String
 	## The row's top, in map pixels after the map's scroll offset.
 	var y: float
-	## Whether the map draws a rule across it. A named choice group's rule shows only while it is
-	## folded, so an open question doesn't cut the map.
-	var ruled := true
 
 	func _init(mark_row: DialogicTimelineRowModel.Row, mark_name: String, mark_y: float) -> void:
 		row = mark_row
@@ -516,6 +516,7 @@ static func stitch_bars(rows: Array[Descriptor], map_width: float, timeline_widt
 		if row.marks_hidden:
 			var line := maxf(COLLAPSED_LINE_HEIGHT * _scale, 1.0)
 			bars.append(Bar.new(Rect2(indent_x, y + height - line, map_width - indent_x, line), color))
+			bars[-1].marks_hidden = true
 	return bars
 
 
@@ -638,7 +639,6 @@ func get_label_marks(first: int, last: int) -> Array[LabelMark]:
 		var target_name := jump_links.get_target_name(row)
 		if not target_name.is_empty() and row.is_shown():
 			var mark := LabelMark.new(row, target_name, _rows.get_offset(row) * map_scale - map_offset)
-			mark.ruled = not row.event is DialogicQuestionEvent or row.is_group_folded()
 			marks.append(mark)
 	return marks
 
@@ -648,7 +648,7 @@ static func marks_match(a: Array[LabelMark], b: Array[LabelMark]) -> bool:
 	if a.size() != b.size():
 		return false
 	for i in a.size():
-		if a[i].row != b[i].row or a[i].name != b[i].name or a[i].ruled != b[i].ruled or absf(a[i].y - b[i].y) >= 1.0:
+		if a[i].row != b[i].row or a[i].name != b[i].name or absf(a[i].y - b[i].y) >= 1.0:
 			return false
 	return true
 
@@ -662,13 +662,12 @@ func _draw() -> void:
 	for bar in _drawn_bars:
 		_bar_style.bg_color = bar.color
 		draw_style_box(_bar_style, bar.rect)
-	# Over the bars, along the top of each label row, kept on the map at its ends.
-	var thick := maxf(LABEL_RULE_HEIGHT * DialogicUtil.get_editor_scale(), 1.0)
-	var rule_color := Color(1, 1, 1, LABEL_RULE_ALPHA)
-	for mark in _label_marks:
-		if not mark.ruled:
-			continue
-		draw_rect(Rect2(0.0, clampf(mark.y - thick / 2.0, 0.0, size.y - thick), size.x, thick), rule_color)
+	# Over the bars, along the bottom of each row that hides rows, kept on the map at its ends.
+	var thick := maxf(HIDDEN_RULE_HEIGHT * DialogicUtil.get_editor_scale(), 1.0)
+	var rule_color := Color(1, 1, 1, HIDDEN_RULE_ALPHA)
+	for bar in _drawn_bars:
+		if bar.marks_hidden:
+			draw_rect(Rect2(0.0, clampf(bar.rect.position.y, 0.0, size.y - thick), size.x, thick), rule_color)
 	# Last, so no bar covers a dot; it pokes out past its bar's corner.
 	var radius := ISSUE_DOT_RADIUS * DialogicUtil.get_editor_scale()
 	var outline := ISSUE_DOT_OUTLINE * DialogicUtil.get_editor_scale()
