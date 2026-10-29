@@ -181,12 +181,48 @@ func process() -> void:
 		for i in range(len(prev_indent)):
 			processed_events.append(end_event.duplicate())
 
-	events = processed_events
+	events = _wrap_bare_choices(processed_events)
 	events_processed = true
 
 	if indent_format.is_empty():
 		indent_format = "\t"
 
+
+
+## Wraps each run of choices with no question in one, as upstream timelines and hand-typed choices
+## have none, so every choice has its question (DialogicChoiceEvent._create_question()). The
+## question takes the run's blank lines above; text_lines_indexed moves with the events.
+func _wrap_bare_choices(processed: Array) -> Array:
+	var wrapped := []
+	var new_index := PackedInt32Array()
+	new_index.resize(len(processed))
+	# Old index of a run's last end branch -> how many questions close after it.
+	var closes_after := {}
+	for i in len(processed):
+		var event: DialogicEvent = processed[i]
+		if event is DialogicChoiceEvent and DialogicChoiceEvent.starts_run(processed, i):
+			var parent := DialogicChoiceEvent.get_parent_index(processed, i)
+			if parent < 0 or not processed[parent] is DialogicQuestionEvent:
+				var question := (event as DialogicChoiceEvent)._create_question()
+				question.empty_lines_above = event.empty_lines_above
+				event.empty_lines_above = 0
+				question.update_text_version()
+				wrapped.append(question)
+				var last_choice: int = DialogicQuestionEvent.get_choices(processed, i - 1)[-1]
+				var end := DialogicChoiceEvent.get_end_index(processed, last_choice)
+				closes_after[end] = closes_after.get(end, 0) + 1
+		new_index[i] = len(wrapped)
+		wrapped.append(event)
+		for n in closes_after.get(i, 0):
+			wrapped.append(DialogicEndBranchEvent.new())
+	# A run whose last branch never closed closes at the end.
+	for n in closes_after.get(len(processed), 0):
+		wrapped.append(DialogicEndBranchEvent.new())
+	if len(wrapped) != len(processed):
+		for line: int in text_lines_indexed:
+			var old: int = text_lines_indexed[line]
+			text_lines_indexed[line] = new_index[old] if old < len(processed) else len(wrapped)
+	return wrapped
 
 
 ## This method makes sure that all events in a timeline are correctly reset

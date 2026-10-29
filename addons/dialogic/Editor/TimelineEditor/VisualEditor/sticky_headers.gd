@@ -3,8 +3,8 @@ class_name DialogicStickyHeaders
 extends DialogicTimelineRows
 
 ## Context rows pinned over the top of the visual timeline: one row per branch the topmost
-## visible event sits inside. A grouped branch (a Choice) shows its group's pill and its own
-## header side by side. Each part is a real DialogicEventBlock copying its timeline row, so it
+## visible event sits inside. A choice shows its question's pill and its own header side by side,
+## standing for both. Each part is a real DialogicEventBlock copying its timeline row, so it
 ## looks the same and its fields stay editable. Everything here reads the row model, never the
 ## timeline's blocks, so a row shows whether or not its block is built. Clicks, drops and reveals
 ## resolve to the timeline row.
@@ -34,9 +34,8 @@ const PREVIEW_SEPARATOR := "  ·  "
 ## refresh() showed other rows or changed the stack's height.
 signal stack_changed
 
-## One sticky row. A branch row shows branch's header, after its group's pill when it is a
-## grouped event. A group row shows only the pill of starter's group, for when the run's own
-## members are at the top.
+## One sticky row. A branch row shows branch's header, after its question's pill when it is a
+## choice. A group row shows only a question's pill, for when its own choices are at the top.
 class Row:
 	## The branch whose header this row shows, or null for a group row.
 	var branch: DialogicTimelineRowModel.Row
@@ -312,7 +311,8 @@ func _get_context(top: DialogicTimelineRowModel.Row, stack_bottom: float) -> Arr
 		context.push_front(Row.new(null, starter))
 	var branch := top.parent
 	while branch:
-		if not branch.collapsed:
+		# A question shows as the pill beside its choice's header, so one row holds both.
+		if not branch.collapsed and not branch.is_group_starter():
 			context.push_front(Row.new(branch, branch.group_starter))
 		branch = branch.parent
 	return context.slice(maxi(context.size() - MAX_ROWS, 0))
@@ -449,6 +449,7 @@ func _create_row(branch: DialogicTimelineRowModel.Row, starter: DialogicTimeline
 	add_child(row.container)
 	if starter:
 		row.bar_copy = _create_copy(row, starter, true)
+		row.bar_copy.show_pill_fields_only()
 		# Alone, the pill row spans the width so its chevron ends it; beside a header, the header's
 		# chevron ends the row and clicking the pill still folds the group.
 		row.bar_copy.size_flags_horizontal = SIZE_SHRINK_BEGIN if branch else SIZE_EXPAND_FILL
@@ -609,7 +610,7 @@ func _on_part_gui_input(event: InputEvent, row: Row, on_pill: bool) -> void:
 	elif event is InputEventMouseMotion and _press_armed \
 			and DialogicTimelineArea.is_past_drag_threshold(_press_position, get_global_mouse_position()):
 		_press_armed = false
-		_editor.drag_row(timeline_row, on_pill)
+		_editor.drag_row(timeline_row)
 
 
 func _on_pill_fold_toggled(_folded: bool, row: Row) -> void:

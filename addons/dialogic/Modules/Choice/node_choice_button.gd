@@ -40,7 +40,7 @@ signal choice_selected
 @export var text_node: Node
 
 ## The modulate a choice picked before takes when its question dims those
-## (DialogicChoiceEvent.visited_action). Other choices keep this button's own modulate.
+## (DialogicQuestionEvent.visited_action). Other choices keep this button's own modulate.
 @export var dimmed_modulate := Color(1, 1, 1, 0.5)
 
 ## The modulate this button was authored with, restored when a choice isn't dimmed.

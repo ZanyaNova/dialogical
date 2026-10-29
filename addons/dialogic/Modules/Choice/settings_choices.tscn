@@ -143,11 +143,11 @@ text = "Choices picked before"
 layout_mode = 2
 tooltip_text = "What a question shows for a choice the player already picked once.
 
-A choice group can override this in its first choice's properties."
+A question can override this in its bar."
 texture = SubResource("ImageTexture_udy8i")
 hint_text = "What a question shows for a choice the player already picked once.
 
-A choice group can override this in its first choice's properties."
+A question can override this in its bar."
 
 [node name="VisitedBehaviour" type="OptionButton" parent="VBoxContainer"]
 unique_name_in_owner = true
@@ -160,6 +160,41 @@ popup/item_1/text = "Dim"
 popup/item_1/id = 2
 popup/item_2/text = "Hide"
 popup/item_2/id = 3
+
+[node name="NewQuestionModeLabel" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="VBoxContainer/NewQuestionModeLabel"]
+layout_mode = 2
+text = "New questions start as"
+
+[node name="HintTooltip" parent="VBoxContainer/NewQuestionModeLabel" instance=ExtResource("2_nxutt")]
+layout_mode = 2
+tooltip_text = "The mode a question added in the editor starts in. A question's bar changes its own."
+texture = SubResource("ImageTexture_udy8i")
+hint_text = "The mode a question added in the editor starts in. A question's bar changes its own."
+
+[node name="NewQuestionMode" type="OptionButton" parent="VBoxContainer"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="ContinueTextLabel" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="VBoxContainer/ContinueTextLabel"]
+layout_mode = 2
+text = "Explore questions' Continue"
+
+[node name="HintTooltip" parent="VBoxContainer/ContinueTextLabel" instance=ExtResource("2_nxutt")]
+layout_mode = 2
+tooltip_text = "The text of the choice an Explore question always offers, which moves on past it. A question's bar can give its own."
+texture = SubResource("ImageTexture_udy8i")
+hint_text = "The text of the choice an Explore question always offers, which moves on past it. A question's bar can give its own."
+
+[node name="ContinueText" type="LineEdit" parent="VBoxContainer"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "(Continue)"
 
 [node name="HSeparator" type="HSeparator" parent="."]
 layout_mode = 2
@@ -203,4 +238,6 @@ popup/item_1/id = 1
 [connection signal="value_changed" from="VBoxContainer/Delay" to="." method="_on_Delay_value_changed"]
 [connection signal="item_selected" from="VBoxContainer/FalseBehaviour" to="." method="_on_FalseBehaviour_item_selected"]
 [connection signal="item_selected" from="VBoxContainer/VisitedBehaviour" to="." method="_on_visited_behaviour_item_selected"]
+[connection signal="item_selected" from="VBoxContainer/NewQuestionMode" to="." method="_on_new_question_mode_item_selected"]
+[connection signal="text_changed" from="VBoxContainer/ContinueText" to="." method="_on_continue_text_changed"]
 [connection signal="item_selected" from="VBoxContainer3/HotkeyType" to="." method="_on_HotkeyType_item_selected"]

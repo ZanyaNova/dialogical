@@ -10,7 +10,10 @@ extends DialogicEvent
 ################################################################################
 
 func _execute() -> void:
-	dialogic.current_event_idx = find_next_index()-1
+	var events: Array = dialogic.current_timeline_events
+	var opener_index := get_opening_index()
+	var back: int = events[opener_index]._get_branch_return_index(events, opener_index)
+	dialogic.current_event_idx = (back if back >= 0 else find_next_index()) - 1
 	finish()
 
 

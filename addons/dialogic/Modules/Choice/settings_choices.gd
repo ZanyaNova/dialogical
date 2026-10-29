@@ -7,7 +7,9 @@ func _refresh() -> void:
 	%FalseBehaviour.select(ProjectSettings.get_setting('dialogic/choices/def_false_behaviour', 0))
 	%HotkeyType.select(ProjectSettings.get_setting('dialogic/choices/hotkey_behaviour', 0))
 	%VisitedBehaviour.select(%VisitedBehaviour.get_item_index(ProjectSettings.get_setting(
-			'dialogic/choices/visited_behaviour', DialogicChoiceEvent.VisitedActions.SHOW)))
+			'dialogic/choices/visited_behaviour', DialogicQuestionEvent.VisitedActions.SHOW)))
+	_refresh_new_question_mode()
+	%ContinueText.text = ProjectSettings.get_setting(DialogicQuestionEvent.CONTINUE_TEXT_SETTING, "")
 
 	var reveal_delay: float = ProjectSettings.get_setting('dialogic/choices/reveal_delay', 0)
 	var reveal_by_input: bool = ProjectSettings.get_setting('dialogic/choices/reveal_by_input', false)
@@ -34,6 +36,28 @@ func _on_FalseBehaviour_item_selected(index) -> void:
 
 func _on_visited_behaviour_item_selected(index: int) -> void:
 	ProjectSettings.set_setting('dialogic/choices/visited_behaviour', %VisitedBehaviour.get_item_id(index))
+	ProjectSettings.save()
+
+
+# Every registered kind's modes, as the question bar's Mode field lists them.
+func _refresh_new_question_mode() -> void:
+	%NewQuestionMode.clear()
+	var current := str(ProjectSettings.get_setting(DialogicQuestionEvent.NEW_QUESTION_MODE_SETTING, ""))
+	for kind in DialogicQuestionEvent.get_kinds():
+		for word in kind._get_mode_words():
+			%NewQuestionMode.add_item(DialogicQuestionEvent.get_mode_label(word))
+			%NewQuestionMode.set_item_metadata(%NewQuestionMode.item_count - 1, word)
+			if word == current:
+				%NewQuestionMode.select(%NewQuestionMode.item_count - 1)
+
+
+func _on_new_question_mode_item_selected(index: int) -> void:
+	ProjectSettings.set_setting(DialogicQuestionEvent.NEW_QUESTION_MODE_SETTING, %NewQuestionMode.get_item_metadata(index))
+	ProjectSettings.save()
+
+
+func _on_continue_text_changed(new_text: String) -> void:
+	ProjectSettings.set_setting(DialogicQuestionEvent.CONTINUE_TEXT_SETTING, new_text)
 	ProjectSettings.save()
 
 

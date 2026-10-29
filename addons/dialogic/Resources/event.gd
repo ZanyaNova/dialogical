@@ -35,8 +35,6 @@ var needs_indentation := false
 var can_contain_events := false
 ## If [can_contain_events] is true this is a reference to the end branch event
 var end_branch_event: DialogicEndBranchEvent = null
-## If this is true this event will group with other similar events (like choices do).
-var wants_to_group := false
 ## If true the body shows a list (e.g. a field of changes), so the visual editor always draws its
 ## line, which ends in a stroke under the list, even with branch lines off.
 var body_shows_list := false
@@ -82,8 +80,8 @@ var event_category := "Other"
 
 ### Editor UI creation ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-## To differentiate fields that should go to the header and to the body. GROUP fields sit in the
-## group bar over a run of grouping events (wants_to_group), shown on the run's first event only.
+## To differentiate fields that should go to the header and to the body. GROUP fields sit in a
+## question's bar (DialogicQuestionEvent), which is its whole row.
 enum Location {HEADER, BODY, GROUP}
 
 ## To differentiate the different types of fields for event properties in the visual editor
@@ -162,8 +160,15 @@ func _get_end_branch_control() -> Control:
 	return null
 
 
-## To be overridden. Only called if [member wants_to_group] is `true`.
-## Short text naming this event in its folded group bar, e.g. a choice's text.
+## To be overridden by a branching event whose branch, once played to its end, plays something
+## other than what follows: the index of the event to play next, or -1 to move on as usual.
+## events are the timeline's, end branches included; index is this event's.
+func _get_branch_return_index(_events: Array, _index: int) -> int:
+	return -1
+
+
+## To be overridden by a question's choices. Short text naming this event in its question's
+## folded bar, e.g. a choice's text.
 func _get_group_summary() -> String:
 	return event_name
 
@@ -641,9 +646,8 @@ func add_body_edit(variable:String, editor_type := ValueType.LABEL, extra_info:=
 		})
 
 
-## A field in the group bar of a run of this event (see [enum Location]); only for events with
-## [member wants_to_group]. Stored on the event, so the run's first event holds the group's value.
-## extra_info "read_only" shows the value without editing it (edit it in a body field).
+## A field in a question's bar (see [enum Location]); only for DialogicQuestionEvent, whose row
+## is its bar. extra_info "read_only" shows the value without editing it.
 func add_group_edit(variable:String, editor_type := ValueType.SINGLELINE_TEXT, extra_info:= {}, condition:= "") -> void:
 	editor_list.append({
 		"name" 			: variable,

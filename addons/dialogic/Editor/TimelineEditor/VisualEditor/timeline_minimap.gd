@@ -284,8 +284,8 @@ class Descriptor:
 	var span := Vector2.ZERO
 	## A collapsed branch or folded group followed by the rows it hides, which it marks.
 	var marks_hidden := false
-	## Height of the top part drawn from the indent to the map's edge, so groups stand out: a group
-	## starter's group bar, or a folded group's whole row, which shows only its bar. 0 otherwise.
+	## Height of the top part drawn from the indent to the map's edge, so questions stand out: a
+	## question's whole row, which is its bar. 0 otherwise.
 	var group_bar_height := 0.0
 
 
@@ -421,7 +421,7 @@ func get_bars(first: int, last: int) -> Array[Bar]:
 	for i in range(first, last):
 		if rows[i].is_shown():
 			var next: DialogicTimelineRowModel.Row = rows[i + 1] if i + 1 < rows.size() else null
-			shown.append(describe(rows[i], next, _rows.get_offset(rows[i]), _rows.group_bar_height, _rows.issue_epoch))
+			shown.append(describe(rows[i], next, _rows.get_offset(rows[i]), _rows.issue_epoch))
 	return stitch_bars(shown, size.x, _timeline.size.x, get_map_scale())
 
 
@@ -437,10 +437,9 @@ func is_scrolling(margin := 0.0) -> bool:
 	return _timeline_area.get_scroll_extent() * MAP_SCALE * min_compression > size.y + 0.01 + margin
 
 
-## A shown row's bar at y; next is the row after it, or null. group_bar_height is the learned
-## group bar's height, -1 until known.
+## A shown row's bar at y; next is the row after it, or null.
 static func describe(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRowModel.Row, y: float,
-		group_bar_height := -1.0, issue_epoch := -1) -> Descriptor:
+		issue_epoch := -1) -> Descriptor:
 	var descriptor := Descriptor.new()
 	descriptor.has_issue = issue_epoch >= 0 and row.has_issue(issue_epoch)
 	descriptor.y = y
@@ -454,10 +453,8 @@ static func describe(row: DialogicTimelineRowModel.Row, next: DialogicTimelineRo
 		return descriptor
 	descriptor.color = row.event.event_color
 	descriptor.span = row.get_span()
-	if row.is_group_folded():
+	if row.is_group_starter():
 		descriptor.group_bar_height = descriptor.height
-	elif row.is_group_starter():
-		descriptor.group_bar_height = maxf(group_bar_height, 0.0)
 	descriptor.marks_hidden = (row.is_group_folded() or row.end != null and row.collapsed) \
 			and next != null and not next.is_shown()
 	return descriptor
@@ -480,10 +477,8 @@ static func measure(entry: DialogicTimelineEntry, next: DialogicTimelineEntry, t
 	var block := entry as DialogicEventBlock
 	descriptor.color = block.resource.event_color
 	descriptor.span = block.get_content_span() - Vector2.ONE * timeline.global_position.x
-	if block.is_group_folded():
+	if block.is_group_starter():
 		descriptor.group_bar_height = descriptor.height
-	elif block.is_group_starter() and block.get_group_bar().visible:
-		descriptor.group_bar_height = block.get_group_bar().size.y
 	descriptor.marks_hidden = (block.is_group_folded() or block.end_node != null and block.collapsed) \
 			and next != null and not next.visible
 	return descriptor

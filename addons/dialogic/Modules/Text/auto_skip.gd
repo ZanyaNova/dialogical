@@ -156,9 +156,8 @@ func _on_timeline_started() -> void:
 				timeline.resource_path.get_file(), dialogic.current_timeline.resource_path.get_file()])
 		return
 	# A choice row stands for its question: the skip ends as its choices appear.
-	while (event_index > 0 and timeline.events[event_index] is DialogicChoiceEvent
-			and not dialogic.Choices.is_question(event_index)):
-		event_index = (timeline.events[event_index - 1] as DialogicEndBranchEvent).get_opening_index()
+	if timeline.events[event_index] is DialogicChoiceEvent:
+		event_index = maxi(DialogicQuestionEvent.get_question_index(timeline.events, event_index), 0)
 	until_event_timeline = timeline
 	until_event_index = event_index
 	enabled = true

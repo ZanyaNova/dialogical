@@ -6,7 +6,7 @@ extends DialogicSubsystem
 signal choice_selected(info:Dictionary)
 ## Emitted when a set of choices is reached and shown.
 ## Info includes the keys 'choices' (an array of dictionaries with infos on all the choices)
-## and 'group_cue', the opaque cue of the question's first choice (empty when it has none).
+## and 'cue', the question's opaque cue (empty when it has none).
 signal question_shown(info:Dictionary)
 ## Emitted when a question was reached that has no usable choice (all hidden or disabled).
 signal invalid_question_reached
@@ -44,7 +44,7 @@ enum InvalidChoiceBehaviour {NOTHING, AUTO_SKIP}
 var invalid_choice_behaviour := InvalidChoiceBehaviour.AUTO_SKIP
 
 ## What questions whose visited_action is DEFAULT show for choices picked before.
-var visited_behaviour := DialogicChoiceEvent.VisitedActions.SHOW
+var visited_behaviour := DialogicQuestionEvent.VisitedActions.SHOW
 ### INTERNALS
 
 ## The button choice_hovered was last emitted for, so a mouse entering a button that
@@ -73,9 +73,9 @@ func _ready() -> void:
 	hotkey_behaviour = ProjectSettings.get_setting('dialogic/choices/hotkey_behaviour', hotkey_behaviour)
 	default_false_behaviour = ProjectSettings.get_setting('dialogic/choices/def_false_behaviour', default_false_behaviour)
 	visited_behaviour = ProjectSettings.get_setting('dialogic/choices/visited_behaviour', visited_behaviour)
-	if visited_behaviour == DialogicChoiceEvent.VisitedActions.DEFAULT:
+	if visited_behaviour == DialogicQuestionEvent.VisitedActions.DEFAULT:
 		push_error("[Dialogic] 'dialogic/choices/visited_behaviour' can't be Default; showing visited choices.")
-		visited_behaviour = DialogicChoiceEvent.VisitedActions.SHOW
+		visited_behaviour = DialogicQuestionEvent.VisitedActions.SHOW
 
 
 func _post_install() -> void:
@@ -106,28 +106,28 @@ func hide_all_choices() -> void:
 ##	]
 ## 'invalid':false # is true if all choices are either invisible or disabled
 ## 'exhausted':false # is true if no choice is usable and some are hidden for being picked before
-## 'group_cue':"" # the first choice's group_cue, opaque to Dialogic
+## 'cue':"" # the question's cue, opaque to Dialogic
 ## }
 ## Each choice also has 'visited_before' and 'dimmed' (picked before, and the question dims those).
+## An exploring question's last entry is its Continue: 'continue' true, 'event_index' the question's.
 func get_current_question_info() -> Dictionary:
 	return get_question_info(dialogic.current_event_idx)
 
 
-## The info get_current_question_info() describes, for the question whose first choice is at
-## first_index.
-func get_question_info(first_index: int) -> Dictionary:
-	var question_info := {'choices':[], 'group_cue':"", 'invalid':true, 'exhausted':false}
+## The info get_current_question_info() describes, for the question at question_index.
+func get_question_info(question_index: int) -> Dictionary:
+	var question_info := {'choices':[], 'cue':"", 'invalid':true, 'exhausted':false}
 	var events: Array = dialogic.current_timeline_events
-	if first_index < 0 or first_index >= len(events) or not events[first_index] is DialogicChoiceEvent:
+	if question_index < 0 or question_index >= len(events) or not events[question_index] is DialogicQuestionEvent:
 		return question_info
-	var first_event: DialogicChoiceEvent = events[first_index]
-	question_info['group_cue'] = first_event.group_cue
-	var visited_action := _get_visited_action(first_event)
+	var question: DialogicQuestionEvent = events[question_index]
+	question_info['cue'] = question.cue
+	var visited_action := _get_visited_action(question)
 
 	var button_idx := 1
 	var any_valid := false
 	var any_hidden_as_visited := false
-	for choice_index in DialogicChoiceEvent.get_question_choices(events, first_index):
+	for choice_index in DialogicQuestionEvent.get_choices(events, question_index):
 		var choice_event: DialogicChoiceEvent = events[choice_index]
 		var choice_info := {}
 		choice_info['event_index'] = choice_index
@@ -135,8 +135,8 @@ func get_question_info(first_index: int) -> Dictionary:
 
 		var visited := _is_choice_visited(choice_index)
 		choice_info['visited_before'] = visited
-		choice_info['dimmed'] = visited and visited_action == DialogicChoiceEvent.VisitedActions.DIM
-		var hidden_as_visited := visited and visited_action == DialogicChoiceEvent.VisitedActions.HIDE
+		choice_info['dimmed'] = visited and visited_action == DialogicQuestionEvent.VisitedActions.DIM
+		var hidden_as_visited := visited and visited_action == DialogicQuestionEvent.VisitedActions.HIDE
 
 		# Check Condition and RequirementSet; both must pass.
 		var condition: String = choice_event.condition
@@ -174,6 +174,12 @@ func get_question_info(first_index: int) -> Dictionary:
 
 		question_info['choices'].append(choice_info)
 
+	# An exploring question always offers to move on, so it's never invalid or exhausted.
+	if question.explores:
+		question_info['choices'].append({'event_index': question_index, 'button_index': button_idx,
+				'disabled': false, 'visible': true, 'visited_before': false, 'dimmed': false,
+				'continue': true, 'hover_cue': "", 'text': dialogic.Text.parse_text(question.get_continue_text(), 1)})
+		any_valid = true
 	question_info["invalid"] = not any_valid
 	question_info["exhausted"] = not any_valid and any_hidden_as_visited
 	return question_info
@@ -194,34 +200,39 @@ func _is_requirement_met(choice_event: DialogicChoiceEvent) -> bool:
 	return requirements.is_met(choice_event.requirement_uid)
 
 
-## Whether the question at index (its first choice, or the text line before it) shows when
-## reached. A closed question (DialogicChoiceEvent._is_question_closed()) and an exhausted one
-## (every choice hidden for being picked before) are passed over; the text before them then
-## waits for input like any line.
+## Whether the question at index (or the one after the text line at index) shows when reached.
+## A closed question (DialogicQuestionEvent._is_question_closed()) and an exhausted one (every
+## choice hidden for being picked before) are passed over; the text before them then waits for
+## input like any line.
 func is_open_question(index: int) -> bool:
 	if not is_question(index):
 		return false
 	var events: Array = dialogic.current_timeline_events
-	var first_index := index if events[index] is DialogicChoiceEvent else index + 1
-	var first_event: DialogicChoiceEvent = events[first_index]
-	if first_event._is_question_closed(events, first_index):
+	var question_index := index if events[index] is DialogicQuestionEvent else index + 1
+	var question: DialogicQuestionEvent = events[question_index]
+	if question._is_question_closed(events, question_index):
 		return false
-	return not get_question_info(first_index).exhausted
+	return not get_question_info(question_index).exhausted
 
 
-## Continues after the question whose first choice is at first_index without showing it.
-func pass_question(first_index: int) -> void:
-	var events: Array = dialogic.current_timeline_events
+## Continues after the question at question_index without showing it.
+func pass_question(question_index: int) -> void:
 	dialogic.current_state = dialogic.States.IDLE
-	dialogic.current_event_idx = DialogicChoiceEvent.get_end_index(events, first_index) - 1
+	_continue_after(question_index)
+
+
+# Runs the question's end branch next, which moves on past it.
+func _continue_after(question_index: int) -> void:
+	var events: Array = dialogic.current_timeline_events
+	dialogic.current_event_idx = DialogicChoiceEvent.get_end_index(events, question_index) - 1
 	dialogic.handle_next_event()
 
 
 ## The question's own visited action, or the project's when it says DEFAULT.
-func _get_visited_action(first_event: DialogicChoiceEvent) -> DialogicChoiceEvent.VisitedActions:
-	if first_event.visited_action == DialogicChoiceEvent.VisitedActions.DEFAULT:
+func _get_visited_action(question: DialogicQuestionEvent) -> DialogicQuestionEvent.VisitedActions:
+	if question.visited_action == DialogicQuestionEvent.VisitedActions.DEFAULT:
 		return visited_behaviour
-	return first_event.visited_action
+	return question.visited_action
 
 
 ## Asks the registered DialogicChoiceVisits, else Dialogic's History (whose visits are keyed by
@@ -244,9 +255,9 @@ func get_choice_visit_key(index: int) -> String:
 	var choice_index := index
 	while choice_index >= 0:
 		parts.append((events[choice_index] as DialogicChoiceEvent).text)
-		var first_index := DialogicChoiceEvent.get_question_start(events, choice_index)
-		parts.append(events[first_index - 1].event_node_as_text if first_index > 0 else "")
-		choice_index = DialogicChoiceEvent.get_enclosing_choice(events, first_index)
+		var question_index := DialogicQuestionEvent.get_question_index(events, choice_index)
+		parts.append(events[question_index - 1].event_node_as_text if question_index > 0 else "")
+		choice_index = DialogicChoiceEvent.get_enclosing_choice(events, question_index)
 	var timeline_path: String = dialogic.current_timeline.resource_path
 	var timeline_uid := String(ZUtils.get_resource_uid_from_path(timeline_path))
 	var timeline_key := timeline_path if timeline_uid.is_empty() else timeline_uid
@@ -339,8 +350,8 @@ func skip_question() -> void:
 		return
 	hide_all_choices()
 	dialogic.current_state = dialogic.States.IDLE
-	dialogic.current_event_idx = dialogic.current_timeline.get_event(last_question_info.choices[0].event_index).get_end_branch_index()-1
-	dialogic.handle_next_event()
+	var events: Array = dialogic.current_timeline_events
+	_continue_after(DialogicQuestionEvent.get_question_index(events, last_question_info.choices[0].event_index))
 
 
 func focus_choice(button_index:int) -> void:
@@ -377,6 +388,12 @@ func get_choice_button(button_index:int) -> DialogicNode_ChoiceButton:
 func _on_choice_selected(choice_info := {}) -> void:
 	if dialogic.paused or not _choice_blocker.is_stopped():
 		return
+	if choice_info.get('continue', false):
+		choice_selected.emit(choice_info)
+		hide_all_choices()
+		dialogic.current_state = dialogic.States.IDLE
+		_continue_after(choice_info.event_index)
+		return
 
 	if dialogic.has_subsystem('History'):
 		var all_choices: Array = last_question_info['choices']
@@ -405,6 +422,8 @@ func _on_choice_selected(choice_info := {}) -> void:
 func _get_path_choice(question_info: Dictionary) -> Dictionary:
 	var auto_skip: DialogicAutoSkip = dialogic.Inputs.auto_skip
 	for choice: Dictionary in question_info.choices:
+		if choice.get('continue', false):
+			continue
 		var event: DialogicEvent = dialogic.current_timeline_events[choice.event_index]
 		if auto_skip.is_on_path(dialogic.current_timeline, choice.event_index, event.get_end_branch_index()):
 			return choice
@@ -457,7 +476,7 @@ func _on_choice_unhovered(node: DialogicNode_ChoiceButton, choice_info: Dictiona
 
 ## Returns the indexes of the choice events related to the current question.
 func get_current_choice_indexes() -> Array:
-	return DialogicChoiceEvent.get_question_choices(dialogic.current_timeline_events, dialogic.current_event_idx)
+	return DialogicQuestionEvent.get_choices(dialogic.current_timeline_events, dialogic.current_event_idx)
 
 
 ## Forward the dialogic action to the focused button
@@ -472,27 +491,11 @@ func _on_dialogic_action() -> void:
 #region HELPERS
 ####################################################################################################
 
-## Returns `true` if the given index is a text event before a question or the first choice event of a question.
+## Returns `true` if the given index is a question, or a text event right before one.
 func is_question(index:int) -> bool:
-	var event: DialogicEvent = dialogic.current_timeline_events[index]
-	if event is DialogicTextEvent:
-		if len(dialogic.current_timeline_events)-1 != index:
-			var next_event: DialogicEvent = dialogic.current_timeline_events[index+1]
-			if next_event is DialogicChoiceEvent:
-				return true
-
-	if event is DialogicChoiceEvent:
-		if index == 0:
-			return true
-		var prev_event: DialogicEvent = dialogic.current_timeline_events[index-1]
-		if not prev_event is DialogicEndBranchEvent:
-			return true
-		var prev_event_opener: DialogicEvent = dialogic.current_timeline_events[prev_event.get_opening_index()]
-		if prev_event_opener is DialogicChoiceEvent:
-			return false
-		else:
-			return true
-
-	return false
+	var events: Array = dialogic.current_timeline_events
+	if events[index] is DialogicQuestionEvent:
+		return true
+	return events[index] is DialogicTextEvent and index + 1 < len(events) and events[index + 1] is DialogicQuestionEvent
 
 #endregion

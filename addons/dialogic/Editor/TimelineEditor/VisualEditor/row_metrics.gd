@@ -164,8 +164,6 @@ class Sample:
 	var properties_open := false
 	## The row's minimap span; see SpanShape.
 	var span := SpanShape.new()
-	## The group bar's height on a group starter; 0 on other rows.
-	var group_bar_height := 0.0
 
 
 ## A header field that grows with its text (see get_grown_field_width()), as a block showed it, so
@@ -280,7 +278,7 @@ class HeaderFields:
 class SpanShape:
 	extends RefCounted
 
-	## Where the content starts: the icon, or a folded group's bar.
+	## Where the content starts: the icon, or a question's bar.
 	var start := 0.0
 	## Where the icon and the header's fields other than the line end.
 	var header_end := 0.0
@@ -298,7 +296,7 @@ class SpanShape:
 	var line_width := 0.0
 	## Whether the span is the hugging line alone.
 	var is_line := false
-	## On a folded group: the row's right edge less the bar's end; -1 otherwise.
+	## On a question: the row's right edge less the bar's end; -1 otherwise.
 	var end_inset := -1.0
 
 	func get_values() -> Array:
@@ -475,11 +473,6 @@ class TypeShape:
 				property, placeholder]
 
 
-## Height of a choice group's bar, the smallest any built group starter showed; -1 until one is.
-## The minimap draws it across the map's width. A bar a cue makes taller would otherwise, as the
-## latest sample, swallow every other starter's own bar under it.
-var group_bar_height := -1.0
-
 var _types: Dictionary[String, TypeShape] = {}
 # Each learned event script's type name, so a type never built can borrow the type it extends (see
 # _resolve_type_key()).
@@ -540,17 +533,14 @@ static func get_grown_field_width(style: TextStyle, text: String, placeholder: S
 
 
 ## Whether row's block shows END_MARGIN under it: its branch is open and empty, or collapsed over
-## events. A folded group shows only its bar.
+## events. A question's row is its bar alone.
 static func has_end_margin(row: DialogicTimelineRowModel.Row) -> bool:
-	return row.end != null and not row.is_group_folded() and row.contained_events.is_empty() != row.collapsed
+	return row.end != null and not row.is_group_starter() and row.contained_events.is_empty() != row.collapsed
 
 
-## Indent of a row at depth, in whole pixels as DialogicEventBlock.set_indent() applies it: a group
-## starter's bar takes one level of it, and each part truncates on its own.
-static func get_indent_width(depth: int, group_starter: bool) -> float:
-	var bar := 1 if group_starter and depth > 0 else 0
-	var unit := DialogicEventBlock.indent_size * DialogicUtil.get_editor_scale()
-	return int(unit * (depth - bar)) + int(unit * bar)
+## Indent of a row at depth, in whole pixels as DialogicEventBlock.set_indent() applies it.
+static func get_indent_width(depth: int) -> float:
+	return int(DialogicEventBlock.indent_size * DialogicUtil.get_editor_scale() * depth)
 
 #endregion
 
@@ -562,7 +552,6 @@ static func get_indent_width(depth: int, group_starter: bool) -> float:
 func clear() -> void:
 	_types.clear()
 	_names_by_script.clear()
-	group_bar_height = -1.0
 	_version += 1
 	_epoch += 1
 
@@ -579,9 +568,6 @@ func get_version() -> int:
 func learn(row: DialogicTimelineRowModel.Row, sample: Sample) -> void:
 	var key := _get_key(row)
 	_learn_row_shape(row, sample, key)
-	if sample.group_bar_height > 0.0 and (group_bar_height < 0.0 or sample.group_bar_height < group_bar_height):
-		group_bar_height = sample.group_bar_height
-		_version += 1
 	if sample.properties_open:
 		return
 	var type_key := _get_type_key(row)
@@ -761,7 +747,7 @@ func predict(row: DialogicTimelineRowModel.Row, width: float, visible_width: flo
 	# passes the view's for a row whose minimum does, and that changes no height.
 	var line_bound := minf(width, visible_width)
 	var hug := hugs_right(row.event, settings)
-	var inputs := [versions, type_key, key, raw, shape.version if shape else -1, row.depth, row.is_group_starter(),
+	var inputs := [versions, type_key, key, raw, shape.version if shape else -1, row.depth,
 			line_bound, visible_width, row.text_inline, row.entry == null, hug, settings.dialogue_max_width,
 			DialogicUtil.get_editor_scale(), units]
 	var geometry := _get_stand_in(type, key) if type else null
@@ -785,10 +771,10 @@ func predict(row: DialogicTimelineRowModel.Row, width: float, visible_width: flo
 			base += END_MARGIN * (int(has_end_margin(row)) - int(geometry.end_margin))
 	row.memo.height = (base if base >= 0.0 else ESTIMATED_ROW_HEIGHT * DialogicUtil.get_editor_scale()) + line.y
 	row.memo.span_fields_end = -1.0
-	# A folded group shows its bar instead.
+	# A question shows its bar instead.
 	var fields := shape.header_fields if shape and shape.header_fields else (geometry.header_fields if geometry else null)
-	if fields and not row.is_group_folded():
-		var room := _get_room(line_bound, get_indent_width(row.depth, row.is_group_starter()) + fields.offset)
+	if fields and not row.is_group_starter():
+		var room := _get_room(line_bound, get_indent_width(row.depth) + fields.offset)
 		var lines := fields.get_lines(row.event, room)
 		row.memo.height += fields.get_extra_height(lines)
 		var fields_end := HeaderFields.get_span_end(lines)
@@ -829,7 +815,7 @@ func _predict_line(row: DialogicTimelineRowModel.Row, type: TypeShape, geometry:
 	if shape and shape.body_offset >= 0.0:
 		body_offset = shape.body_offset
 	var has_chips := DialogicChipRegistry.has_chips(raw)
-	var indent := get_indent_width(row.depth, row.is_group_starter())
+	var indent := get_indent_width(row.depth)
 	var header_room := _get_room(width, indent + header_offset)
 	var max_width := get_line_max_width(settings)
 	var inline := row.text_inline
@@ -904,7 +890,7 @@ static func _size_span(row: DialogicTimelineRowModel.Row) -> void:
 static func _place_span(row: DialogicTimelineRowModel.Row, width: float) -> Vector2:
 	var memo := row.memo
 	var span := memo.span_shape
-	var indent := get_indent_width(row.depth, row.is_group_starter())
+	var indent := get_indent_width(row.depth)
 	if span == null:
 		return Vector2(indent, minf(width, memo.visible_width))
 	if span.end_inset >= 0.0:
@@ -945,6 +931,9 @@ static func _get_room(width: float, offset: float) -> float:
 
 func _get_type_key(row: DialogicTimelineRowModel.Row) -> String:
 	if row.is_end():
+		if row.opener and row.opener.event is DialogicQuestionEvent:
+			# A question ends in a choice's end marker (ui_choice_end.tscn), so it has that shape.
+			return "end Choice"
 		return "end " + (row.opener.event.event_name if row.opener else "")
 	return row.event.event_name
 

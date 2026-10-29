@@ -46,13 +46,14 @@ class Row:
 	var end: Row = null
 	## On an end row: the branch it closes.
 	var opener: Row = null
-	## The first row of this row's group run (events with wants_to_group, e.g. Choices), or null.
+	## The question row this row's group belongs to: a question's own row, or a choice's question;
+	## null otherwise. A question's row is its group bar, and its choices are the group's members.
 	var group_starter: Row = null
-	## On a group starter: every row in its run, in timeline order.
+	## On a group starter: its choice rows, in timeline order.
 	var group_members: Array[Row] = []
 	## Whether the row's content is collapsed: a branch's contents, or a content body.
 	var collapsed := false
-	## On a group starter: whether the run is folded into its group bar.
+	## On a group starter: whether its choices are folded into its bar.
 	var group_folded := false
 	## Whether a collapsed branch or folded group around it hides this row.
 	var hidden := false
@@ -101,14 +102,13 @@ class Row:
 	func is_group_starter() -> bool:
 		return group_starter == self
 
-	## A folded group starter stands in for its whole run.
+	## A folded group starter stands in for its whole question.
 	func is_group_folded() -> bool:
 		return is_group_starter() and group_folded
 
-	## On a group starter: the last row of its run, the final member's end row.
+	## On a group starter: the last row of its question, its end row.
 	func get_group_end() -> Row:
-		var last := group_members[-1]
-		return last.end if last.end else last
+		return end if end else self
 
 	func is_end() -> bool:
 		return event is DialogicEndBranchEvent
@@ -126,7 +126,7 @@ class Row:
 	## reads this.
 	func can_collapse() -> bool:
 		return collapses_branch() or not is_end() and DialogicTimelineRowModel.get_event_fields(event) \
-				.shows_content(event, text_inline or line_one_row, is_group_starter())
+				.shows_content(event, text_inline or line_one_row)
 
 	## Whether one of the event's issue fields shows (DialogicTimelineRowModel.EventFields.has_issue()),
 	## judged once per epoch, since the minimap asks for every row it draws.
@@ -192,7 +192,6 @@ class EventFields:
 		extends RefCounted
 		## The line (inline_when_fits), which shows in the header instead while it fits there.
 		var is_line := false
-		var group_starter_only := false
 		## Its visibility condition, or null for none.
 		var condition: Expression = null
 
@@ -221,15 +220,14 @@ class EventFields:
 			has_content = true
 			var field := ContentField.new()
 			field.is_line = is_line
-			field.group_starter_only = display_info.get("group_starter_only", false)
 			field.condition = condition
 			_content.append(field)
 
-	## Whether a content field of event shows: the line unless skip_line, a group-starter-only field
-	## only on a starter, a conditioned one while its condition holds.
-	func shows_content(event: DialogicEvent, skip_line: bool, group_starter: bool) -> bool:
+	## Whether a content field of event shows: the line unless skip_line, a conditioned one while its
+	## condition holds.
+	func shows_content(event: DialogicEvent, skip_line: bool) -> bool:
 		for field in _content:
-			if field.is_line and skip_line or field.group_starter_only and not group_starter:
+			if field.is_line and skip_line:
 				continue
 			if field.condition == null or field.condition.execute([], event):
 				return true
@@ -276,9 +274,6 @@ var rows: Array[Row] = []
 ## Bumped by every edit (forget_issues()), so rows judge their issues again: one may hang on others,
 ## as a jump on its target's name.
 var issue_epoch := 0
-## A choice group's bar height, from DialogicRowMetrics at the last prediction; -1 until learned.
-## The minimap draws a group starter's bar this tall across its width.
-var group_bar_height := -1.0
 ## Space between shown rows: %Timeline's separation.
 var separation := 0.0:
 	set(value):
@@ -477,7 +472,6 @@ func rebuild() -> void:
 	# Branches still open at the current row, innermost last.
 	var open: Array[Row] = []
 	var indent := 0
-	var previous: Row = null
 	for index in rows.size():
 		var row := rows[index]
 		row.index = index
@@ -487,13 +481,10 @@ func rebuild() -> void:
 		if row.event.can_contain_events:
 			row.end = null
 			row.contained_events = []
-		_assign_group(row, previous)
+		_assign_group(row)
 
-		# A grouping event sits one level in, under its group bar; the level after a row applies
-		# from the next row on.
+		# The level after a row applies from the next row on.
 		var delayed_indent := 0
-		if row.event.wants_to_group:
-			indent += 1
 		if row.is_end():
 			delayed_indent -= 1
 			var opener: Row = open.pop_back()
@@ -502,8 +493,6 @@ func rebuild() -> void:
 			else:
 				row.opener = opener
 				opener.end = row
-				if opener.event.wants_to_group:
-					delayed_indent -= 1
 		if open:
 			open[-1].contained_events.append(row.event)
 		if row.event.can_contain_events:
@@ -511,31 +500,27 @@ func rebuild() -> void:
 			open.append(row)
 		row.depth = maxi(indent, 0)
 		indent += delayed_indent
-		previous = row
 	_assign_hidden()
 	mark_layout_changed()
 
 
-# Links a row to its group run. A run continues while the next event of the same kind starts
-# right after the previous member's end. Runs nest (a choice inside a choice), so the run is
-# found through that end's opener.
-func _assign_group(row: Row, previous: Row) -> void:
+# Links a question's row to itself and a choice to its question; row.parent is already set.
+func _assign_group(row: Row) -> void:
 	var was_starter := row.is_group_starter()
 	row.group_starter = null
 	row.group_members = []
-	if row.event.wants_to_group:
-		var starter: Row = previous.opener.group_starter if previous and previous.opener else null
-		if starter == null or starter.event.event_name != row.event.event_name:
-			starter = row
-		row.group_starter = starter
-		starter.group_members.append(row)
-	# A fold belongs to the run it was set on; a row that stops starting one drops it.
+	if row.event is DialogicQuestionEvent:
+		row.group_starter = row
+	elif row.event is DialogicChoiceEvent and row.parent and row.parent.event is DialogicQuestionEvent:
+		row.group_starter = row.parent
+		row.parent.group_members.append(row)
+	# A fold belongs to the question it was set on.
 	if not (row.is_group_starter() and was_starter):
 		row.group_folded = false
 
 
-# Rows are hidden up to hidden_until: a collapsed branch keeps its end row shown, a folded group
-# hides through its end. Everything inside stays hidden, nested branches and groups included.
+# Rows are hidden up to hidden_until: a collapsed branch keeps its end row shown, a folded question
+# hides through its end. Everything inside stays hidden, nested branches and questions included.
 func _assign_hidden() -> void:
 	var hidden_until: Row = null
 	var hide_last := false
@@ -555,7 +540,7 @@ func _assign_hidden() -> void:
 
 
 ## Sets each row's filter: matches is func(event: DialogicEvent) -> bool, or an empty Callable to
-## show the whole timeline. Branches and group starters around a match show as context.
+## show the whole timeline. Branches around a match, questions included, show as context.
 func apply_filter(matches: Callable) -> void:
 	if not matches.is_valid():
 		for row in rows:
@@ -572,9 +557,6 @@ func apply_filter(matches: Callable) -> void:
 		while context:
 			if context.filter == Filter.OUT:
 				context.filter = Filter.CONTEXT
-			# A later group member is drawn under its starter's pill.
-			if context.group_starter and context.group_starter.filter == Filter.OUT:
-				context.group_starter.filter = Filter.CONTEXT
 			context = context.parent
 	for row in rows:
 		if row.is_end() and row.opener and row.opener.filter != Filter.OUT:
@@ -586,7 +568,6 @@ func apply_filter(matches: Callable) -> void:
 ## see DialogicRowMetrics.predict().
 func predict_heights(metrics: DialogicRowMetrics, width: float, visible_width: float,
 		settings: DialogicVisualEditorSettings, timeline: DialogicTimeline, only: Array[Row] = []) -> void:
-	group_bar_height = metrics.group_bar_height
 	var events: Array[DialogicEvent] = []
 	for row in rows:
 		events.append(row.event)

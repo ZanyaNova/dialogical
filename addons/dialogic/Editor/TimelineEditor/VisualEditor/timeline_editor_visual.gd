@@ -13,7 +13,6 @@ var event_node
 var _branch_end_scene: PackedScene
 ## Whether the event palette shows only icons. Saved per user under PALETTE_COLLAPSED_SETTING.
 var palette_collapsed := true
-const CHOICE_GROUP_ICON_PATH := "res://addons/dialogic/Modules/Choice/icon_choice_group.svg"
 const PALETTE_COLLAPSED_SETTING := "dialogic/editor/event_palette_collapsed"
 ## Per-user collapsed content and folded groups, by timeline UID. See _save_fold_state().
 const FOLD_STATE_SETTING := "dialogic/editor/timeline_collapse_state"
@@ -457,14 +456,6 @@ func load_event_buttons() -> void:
 		while event_resource.event_sorting_index < sections[event_resource.event_category].get_child(max(0, button.get_index()-1)).resource.event_sorting_index:
 			sections[event_resource.event_category].move_child(button, button.get_index()-1)
 
-		# Only an insertion command: dragged, it drops the same choice as its event's button.
-		if event_resource is DialogicChoiceEvent:
-			var group_button := _make_event_button(button_scene, event_resource, event_resource.event_name + " group",
-					"Adds one as the first row inside the selected choice's branch, starting a nested list. With no choice selected, adds one like the %s button." % event_resource.event_name)
-			group_button.event_icon = load(CHOICE_GROUP_ICON_PATH)
-			group_button.button_up.connect(_add_event_button_pressed.bind(event_resource, false, true))
-			button.add_sibling(group_button)
-
 	# Sort event sections
 	var sections_order: Array = DialogicUtil.get_editor_setting("event_section_order",
 			DialogicUtil.SETTING_BUTTON_SECTION_ORDER)
@@ -684,13 +675,6 @@ func _update_minimap_highlight() -> void:
 		if row.end:
 			span_top = row
 			span_bottom = row.end
-	elif selected.size() > 1:
-		# A selected group: its members, selected together by its bar.
-		var starter := selected[0].group_starter
-		if starter and selected.size() == starter.group_members.size() and selected.all(func(r): return r.group_starter == starter):
-			var last: DialogicTimelineRowModel.Row = starter.group_members[-1]
-			span_top = starter
-			span_bottom = last.end if last.end else last
 	minimap.set_highlight(target, sources, span_top, span_bottom)
 
 
@@ -923,11 +907,8 @@ func _fit_label_section() -> void:
 
 # SIGNAL handles input on the events mainly for selection and moving events
 func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
-	var on_group_bar: bool = item is DialogicEventBlock and item.is_group_bar_hovered()
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		if event.is_pressed() and on_group_bar:
-			_select_group(item.row)
-		elif event.is_pressed():
+		if event.is_pressed():
 			var selected_count := _row_model.get_selected().size()
 			if selected_count > 1 and _is_item_selected(item) and !Input.is_key_pressed(KEY_CTRL):
 				pass
@@ -940,8 +921,7 @@ func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
 			drag_allowed = true
 			drag_press_position = get_global_mouse_position()
 
-		# A release on the group bar keeps the whole group selected.
-		if event.is_released() and not on_group_bar and not %TimelineArea.dragging and not Input.is_key_pressed(KEY_SHIFT):
+		if event.is_released() and not %TimelineArea.dragging and not Input.is_key_pressed(KEY_SHIFT):
 			if _is_item_selected(item) and _row_model.get_selected().size() > 1 and not Input.is_key_pressed(KEY_CTRL):
 				deselect_all_items()
 				select_item(item)
@@ -953,14 +933,11 @@ func _on_event_block_gui_input(event: InputEvent, item: Node) -> void:
 				%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, _row_model.get_selected())
 
 
-## A drag from a sticky row moves its timeline row, as a drag from its block would: a header
-## carries its branch, a pill (whole_group) the starter's whole group.
-func drag_row(row: DialogicTimelineRowModel.Row, whole_group: bool) -> void:
-	if whole_group:
-		_select_group(row)
-	else:
-		_row_model.select([row])
-		visual_update_selection()
+## A drag from a sticky row moves its timeline row, as a drag from its block would: a header or a
+## question's bar carries its branch.
+func drag_row(row: DialogicTimelineRowModel.Row) -> void:
+	_row_model.select([row])
+	visual_update_selection()
 	%TimelineArea.start_dragging(%TimelineArea.DragTypes.EXISTING_EVENTS, _row_model.get_selected())
 
 
@@ -1719,11 +1696,6 @@ func deselect_all_items() -> void:
 	visual_update_selection()
 
 
-## Selects every event in starter's run, so dragging the group bar moves the group.
-## Ctrl adds the run to the current selection.
-func _select_group(starter: DialogicTimelineRowModel.Row) -> void:
-	_row_model.select(starter.group_members, Input.is_key_pressed(KEY_CTRL))
-	visual_update_selection()
 #endregion
 
 
@@ -1732,23 +1704,16 @@ func _select_group(starter: DialogicTimelineRowModel.Row) -> void:
 
 # Event Creation signal for buttons
 # If force_resource is true, the event will be added with the actual resource.
-# A choice added with a choice selected joins its list, after the selected choice's branch;
-# with nested, it starts a list as the first row inside that branch instead.
-func _add_event_button_pressed(event_resource:DialogicEvent, force_resource := false, nested := false):
+# A choice joins the selected question, after the selected choice or last; with none selected it
+# comes in a question of its own. A question comes with a first choice, nested inside a selected
+# choice's branch. Anything else never lands directly inside a question.
+func _add_event_button_pressed(event_resource:DialogicEvent, force_resource := false):
 	if %TimelineArea.get_global_rect().has_point(get_global_mouse_position()) and !force_resource:
 		return
 
-	var at_index := -1
-	var selected_choice: DialogicTimelineRowModel.Row = null
 	var selection := _row_model.get_selected()
-	if selection and event_resource is DialogicChoiceEvent and selection[-1].event is DialogicChoiceEvent:
-		selected_choice = selection[-1]
-	if selected_choice and selected_choice.end:
-		at_index = selected_choice.index + 1 if nested else selected_choice.end.index + 1
-	elif selection:
-		at_index = selection[-1].index + 1
-	else:
-		at_index = _row_model.rows.size()
+	var last: DialogicTimelineRowModel.Row = selection[-1] if selection else null
+	var at_index := last.index + 1 if last else _row_model.rows.size()
 
 	var resource: DialogicEvent = null
 	if force_resource:
@@ -1757,16 +1722,157 @@ func _add_event_button_pressed(event_resource:DialogicEvent, force_resource := f
 		resource = event_resource.duplicate()
 		resource._load_custom_defaults()
 
+	if resource is DialogicChoiceEvent:
+		var question := _get_question_of(last)
+		if question:
+			# The question's own kind of choice, so a question's choices stay one kind.
+			resource = (question.event as DialogicQuestionEvent)._create_choice()
+			resource._load_custom_defaults()
+			var choice := last.opener if last.is_end() else last
+			at_index = choice.end.index + 1 if choice != question and choice.end else question.end.index
+			_add_with_button(resource, at_index)
+		else:
+			_add_question_with_choice((resource as DialogicChoiceEvent)._create_question(),
+					resource as DialogicChoiceEvent, _get_outside_question_index(at_index))
+	elif resource is DialogicQuestionEvent:
+		# Inside a selected choice's branch, as its first row; never directly inside a question.
+		if last and last.event is DialogicChoiceEvent and last.end:
+			at_index = last.index + 1
+		else:
+			at_index = _get_outside_question_index(at_index)
+		var choice := (resource as DialogicQuestionEvent)._create_choice()
+		choice._load_custom_defaults()
+		_add_question_with_choice(resource as DialogicQuestionEvent, choice, at_index)
+	else:
+		_add_with_button(resource, _get_outside_question_index(at_index))
+
+
+
+# Adds resource at at_index as a button does: autofocused, revealed and scrolled to.
+func _add_with_button(resource: DialogicEvent, at_index: int) -> void:
 	resource.created_by_button = true
-
 	add_event_undoable(resource, at_index)
-
 	resource.created_by_button = false
+	_after_button_add(at_index)
 
+
+# Adds question at at_index with choice inside it, as one undo step; the question's name takes focus.
+# It starts in the project's new question mode (DialogicQuestionEvent.NEW_QUESTION_MODE_SETTING)
+# when its kind has that mode.
+func _add_question_with_choice(question: DialogicQuestionEvent, choice: DialogicChoiceEvent, at_index: int) -> void:
+	var mode := str(ProjectSettings.get_setting(DialogicQuestionEvent.NEW_QUESTION_MODE_SETTING, ""))
+	if mode in question._get_mode_words():
+		question._set_mode_word(mode)
+	_prefill_new_event(choice, at_index + 1)
+	question.created_by_button = true
+	TimelineUndoRedo.create_action("[D] Add " + question.event_name + " event.")
+	TimelineUndoRedo.add_do_method(add_event_with_end_branch.bind(question, at_index, true, false))
+	TimelineUndoRedo.add_do_method(add_event_with_end_branch.bind(choice, at_index + 1, false, true))
+	TimelineUndoRedo.add_undo_method(delete_events_at_index.bind(at_index, 4))
+	TimelineUndoRedo.commit_action()
+	question.created_by_button = false
+	_after_button_add(at_index)
+
+
+func _after_button_add(at_index: int) -> void:
 	something_changed()
 	indent_events()
 	_reveal_row(_row_model.rows[at_index])
 	scroll_to_piece(at_index)
+
+
+# The question a new choice joins: the selected question, or the question of the selected choice
+# or of its end row. Null for anything else.
+func _get_question_of(row: DialogicTimelineRowModel.Row) -> DialogicTimelineRowModel.Row:
+	if row == null:
+		return null
+	if row.is_end():
+		row = row.opener
+	return row.group_starter if row else null
+
+
+# index, moved past the end of a question it would land directly inside, so only choices are a
+# question's children.
+func _get_outside_question_index(index: int) -> int:
+	var parent := _get_insert_parent(index)
+	while parent and parent.event is DialogicQuestionEvent:
+		index = parent.end.index + 1
+		parent = parent.parent
+	return index
+
+
+# The branch a row inserted at index lands directly inside, or null at the top level.
+func _get_insert_parent(index: int) -> DialogicTimelineRowModel.Row:
+	if index <= 0:
+		return null
+	var before := _row_model.rows[index - 1]
+	if before.is_end():
+		return before.opener.parent if before.opener else null
+	if before.end:
+		return before
+	return before.parent
+
+
+## Puts question in the mode word names, as one undo step. A mode of the question's own kind is set
+## on it; another kind's swaps question and its choices for that kind, keeping what the kinds share
+## (DialogicQuestionEvent.copy_question_from(), DialogicChoiceEvent.copy_choice_from()). The
+## choices' branches stay as they are.
+func set_question_kind(question: DialogicTimelineRowModel.Row, word: String) -> void:
+	if _row_model.get_row(question.event) != question:
+		return
+	var event := question.event as DialogicQuestionEvent
+	if word == event._get_mode_word():
+		return
+	var kind: DialogicQuestionEvent = null
+	for candidate in DialogicQuestionEvent.get_kinds():
+		if word in candidate._get_mode_words():
+			kind = candidate
+	if kind == null:
+		return
+	if kind.get_script() == event.get_script():
+		var probe: DialogicQuestionEvent = kind.get_script().new()
+		probe._set_mode_word(word)
+		TimelineUndoRedo.create_action("[D] Make question " + DialogicQuestionEvent.get_mode_label(word))
+		TimelineUndoRedo.add_do_method(_set_question_explores.bind(question.index, probe.explores))
+		TimelineUndoRedo.add_undo_method(_set_question_explores.bind(question.index, event.explores))
+		TimelineUndoRedo.commit_action()
+		return
+	var new_question: DialogicQuestionEvent = kind.get_script().new()
+	new_question.copy_question_from(event)
+	new_question._set_mode_word(word)
+	var old_texts := {question.index: question.event._store_as_string()}
+	var new_texts := {question.index: new_question._store_as_string()}
+	for member in question.group_members:
+		var choice := new_question._create_choice()
+		choice.copy_choice_from(member.event as DialogicChoiceEvent)
+		old_texts[member.index] = member.event._store_as_string()
+		new_texts[member.index] = choice._store_as_string()
+	TimelineUndoRedo.create_action("[D] Make question " + DialogicQuestionEvent.get_mode_label(word))
+	TimelineUndoRedo.add_do_method(_replace_events_indexed.bind(new_texts))
+	TimelineUndoRedo.add_undo_method(_replace_events_indexed.bind(old_texts))
+	TimelineUndoRedo.commit_action()
+
+
+# Sets whether the question at index explores; its choices' end markers show where they return.
+func _set_question_explores(index: int, explores: bool) -> void:
+	_set_row_property(index, "explores", explores)
+	for member in _row_model.rows[index].group_members:
+		if member.end and member.end.entry is DialogicBranchEndBlock:
+			(member.end.entry as DialogicBranchEndBlock).parent_node_changed()
+
+
+## The question holding choice, or null for an event that isn't a choice in one.
+func get_question_of(choice: DialogicEvent) -> DialogicQuestionEvent:
+	var row := _row_model.get_row(choice)
+	if row == null or row.group_starter == null or row.group_starter == row:
+		return null
+	return row.group_starter.event as DialogicQuestionEvent
+
+
+# Replaces the events at texts' indexes with the events their texts parse to.
+func _replace_events_indexed(texts: Dictionary) -> void:
+	delete_events_indexed(texts)
+	add_events_indexed(texts)
 
 
 ## Enter in a branch opener's autofocus field: the first event in its branch takes focus through
@@ -1841,11 +1947,19 @@ func get_event_below(entry: DialogicTimelineEntry) -> DialogicEvent:
 ## tangle branches.
 func move_rows_to_index(moved: Array[DialogicTimelineRowModel.Row], index: int) -> void:
 	var rows := _with_branch_contents(moved)
-	# A contiguous run (e.g. a group) dropped inside itself would tear it apart.
+	# A contiguous run dropped inside itself would tear it apart.
 	var first_index := rows[0].index
 	var last_index := rows[-1].index
 	if last_index - first_index + 1 == rows.size() and index > first_index and index <= last_index:
 		return
+	# A question's children are its choices, and a choice has a question.
+	var into := _get_insert_parent(index)
+	var into_question := into != null and into.event is DialogicQuestionEvent
+	for row in rows:
+		if row.is_end() or row.parent in rows:
+			continue
+		if (row.event is DialogicChoiceEvent) != into_question:
+			return
 	# the amount of events that were BEFORE the new index (thus shifting the index)
 	var index_shift := 0
 	for row in rows:
@@ -1900,8 +2014,8 @@ func move_rows_to_index(moved: Array[DialogicTimelineRowModel.Row], index: int) 
 	TimelineUndoRedo.commit_action()
 
 
-## rows plus everything each one stands for, in timeline order: a branch header carries its
-## section through its end row, a folded group starter carries its whole run.
+## rows plus everything each one stands for, in timeline order: a branch header, a question's bar
+## included, carries its section through its end row.
 func _with_branch_contents(rows: Array[DialogicTimelineRowModel.Row]) -> Array[DialogicTimelineRowModel.Row]:
 	var result := rows.duplicate()
 	for row in rows:

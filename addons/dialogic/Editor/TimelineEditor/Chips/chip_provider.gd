@@ -35,8 +35,8 @@ func create(_row: DialogicChipSearchRow) -> String:
 ## Chip text to start a new event's chip field with (its first multiline text field), e.g. a camera
 ## cue. Asked when the visual editor adds the event, again while that field still holds only the
 ## answer and another of its fields changes (e.g. the speaker), and when the text editor finishes a
-## new line. context places event and names the field (context.property, e.g. a choice's
-## "group_cue"); empty adds nothing.
+## new line. context places event and names the field (context.property, e.g. a question's
+## "cue"); empty adds nothing.
 func get_new_event_prefill(_event: DialogicEvent, _context: DialogicChipContext) -> String:
 	return ""
 

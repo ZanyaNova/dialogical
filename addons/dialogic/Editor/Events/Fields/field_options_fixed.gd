@@ -6,7 +6,8 @@ extends DialogicVisualEditorField
 var options: Array = []:
 	set(o):
 		options = o
-		if current_value != -1:
+		# -1 means no value yet; values may be any type (a question's Mode is a String).
+		if not (current_value is int and current_value == -1):
 			set_value(current_value)
 
 ## if true, only the symbol will be displayed. In the dropdown text will be visible.
@@ -60,7 +61,7 @@ func insert_options() -> void:
 
 
 func index_pressed(idx:int) -> void:
-	current_value = idx
+	current_value = call("get_popup").get_item_metadata(idx)
 	if !symbol_only:
 		self.text = call("get_popup").get_item_text(idx)
 	self.icon  =call("get_popup").get_item_icon(idx)
