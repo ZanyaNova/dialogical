@@ -10,6 +10,9 @@ func _refresh() -> void:
 			'dialogic/choices/visited_behaviour', DialogicQuestionEvent.VisitedActions.SHOW)))
 	_refresh_new_question_mode()
 	%ContinueText.text = ProjectSettings.get_setting(DialogicQuestionEvent.CONTINUE_TEXT_SETTING, "")
+	%SaidSpeaker.text = ProjectSettings.get_setting(DialogicChoiceEvent.SAID_SPEAKER_SETTING, "")
+	%SaidSpeed.value = ProjectSettings.get_setting(DialogicChoiceEvent.SAID_SPEED_SETTING, 0.3)
+	%SaidHold.value = ProjectSettings.get_setting(DialogicChoiceEvent.SAID_HOLD_SETTING, 0.3)
 
 	var reveal_delay: float = ProjectSettings.get_setting('dialogic/choices/reveal_delay', 0)
 	var reveal_by_input: bool = ProjectSettings.get_setting('dialogic/choices/reveal_by_input', false)
@@ -58,6 +61,21 @@ func _on_new_question_mode_item_selected(index: int) -> void:
 
 func _on_continue_text_changed(new_text: String) -> void:
 	ProjectSettings.set_setting(DialogicQuestionEvent.CONTINUE_TEXT_SETTING, new_text)
+	ProjectSettings.save()
+
+
+func _on_said_speaker_text_changed(new_text: String) -> void:
+	ProjectSettings.set_setting(DialogicChoiceEvent.SAID_SPEAKER_SETTING, new_text.strip_edges())
+	ProjectSettings.save()
+
+
+func _on_said_speed_value_changed(value: float) -> void:
+	ProjectSettings.set_setting(DialogicChoiceEvent.SAID_SPEED_SETTING, value)
+	ProjectSettings.save()
+
+
+func _on_said_hold_value_changed(value: float) -> void:
+	ProjectSettings.set_setting(DialogicChoiceEvent.SAID_HOLD_SETTING, value)
 	ProjectSettings.save()
 
 

@@ -42,6 +42,11 @@ signal choice_selected
 ## The modulate a choice picked before takes when its question dims those
 ## (DialogicQuestionEvent.visited_action). Other choices keep this button's own modulate.
 @export var dimmed_modulate := Color(1, 1, 1, 0.5)
+## Put before the text of a choice that is said as a thought (its bubble_style), so the
+## player knows how it will come out. Empty for none.
+@export var thought_prefix := ""
+## Put before the text of a choice that is said as a yell (its bubble_style). Empty for none.
+@export var yell_prefix := ""
 
 ## The modulate this button was authored with, restored when a choice isn't dimmed.
 var _undimmed_modulate := Color.WHITE
@@ -80,12 +85,22 @@ func _pressed():
 ## - text:           The text of the choice.
 ## - visited_before: If the choice has been selected before.
 ## - dimmed:         If the choice was selected before and its question dims those.
+## - bubble_style:   How the choice is said (DialogicTextEvent.BubbleStyle).
 ## - *:              Information from the event's additional info.
 func _load_info(choice_info: Dictionary) -> void:
-	set_choice_text(choice_info.text)
+	set_choice_text(_get_bubble_style_prefix(choice_info.get('bubble_style', DialogicTextEvent.BubbleStyle.SPEECH)) + choice_info.text)
 	visible = choice_info.visible
 	disabled = choice_info.disabled
 	modulate = dimmed_modulate if choice_info.get('dimmed', false) else _undimmed_modulate
+
+
+func _get_bubble_style_prefix(bubble_style: DialogicTextEvent.BubbleStyle) -> String:
+	match bubble_style:
+		DialogicTextEvent.BubbleStyle.THOUGHT:
+			return thought_prefix
+		DialogicTextEvent.BubbleStyle.YELL:
+			return yell_prefix
+	return ""
 
 
 ## Called when the text changes.

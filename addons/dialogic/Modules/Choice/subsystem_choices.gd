@@ -16,6 +16,11 @@ signal invalid_question_reached
 signal choice_hovered(info:Dictionary)
 ## Emitted when the hovered choice button loses focus, including when the choices hide.
 signal choice_unhovered(info:Dictionary)
+## Emitted when a choice button shows as the current one: the autofocused first choice, or one
+## the player hovers or focuses. Info is the choice's, like choice_hovered's.
+signal choice_highlighted(info:Dictionary)
+## Emitted when the highlighted choice button loses focus, including when the choices hide.
+signal choice_unhighlighted(info:Dictionary)
 
 ## Contains information on the latest question. See [method get_current_question_info] for info on content.
 var last_question_info := {}
@@ -45,11 +50,18 @@ var invalid_choice_behaviour := InvalidChoiceBehaviour.AUTO_SKIP
 
 ## What questions whose visited_action is DEFAULT show for choices picked before.
 var visited_behaviour := DialogicQuestionEvent.VisitedActions.SHOW
+
+## Who says picked choices (DialogicChoiceEvent.SAID_SPEAKER_SETTING); null leaves them unsaid.
+var said_speaker: DialogicCharacter = null
+var said_speed := 0.3
+var said_hold := 0.3
 ### INTERNALS
 
 ## The button choice_hovered was last emitted for, so a mouse entering a button that
 ## takes focus reports it once.
 var _hovered_button: DialogicNode_ChoiceButton = null
+## The button choice_highlighted was last emitted for.
+var _highlighted_button: DialogicNode_ChoiceButton = null
 
 ## Used to block choices from being clicked for a couple of seconds (if delay is set in settings).
 var _choice_blocker := Timer.new()
@@ -76,6 +88,13 @@ func _ready() -> void:
 	if visited_behaviour == DialogicQuestionEvent.VisitedActions.DEFAULT:
 		push_error("[Dialogic] 'dialogic/choices/visited_behaviour' can't be Default; showing visited choices.")
 		visited_behaviour = DialogicQuestionEvent.VisitedActions.SHOW
+	said_speed = ProjectSettings.get_setting(DialogicChoiceEvent.SAID_SPEED_SETTING, said_speed)
+	said_hold = ProjectSettings.get_setting(DialogicChoiceEvent.SAID_HOLD_SETTING, said_hold)
+	var said_speaker_identifier: String = ProjectSettings.get_setting(DialogicChoiceEvent.SAID_SPEAKER_SETTING, "")
+	if not said_speaker_identifier.is_empty():
+		said_speaker = DialogicResourceUtil.get_character_resource(said_speaker_identifier)
+		if not said_speaker:
+			push_error("[Dialogic] '%s' names no character: '%s'." % [DialogicChoiceEvent.SAID_SPEAKER_SETTING, said_speaker_identifier])
 
 
 func _post_install() -> void:
@@ -95,6 +114,7 @@ func hide_all_choices() -> void:
 			node.choice_selected.disconnect(_on_choice_selected)
 		_disconnect_hover(node)
 	_hovered_button = null
+	_highlighted_button = null
 
 
 ## Collects information on all the choices of the current question.
@@ -170,6 +190,7 @@ func get_question_info(question_index: int) -> Dictionary:
 		choice_info.text = dialogic.Text.parse_text(choice_info.text, 1)
 
 		choice_info['hover_cue'] = choice_event.hover_cue
+		choice_info['bubble_style'] = choice_event.bubble_style
 		choice_info.merge(choice_event.extra_data)
 
 		question_info['choices'].append(choice_info)
@@ -178,7 +199,7 @@ func get_question_info(question_index: int) -> Dictionary:
 	if question.explores:
 		question_info['choices'].append({'event_index': question_index, 'button_index': button_idx,
 				'disabled': false, 'visible': true, 'visited_before': false, 'dimmed': false,
-				'continue': true, 'hover_cue': "", 'text': dialogic.Text.parse_text(question.get_continue_text(), 1)})
+				'continue': true, 'hover_cue': "", 'bubble_style': DialogicTextEvent.BubbleStyle.SPEECH, 'text': dialogic.Text.parse_text(question.get_continue_text(), 1)})
 		any_valid = true
 	question_info["invalid"] = not any_valid
 	question_info["exhausted"] = not any_valid and any_hidden_as_visited
@@ -326,6 +347,8 @@ func show_current_question(instant:=true) -> void:
 		node.choice_selected.connect(_on_choice_selected.bind(choice))
 		# After the autofocus above, so the first choice is not hovered until the player is there.
 		_connect_hover(node, choice)
+		if node.has_focus():
+			_highlight(node, choice)
 
 	_choice_blocker.start(block_delay)
 	question_shown.emit(question_info)
@@ -395,14 +418,15 @@ func _on_choice_selected(choice_info := {}) -> void:
 		_continue_after(choice_info.event_index)
 		return
 
-	if dialogic.has_subsystem('History'):
+	# A said choice is recorded by its line.
+	if dialogic.has_subsystem('History') and not said_speaker:
 		var all_choices: Array = last_question_info['choices']
 		if dialogic.has_subsystem('VAR'):
 			dialogic.History.store_simple_history_entry(dialogic.VAR.parse_variables(choice_info.text), "Choice", {'all_choices': all_choices})
 		else:
 			dialogic.History.store_simple_history_entry(choice_info.text, "Choice", {'all_choices': all_choices})
-		if dialogic.has_subsystem("History"):
-			dialogic.History.mark_event_as_visited(choice_info.event_index)
+	if dialogic.has_subsystem("History"):
+		dialogic.History.mark_event_as_visited(choice_info.event_index)
 	if dialogic.has_subsystem(DialogicChoiceVisits.SUBSYSTEM_NAME):
 		var visits := dialogic.get_subsystem(DialogicChoiceVisits.SUBSYSTEM_NAME) as DialogicChoiceVisits
 		visits.mark_visited(get_choice_visit_key(choice_info.event_index))
@@ -414,7 +438,26 @@ func _on_choice_selected(choice_info := {}) -> void:
 	choice_selected.emit(choice_info)
 	hide_all_choices()
 	dialogic.current_state = dialogic.States.IDLE
-	dialogic.handle_event(choice_info.event_index + 1)
+	if said_speaker:
+		_say_choice(choice_event, choice_info.event_index)
+	else:
+		dialogic.handle_event(choice_info.event_index + 1)
+
+
+## Plays the picked choice as said_speaker's line, sped up and advancing on its own, then its
+## branch. The line runs as the choice's event, so a save during it resumes at the choice,
+## which moves on into the branch without the line.
+func _say_choice(choice_event: DialogicChoiceEvent, choice_index: int) -> void:
+	var line := DialogicTextEvent.new()
+	line.character = said_speaker
+	line.bubble_style = choice_event.bubble_style
+	line.text = "[aa=%s][speed=%s]%s" % [said_hold, said_speed, choice_event.get_property_translated('text')]
+	# Stands in for the choice's event as handle_event() would run it, so the next one cleans it up.
+	dialogic._cleanup_previous_event()
+	dialogic.current_event_idx = choice_index
+	dialogic.set_meta("previous_event", line)
+	line.event_finished.connect(dialogic.handle_next_event)
+	line.execute(dialogic)
 
 
 ## The choice whose branch holds the event a skip until an event runs to
@@ -449,6 +492,8 @@ func _connect_hover(node: DialogicNode_ChoiceButton, choice_info: Dictionary) ->
 	node.focus_entered.connect(_on_choice_hovered.bind(node, choice_info))
 	node.mouse_entered.connect(_on_choice_hovered.bind(node, choice_info))
 	node.focus_exited.connect(_on_choice_unhovered.bind(node, choice_info))
+	node.focus_entered.connect(_highlight.bind(node, choice_info))
+	node.focus_exited.connect(_on_choice_unhighlighted.bind(node, choice_info))
 
 
 func _disconnect_hover(node: DialogicNode_ChoiceButton) -> void:
@@ -458,6 +503,10 @@ func _disconnect_hover(node: DialogicNode_ChoiceButton) -> void:
 		node.mouse_entered.disconnect(_on_choice_hovered)
 	if node.focus_exited.is_connected(_on_choice_unhovered):
 		node.focus_exited.disconnect(_on_choice_unhovered)
+	if node.focus_entered.is_connected(_highlight):
+		node.focus_entered.disconnect(_highlight)
+	if node.focus_exited.is_connected(_on_choice_unhighlighted):
+		node.focus_exited.disconnect(_on_choice_unhighlighted)
 
 
 func _on_choice_hovered(node: DialogicNode_ChoiceButton, choice_info: Dictionary) -> void:
@@ -472,6 +521,20 @@ func _on_choice_unhovered(node: DialogicNode_ChoiceButton, choice_info: Dictiona
 		return
 	_hovered_button = null
 	choice_unhovered.emit(choice_info)
+
+
+func _highlight(node: DialogicNode_ChoiceButton, choice_info: Dictionary) -> void:
+	if node == _highlighted_button:
+		return
+	_highlighted_button = node
+	choice_highlighted.emit(choice_info)
+
+
+func _on_choice_unhighlighted(node: DialogicNode_ChoiceButton, choice_info: Dictionary) -> void:
+	if node != _highlighted_button:
+		return
+	_highlighted_button = null
+	choice_unhighlighted.emit(choice_info)
 
 
 ## Returns the indexes of the choice events related to the current question.

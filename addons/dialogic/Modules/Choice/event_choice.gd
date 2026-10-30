@@ -8,6 +8,14 @@ extends DialogicEvent
 
 enum ElseActions {HIDE=0, DISABLE=1, DEFAULT=2}
 
+## Project setting naming the character (by identifier) who says a picked choice, as a line in
+## its bubble_style, before its branch plays. Empty leaves picked choices unsaid.
+const SAID_SPEAKER_SETTING := 'dialogic/choices/said_speaker'
+## Project setting scaling a said choice's letter speed, as [speed=] does; below 1 is faster.
+const SAID_SPEED_SETTING := 'dialogic/choices/said_speed'
+## Project setting for the seconds a said choice holds once revealed, before it advances.
+const SAID_HOLD_SETTING := 'dialogic/choices/said_hold'
+
 
 ### Settings
 ## The text that is displayed on the choice button. One line: the timeline stores a choice on one,
@@ -37,6 +45,9 @@ enum ElseActions {HIDE=0, DISABLE=1, DEFAULT=2}
 @export var hover_cue := ""
 ## In an exploring question, moves on past it after this choice's branch instead of asking again.
 @export var exits := false
+## How the picked choice is said when the Choices subsystem plays it as a line (see
+## 'dialogic/choices/said_speaker'), and the label prefix its button shows.
+@export var bubble_style := DialogicTextEvent.BubbleStyle.SPEECH
 
 
 ## UI helper
@@ -98,6 +109,7 @@ func copy_choice_from(other: DialogicChoiceEvent) -> void:
 	extra_data = other.extra_data.duplicate()
 	requirement_uid = other.requirement_uid
 	hover_cue = other.hover_cue
+	bubble_style = other.bubble_style
 	exits = other.exits
 	empty_lines_above = other.empty_lines_above
 
@@ -306,6 +318,11 @@ func get_shortcode_parameters() -> Dictionary:
 		"requirement"	: {"property": "requirement_uid", 	"default": ""},
 		"hover"			: {"property": "hover_cue", 		"default": ""},
 		"exit"			: {"property": "exits", 			"default": false},
+		"bubble"		: {"property": "bubble_style", 		"default": DialogicTextEvent.BubbleStyle.SPEECH,
+									"suggestions": func(): return {
+										"Says"	:{'value':DialogicTextEvent.BubbleStyle.SPEECH, 'text_alt':['speech']},
+										"Thinks":{'value':DialogicTextEvent.BubbleStyle.THOUGHT, 'text_alt':['thought']},
+										"Yells"	:{'value':DialogicTextEvent.BubbleStyle.YELL, 'text_alt':['yell']}}},
 		"extra_data"	: {"property": "extra_data", 		"default": {}, "custom_stored":true},
 		}
 
@@ -388,6 +405,14 @@ func build_event_editor() -> void:
 				"placeholder": "(None)",
 				"tooltip": "A cue the game runs while this choice is hovered or focused (e.g. a camera)."})
 		add_body_line_break()
+	add_body_edit("bubble_style", ValueType.FIXED_OPTIONS, {'left_text':'Said as:', 'indicator':'»',
+		'tooltip':"How the picked choice is said, when the project plays picked choices as lines.",
+		'options': [
+			{'label': 'Says', 'value': DialogicTextEvent.BubbleStyle.SPEECH},
+			{'label': 'Thinks', 'value': DialogicTextEvent.BubbleStyle.THOUGHT},
+			{'label': 'Yells', 'value': DialogicTextEvent.BubbleStyle.YELL},
+		]})
+	add_body_line_break()
 	add_body_edit("exits", ValueType.BOOL, {"left_text":"Exits:", "indicator":"⇥",
 			"tooltip":"In an Explore question: moves on past the question after this choice instead of asking again."})
 	add_body_line_break()

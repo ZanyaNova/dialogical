@@ -196,6 +196,64 @@ unique_name_in_owner = true
 layout_mode = 2
 placeholder_text = "(Continue)"
 
+[node name="SaidSpeakerLabel" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="VBoxContainer/SaidSpeakerLabel"]
+layout_mode = 2
+text = "Picked choices said by"
+
+[node name="HintTooltip" parent="VBoxContainer/SaidSpeakerLabel" instance=ExtResource("2_nxutt")]
+layout_mode = 2
+tooltip_text = "The character, by identifier, who says a picked choice as a line before its branch plays, in the bubble style the choice sets. Leave empty to move straight into the branch."
+texture = SubResource("ImageTexture_udy8i")
+hint_text = "The character, by identifier, who says a picked choice as a line before its branch plays, in the bubble style the choice sets. Leave empty to move straight into the branch."
+
+[node name="SaidSpeaker" type="LineEdit" parent="VBoxContainer"]
+unique_name_in_owner = true
+layout_mode = 2
+placeholder_text = "(Not said)"
+
+[node name="SaidSpeedLabel" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="VBoxContainer/SaidSpeedLabel"]
+layout_mode = 2
+text = "Said choice letter speed"
+
+[node name="HintTooltip" parent="VBoxContainer/SaidSpeedLabel" instance=ExtResource("2_nxutt")]
+layout_mode = 2
+tooltip_text = "Scales a said choice's letter speed, as [speed=] does: below 1 types faster, so the line reads as a nod rather than a line to wait through."
+texture = SubResource("ImageTexture_udy8i")
+hint_text = "Scales a said choice's letter speed, as [speed=] does: below 1 types faster, so the line reads as a nod rather than a line to wait through."
+
+[node name="SaidSpeed" type="SpinBox" parent="VBoxContainer"]
+unique_name_in_owner = true
+layout_mode = 2
+max_value = 2.0
+step = 0.01
+value = 0.3
+
+[node name="SaidHoldLabel" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="VBoxContainer/SaidHoldLabel"]
+layout_mode = 2
+text = "Said choice hold"
+
+[node name="HintTooltip" parent="VBoxContainer/SaidHoldLabel" instance=ExtResource("2_nxutt")]
+layout_mode = 2
+tooltip_text = "Seconds a said choice stays once typed out before it moves on by itself."
+texture = SubResource("ImageTexture_udy8i")
+hint_text = "Seconds a said choice stays once typed out before it moves on by itself."
+
+[node name="SaidHold" type="SpinBox" parent="VBoxContainer"]
+unique_name_in_owner = true
+layout_mode = 2
+max_value = 5.0
+step = 0.05
+value = 0.3
+
 [node name="HSeparator" type="HSeparator" parent="."]
 layout_mode = 2
 
@@ -240,4 +298,7 @@ popup/item_1/id = 1
 [connection signal="item_selected" from="VBoxContainer/VisitedBehaviour" to="." method="_on_visited_behaviour_item_selected"]
 [connection signal="item_selected" from="VBoxContainer/NewQuestionMode" to="." method="_on_new_question_mode_item_selected"]
 [connection signal="text_changed" from="VBoxContainer/ContinueText" to="." method="_on_continue_text_changed"]
+[connection signal="text_changed" from="VBoxContainer/SaidSpeaker" to="." method="_on_said_speaker_text_changed"]
+[connection signal="value_changed" from="VBoxContainer/SaidSpeed" to="." method="_on_said_speed_value_changed"]
+[connection signal="value_changed" from="VBoxContainer/SaidHold" to="." method="_on_said_hold_value_changed"]
 [connection signal="item_selected" from="VBoxContainer3/HotkeyType" to="." method="_on_HotkeyType_item_selected"]
