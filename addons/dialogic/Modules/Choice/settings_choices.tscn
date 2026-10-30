@@ -254,6 +254,23 @@ max_value = 5.0
 step = 0.05
 value = 0.3
 
+[node name="WarnOnConditionsLabel" type="HBoxContainer" parent="VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="VBoxContainer/WarnOnConditionsLabel"]
+layout_mode = 2
+text = "Warn on choice conditions"
+
+[node name="HintTooltip" parent="VBoxContainer/WarnOnConditionsLabel" instance=ExtResource("2_nxutt")]
+layout_mode = 2
+tooltip_text = "For a game whose choice buttons tell players what unlocked a choice from its Requirement. A condition can't be told that way, so choices using one get a warning badge."
+texture = SubResource("ImageTexture_udy8i")
+hint_text = "For a game whose choice buttons tell players what unlocked a choice from its Requirement. A condition can't be told that way, so choices using one get a warning badge."
+
+[node name="WarnOnConditions" type="CheckBox" parent="VBoxContainer"]
+unique_name_in_owner = true
+layout_mode = 2
+
 [node name="HSeparator" type="HSeparator" parent="."]
 layout_mode = 2
 
@@ -301,4 +318,5 @@ popup/item_1/id = 1
 [connection signal="text_changed" from="VBoxContainer/SaidSpeaker" to="." method="_on_said_speaker_text_changed"]
 [connection signal="value_changed" from="VBoxContainer/SaidSpeed" to="." method="_on_said_speed_value_changed"]
 [connection signal="value_changed" from="VBoxContainer/SaidHold" to="." method="_on_said_hold_value_changed"]
+[connection signal="toggled" from="VBoxContainer/WarnOnConditions" to="." method="_on_warn_on_conditions_toggled"]
 [connection signal="item_selected" from="VBoxContainer3/HotkeyType" to="." method="_on_HotkeyType_item_selected"]

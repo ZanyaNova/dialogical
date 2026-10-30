@@ -15,6 +15,9 @@ const SAID_SPEAKER_SETTING := 'dialogic/choices/said_speaker'
 const SAID_SPEED_SETTING := 'dialogic/choices/said_speed'
 ## Project setting for the seconds a said choice holds once revealed, before it advances.
 const SAID_HOLD_SETTING := 'dialogic/choices/said_hold'
+## Project setting for a game whose choice buttons tell players what unlocked a choice from its
+## Requirement: a condition can't be told that way, so it gets a warning badge. Off by default.
+const WARN_ON_CONDITIONS_SETTING := 'dialogic/choices/warn_on_conditions'
 
 
 ### Settings
@@ -366,7 +369,7 @@ func build_event_editor() -> void:
 	add_body_edit("condition", ValueType.CUSTOM, {
 			"path": "res://addons/zanya_game_core/dialogue/dialogic/field_warning_badge.tscn",
 			"tooltip": "Players can't be shown why a condition unlocked this choice. Gate it with a Requirement instead, whose relationship and flag lines the choice's unlock icon lists."},
-			"_has_condition")
+			"warns_on_condition()")
 	add_body_edit("_has_condition", ValueType.BOOL_BUTTON, {"editor_icon":["Remove", "EditorIcons"], "tooltip":"Remove Condition"}, "_has_condition")
 	add_body_line_break()
 	add_body_edit("", ValueType.LABEL, {"text":"Requirement:"})
@@ -428,6 +431,10 @@ func allow_alt_text() -> bool:
 		else_action == ElseActions.DISABLE or
 		(else_action == ElseActions.DEFAULT and
 		ProjectSettings.get_setting("dialogic/choices/def_false_behaviour", 0) == 1))
+
+
+func warns_on_condition() -> bool:
+	return _has_condition and ProjectSettings.get_setting(WARN_ON_CONDITIONS_SETTING, false)
 #endregion
 
 
