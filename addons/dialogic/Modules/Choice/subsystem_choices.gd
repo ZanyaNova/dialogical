@@ -128,7 +128,8 @@ func hide_all_choices() -> void:
 ## 'exhausted':false # is true if no choice is usable and some are hidden for being picked before
 ## 'cue':"" # the question's cue, opaque to Dialogic
 ## }
-## Each choice also has 'visited_before' and 'dimmed' (picked before, and the question dims those).
+## Each choice also has 'visited_before' and 'dimmed' (picked before, and the question dims those),
+## and 'requirement_uid', so a game's button can explain the choice's RequirementSet.
 ## An exploring question's last entry is its Continue: 'continue' true, 'event_index' the question's.
 func get_current_question_info() -> Dictionary:
 	return get_question_info(dialogic.current_event_idx)
@@ -191,6 +192,7 @@ func get_question_info(question_index: int) -> Dictionary:
 
 		choice_info['hover_cue'] = choice_event.hover_cue
 		choice_info['bubble_style'] = choice_event.bubble_style
+		choice_info['requirement_uid'] = choice_event.requirement_uid
 		choice_info.merge(choice_event.extra_data)
 
 		question_info['choices'].append(choice_info)

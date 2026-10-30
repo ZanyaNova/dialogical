@@ -363,6 +363,10 @@ func build_event_editor() -> void:
 	add_body_edit("", ValueType.LABEL, {"text":"Condition:"})
 	add_body_edit("_has_condition", ValueType.BOOL_BUTTON, {"editor_icon":["Add", "EditorIcons"], "tooltip":"Add Condition"}, "not _has_condition")
 	add_body_edit("condition", ValueType.CONDITION, {"indicator": "?"}, "_has_condition")
+	add_body_edit("condition", ValueType.CUSTOM, {
+			"path": "res://addons/zanya_game_core/dialogue/dialogic/field_warning_badge.tscn",
+			"tooltip": "Players can't be shown why a condition unlocked this choice. Gate it with a Requirement instead, whose relationship and flag lines the choice's unlock icon lists."},
+			"_has_condition")
 	add_body_edit("_has_condition", ValueType.BOOL_BUTTON, {"editor_icon":["Remove", "EditorIcons"], "tooltip":"Remove Condition"}, "_has_condition")
 	add_body_line_break()
 	add_body_edit("", ValueType.LABEL, {"text":"Requirement:"})
