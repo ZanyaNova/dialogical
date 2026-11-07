@@ -32,7 +32,9 @@ func _disable_plugin() -> void:
 
 
 func _enter_tree() -> void:
-	add_autoload_singleton(PLUGIN_NAME, PLUGIN_HANDLER_PATH)
+	# Re-adding a registered autoload records an undoable edit, which leaves the project unsaved on every start.
+	if not ProjectSettings.has_setting("autoload/" + PLUGIN_NAME):
+		add_autoload_singleton(PLUGIN_NAME, PLUGIN_HANDLER_PATH)
 
 	editor_view = MainPanel.instantiate()
 	editor_view.plugin_reference = self
