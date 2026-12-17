@@ -53,8 +53,8 @@ var visited_behaviour := DialogicQuestionEvent.VisitedActions.SHOW
 
 ## Who says picked choices (DialogicChoiceEvent.SAID_SPEAKER_SETTING); null leaves them unsaid.
 var said_speaker: DialogicCharacter = null
-var said_speed := 0.3
-var said_hold := 0.3
+## A said choice's share of an ordinary line's time (DialogicChoiceEvent.SAID_PACE_RATIO_SETTING).
+var said_pace_ratio := 0.3
 ### INTERNALS
 
 ## The button choice_hovered was last emitted for, so a mouse entering a button that
@@ -89,8 +89,9 @@ func _ready() -> void:
 	if visited_behaviour == DialogicQuestionEvent.VisitedActions.DEFAULT:
 		push_error("[Dialogic] 'dialogic/choices/visited_behaviour' can't be Default; showing visited choices.")
 		visited_behaviour = DialogicQuestionEvent.VisitedActions.SHOW
-	said_speed = ProjectSettings.get_setting(DialogicChoiceEvent.SAID_SPEED_SETTING, said_speed)
-	said_hold = ProjectSettings.get_setting(DialogicChoiceEvent.SAID_HOLD_SETTING, said_hold)
+	said_pace_ratio = ProjectSettings.get_setting(DialogicChoiceEvent.SAID_PACE_RATIO_SETTING, said_pace_ratio)
+	if said_pace_ratio < 0:
+		push_error("[Dialogic] '%s' can't be negative (%s)." % [DialogicChoiceEvent.SAID_PACE_RATIO_SETTING, said_pace_ratio])
 	var said_speaker_identifier: String = ProjectSettings.get_setting(DialogicChoiceEvent.SAID_SPEAKER_SETTING, "")
 	if not said_speaker_identifier.is_empty():
 		said_speaker = DialogicResourceUtil.get_character_resource(said_speaker_identifier)
@@ -131,6 +132,7 @@ func hide_all_choices() -> void:
 ## }
 ## Each choice also has 'visited_before' and 'dimmed' (picked before, and the question dims those),
 ## and 'requirement_uid', so a game's button can explain the choice's RequirementSet.
+## 'said' is whether picking it plays it as said_speaker's line (see [method is_said]).
 ## An exploring question's last entry is its Continue: 'continue' true, 'event_index' the question's.
 func get_current_question_info() -> Dictionary:
 	return get_question_info(dialogic.current_event_idx)
@@ -193,6 +195,7 @@ func get_question_info(question_index: int) -> Dictionary:
 
 		choice_info['hover_cue'] = choice_event.hover_cue
 		choice_info['bubble_style'] = choice_event.bubble_style
+		choice_info['said'] = is_said(choice_event)
 		choice_info['requirement_uid'] = choice_event.requirement_uid
 		choice_info.merge(choice_event.extra_data)
 
@@ -202,7 +205,7 @@ func get_question_info(question_index: int) -> Dictionary:
 	if question.explores:
 		question_info['choices'].append({'event_index': question_index, 'button_index': button_idx,
 				'disabled': false, 'visible': true, 'visited_before': false, 'dimmed': false,
-				'continue': true, 'hover_cue': "", 'bubble_style': DialogicTextEvent.BubbleStyle.SPEECH, 'text': dialogic.Text.parse_text(question.get_continue_text(), 1)})
+				'continue': true, 'hover_cue': "", 'bubble_style': DialogicTextEvent.BubbleStyle.SPEECH, 'said': false, 'text': dialogic.Text.parse_text(question.get_continue_text(), 1)})
 		any_valid = true
 	question_info["invalid"] = not any_valid
 	question_info["exhausted"] = not any_valid and any_hidden_as_visited
@@ -421,8 +424,10 @@ func _on_choice_selected(choice_info := {}) -> void:
 		_continue_after(choice_info.event_index)
 		return
 
+	var events: Array = dialogic.current_timeline_events
+	var choice_event: DialogicChoiceEvent = events[choice_info.event_index]
 	# A said choice is recorded by its line.
-	if dialogic.has_subsystem('History') and not said_speaker:
+	if dialogic.has_subsystem('History') and not is_said(choice_event):
 		var all_choices: Array = last_question_info['choices']
 		if dialogic.has_subsystem('VAR'):
 			dialogic.History.store_simple_history_entry(dialogic.VAR.parse_variables(choice_info.text), "Choice", {'all_choices': all_choices})
@@ -434,27 +439,31 @@ func _on_choice_selected(choice_info := {}) -> void:
 		var visits := dialogic.get_subsystem(DialogicChoiceVisits.SUBSYSTEM_NAME) as DialogicChoiceVisits
 		visits.mark_visited(get_choice_visit_key(choice_info.event_index))
 
-	var events: Array = dialogic.current_timeline_events
-	var choice_event: DialogicChoiceEvent = events[choice_info.event_index]
 	choice_event._on_chosen(events, choice_info.event_index)
 
 	choice_selected.emit(choice_info)
 	hide_all_choices()
 	dialogic.current_state = dialogic.States.IDLE
-	if said_speaker:
+	if is_said(choice_event):
 		_say_choice(choice_event, choice_info.event_index)
 	else:
 		dialogic.handle_event(choice_info.event_index + 1)
 
 
-## Plays the picked choice as said_speaker's line, sped up and advancing on its own, then its
-## branch. The line runs as the choice's event, so a save during it resumes at the choice,
+## Whether picking choice_event plays it as said_speaker's line.
+func is_said(choice_event: DialogicChoiceEvent) -> bool:
+	return said_speaker != null and choice_event.said
+
+
+## Plays the picked choice as said_speaker's line at said_pace_ratio, advancing on its own, then
+## its branch. The line runs as the choice's event, so a save during it resumes at the choice,
 ## which moves on into the branch without the line.
 func _say_choice(choice_event: DialogicChoiceEvent, choice_index: int) -> void:
 	var line := DialogicTextEvent.new()
 	line.character = said_speaker
 	line.bubble_style = choice_event.bubble_style
-	line.text = "[aa=%s][speed=%s]%s" % [said_hold, said_speed, choice_event.get_property_translated('text')]
+	line.pace_ratio = said_pace_ratio
+	line.text = "[aa]" + choice_event.get_property_translated('text')
 	# Stands in for the choice's event as handle_event() would run it, so the next one cleans it up.
 	dialogic._cleanup_previous_event()
 	dialogic.current_event_idx = choice_index

@@ -90,6 +90,8 @@ var _speed_multiplier := 1.0
 ## stores the pure letter speed (unmultiplied)
 var _pure_letter_speed := 0.1
 var _letter_speed_absolute := false
+## The current line's share of an ordinary line's reveal time, set by update_dialog_text().
+var _pace_ratio := 1.0
 
 var _voice_synced_text := false
 
@@ -294,7 +296,11 @@ func is_textbox_visible(identifier:="") -> bool:
 ## If additional is true, the previous text will be kept.
 ## laid_out_after holds the line's later [n+] sections, placed hidden now so the box keeps its size
 ## (see [method DialogicNode_DialogText.reveal_text]).
-func update_dialog_text(text: String, instant := false, additional := false, textbox_identifier := active_textbox, laid_out_after := PackedStringArray()) -> String:
+## pace_ratio scales a new line's letter reveal, relative pauses and auto-advance delay (see
+## DialogicTextEvent.pace_ratio); an additional section keeps its line's.
+func update_dialog_text(text: String, instant := false, additional := false, textbox_identifier := active_textbox, laid_out_after := PackedStringArray(), pace_ratio := 1.0) -> String:
+	if not additional:
+		_pace_ratio = pace_ratio
 	update_text_speed()
 
 	if not instant:
@@ -327,6 +333,7 @@ func update_dialog_text(text: String, instant := false, additional := false, tex
 		# Reset Auto-Advance temporarily and the No-Skip setting:
 		dialogic.Inputs.auto_advance.enabled_until_next_event = false
 		dialogic.Inputs.auto_advance.override_delay_for_current_event = -1
+		dialogic.Inputs.auto_advance.delay_ratio_for_current_event = pace_ratio
 		dialogic.Inputs.manual_advance.disabled_until_next_event = false
 
 		set_text_reveal_skippable(true, true)
@@ -469,7 +476,7 @@ func update_text_speed(letter_speed: float = -1,
 		if absolute:
 			text_node.set_speed(letter_speed)
 		else:
-			text_node.set_speed(letter_speed * _speed_multiplier * user_speed)
+			text_node.set_speed(letter_speed * _speed_multiplier * user_speed * _pace_ratio)
 
 
 func _update_user_speed(_user_speed:float) -> void:
@@ -717,11 +724,11 @@ func effect_pause(_text_node:Control, skipped:bool, argument:String) -> void:
 		if argument.ends_with('!'):
 			await get_tree().create_timer(float(argument.trim_suffix('!'))).timeout
 
-		elif _speed_multiplier != 0 and text_speed != 0:
-			await get_tree().create_timer(float(argument) * _speed_multiplier * text_speed).timeout
+		elif _speed_multiplier != 0 and text_speed != 0 and _pace_ratio != 0:
+			await get_tree().create_timer(float(argument) * _speed_multiplier * text_speed * _pace_ratio).timeout
 
-	elif _speed_multiplier != 0 and text_speed != 0:
-		await get_tree().create_timer(0.5 * _speed_multiplier * text_speed).timeout
+	elif _speed_multiplier != 0 and text_speed != 0 and _pace_ratio != 0:
+		await get_tree().create_timer(0.5 * _speed_multiplier * text_speed * _pace_ratio).timeout
 
 
 func effect_speed(_text_node:Control, skipped:bool, argument:String) -> void:

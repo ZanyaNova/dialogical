@@ -27,6 +27,10 @@ extends DialogicEvent
 ## voice ends; a press completes the reveal, the next press cuts the voice. Clear it to
 ## make the line wait for input again.
 @export var voice := ""
+## Share of an ordinary line's time this line's reveal and auto-advance hold take, at the
+## player's own settings, for a line the player has already read (a said choice). Not saved.
+## A voiced line ignores it and plays at its voice's pace.
+var pace_ratio := 1.0
 
 ### Helpers
 
@@ -203,7 +207,8 @@ func _execute() -> void:
 			state = States.REVEALING
 			_try_play_current_line_voice()
 			dialogic.Text.parsed_text_effect_info = section.effects
-			final_text = dialogic.Text.update_dialog_text(final_text, false, is_append, dialogic.Text.active_textbox, laid_out_after)
+			final_text = dialogic.Text.update_dialog_text(final_text, false, is_append, dialogic.Text.active_textbox, laid_out_after,
+					1.0 if _is_voiced() else pace_ratio)
 			# After update_dialog_text(), which resets this line's auto-advance and starts its
 			# voice. A voiced line whose voice isn't playing waits for input.
 			_next_section_start = -1.0
@@ -472,6 +477,13 @@ func _cut_voice() -> void:
 			dialogic.Voice.voice_player.seek(_next_section_start)
 	else:
 		dialogic.Voice.stop_audio()
+
+
+## Whether the line has a voice, by its own reference or a Voice event before it.
+func _is_voiced() -> bool:
+	if not voice.is_empty():
+		return true
+	return dialogic.has_subsystem('Voice') and dialogic.Voice.is_voiced(dialogic.current_event_idx)
 
 
 ## Tries to play the voice clip for the current line.

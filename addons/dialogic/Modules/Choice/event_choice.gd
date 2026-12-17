@@ -11,10 +11,9 @@ enum ElseActions {HIDE=0, DISABLE=1, DEFAULT=2}
 ## Project setting naming the character (by identifier) who says a picked choice, as a line in
 ## its bubble_style, before its branch plays. Empty leaves picked choices unsaid.
 const SAID_SPEAKER_SETTING := 'dialogic/choices/said_speaker'
-## Project setting scaling a said choice's letter speed, as [speed=] does; below 1 is faster.
-const SAID_SPEED_SETTING := 'dialogic/choices/said_speed'
-## Project setting for the seconds a said choice holds once revealed, before it advances.
-const SAID_HOLD_SETTING := 'dialogic/choices/said_hold'
+## Project setting for the share of an ordinary line's time a said choice takes, its reveal and
+## its hold both, at the player's own text speed and auto-advance delay. The player has read it.
+const SAID_PACE_RATIO_SETTING := 'dialogic/choices/said_pace_ratio'
 ## Project setting for a game whose choice buttons tell players what unlocked a choice from its
 ## Requirement: a condition can't be told that way, so it gets a warning badge. Off by default.
 const WARN_ON_CONDITIONS_SETTING := 'dialogic/choices/warn_on_conditions'
@@ -51,6 +50,9 @@ const WARN_ON_CONDITIONS_SETTING := 'dialogic/choices/warn_on_conditions'
 ## How the picked choice is said when the Choices subsystem plays it as a line (see
 ## 'dialogic/choices/said_speaker'), and the label prefix its button shows.
 @export var bubble_style := DialogicTextEvent.BubbleStyle.SPEECH
+## Whether the picked choice plays as the said_speaker's line. Off for an action the character
+## doesn't say or think: it goes straight into its branch.
+@export var said := true
 
 
 ## UI helper
@@ -113,6 +115,7 @@ func copy_choice_from(other: DialogicChoiceEvent) -> void:
 	requirement_uid = other.requirement_uid
 	hover_cue = other.hover_cue
 	bubble_style = other.bubble_style
+	said = other.said
 	exits = other.exits
 	empty_lines_above = other.empty_lines_above
 
@@ -326,6 +329,7 @@ func get_shortcode_parameters() -> Dictionary:
 										"Says"	:{'value':DialogicTextEvent.BubbleStyle.SPEECH, 'text_alt':['speech']},
 										"Thinks":{'value':DialogicTextEvent.BubbleStyle.THOUGHT, 'text_alt':['thought']},
 										"Yells"	:{'value':DialogicTextEvent.BubbleStyle.YELL, 'text_alt':['yell']}}},
+		"said"			: {"property": "said", 				"default": true},
 		"extra_data"	: {"property": "extra_data", 		"default": {}, "custom_stored":true},
 		}
 
@@ -412,7 +416,10 @@ func build_event_editor() -> void:
 				"placeholder": "(None)",
 				"tooltip": "A cue the game runs while this choice is hovered or focused (e.g. a camera)."})
 		add_body_line_break()
-	add_body_edit("bubble_style", ValueType.FIXED_OPTIONS, {'left_text':'Said as:', 'indicator':'»',
+	add_body_edit("said", ValueType.BOOL, {"left_text":"Said:", "indicator":"∅",
+			"tooltip":"Plays the picked choice as the player character's line before its branch. Off for an action they don't say or think."},
+			"has_said_speaker()")
+	add_body_edit("bubble_style", ValueType.FIXED_OPTIONS, {'left_text':'as:' if has_said_speaker() else 'Said as:', 'indicator':'»', 'indicator_label':'Said as',
 		'tooltip':"How the picked choice is said, when the project plays picked choices as lines.",
 		'options': [
 			{'label': 'Says', 'value': DialogicTextEvent.BubbleStyle.SPEECH},
@@ -431,6 +438,11 @@ func allow_alt_text() -> bool:
 		else_action == ElseActions.DISABLE or
 		(else_action == ElseActions.DEFAULT and
 		ProjectSettings.get_setting("dialogic/choices/def_false_behaviour", 0) == 1))
+
+
+## Whether the project plays picked choices as lines, so [member said] means something.
+func has_said_speaker() -> bool:
+	return not str(ProjectSettings.get_setting(SAID_SPEAKER_SETTING, "")).is_empty()
 
 
 func warns_on_condition() -> bool:

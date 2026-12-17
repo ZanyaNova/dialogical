@@ -31,6 +31,9 @@ var ignored_characters := {}
 var await_playing_voice := true
 
 var override_delay_for_current_event: float = -1.0
+## Scales the calculated delay for the current event, not an override's; set per line by
+## the Text subsystem's update_dialog_text() from the line's pace ratio.
+var delay_ratio_for_current_event: float = 1.0
 
 ## Private variable to track the last Auto-Advance state.
 ## This will be used to emit the [signal toggled] signal.
@@ -107,6 +110,7 @@ func start() -> void:
 ## - fixed delay
 ## - text time taken
 ## - autoadvance delay modifier
+## - the current event's delay ratio
 ## - voice audio
 func _calculate_autoadvance_delay(text: String = "") -> float:
 	var delay := 0.0
@@ -122,7 +126,7 @@ func _calculate_autoadvance_delay(text: String = "") -> float:
 		# Apply fixed delay last, so it's not affected by the delay modifier
 		delay += fixed_delay
 
-		delay = max(0, delay)
+		delay = max(0, delay) * delay_ratio_for_current_event
 
 	# Wait for the voice clip (if longer than the current delay)
 	if await_playing_voice and DialogicUtil.autoload().has_subsystem("Voice") and DialogicUtil.autoload().Voice.is_running():
