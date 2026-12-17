@@ -698,6 +698,7 @@ func _add_minimap() -> void:
 	minimap.name = "Minimap"
 	minimap.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	minimap.resized.connect(_update_scroll_bar)
+	minimap.label_columns_changed.connect(_update_scroll_bar)
 	minimap.label_strip.set_anchors_preset(Control.PRESET_RIGHT_WIDE)
 	get_parent().add_child.call_deferred(minimap.label_strip)
 	get_parent().add_child.call_deferred(minimap)
@@ -732,7 +733,7 @@ func _update_scroll_bar() -> void:
 	var bar_width := scroll_bar.get_combined_minimum_size().x if scroll_bar.visible else 0.0
 	var map_width := DialogicTimelineMinimap.WIDTH * DialogicUtil.get_editor_scale() if settings.minimap else 0.0
 	scroll_bar.offset_left = -bar_width
-	var strip_width := DialogicTimelineMinimap.get_label_strip_width() if settings.minimap else 0.0
+	var strip_width := DialogicTimelineMinimap.get_label_strip_width(minimap.label_columns) if settings.minimap else 0.0
 	minimap.offset_right = -bar_width
 	minimap.offset_left = -bar_width - map_width
 	minimap.label_strip.offset_right = minimap.offset_left

@@ -48,12 +48,15 @@ const HIDDEN_RULE_ALPHA := 0.3
 ## Label icons on label_strip, in unscaled pixels: half the timeline's icon, and the room either side.
 const LABEL_ICON_SIZE := DialogicUtil.EVENT_ICON_SIZE / 2.0
 const LABEL_STRIP_PADDING := 5.0
+## Most columns label_strip widens to. Unpinned it covers the rows while hovered and pinned it
+## narrows them, so it stays no wider than the map itself.
+const MAX_LABEL_COLUMNS := 4
 ## Font size of the label names running down label_strip under their icons, in unscaled pixels:
-## its line fits the strip's width. Names draw white at LABEL_NAME_ALPHA.
+## its line fits a column. Names draw white at LABEL_NAME_ALPHA.
 const LABEL_NAME_FONT_SIZE := 13
 const LABEL_NAME_ALPHA := 0.8
-## The lane down label_strip's right edge for the jump links line, in unscaled pixels: icons and
-## names center in the room left of it, so the line never crosses them. The line runs down the
+## The lane down label_strip's right edge for the jump links line, in unscaled pixels: the columns
+## of icons and names end left of it, so the line never crosses them. The line runs down the
 ## lane's middle, its notches out to the strip's edge beside the map; LINK_LINE_WIDTH is its thickness.
 const LINK_LANE_WIDTH := 4.0
 const LINK_LINE_WIDTH := 1.0
@@ -109,13 +112,15 @@ class Bar:
 		color = bar_color
 
 
-## A shown named jump target row on the map: its rule, and its icon on label_strip.
+## A shown named jump target row, which has an icon on label_strip.
 class LabelMark:
 	var row: DialogicTimelineRowModel.Row
 	## The name jumps aim at.
 	var name: String
-	## The row's top, in map pixels after the map's scroll offset.
+	## The row's top, in map pixels.
 	var y: float
+	## Its column on label_strip, from the left; -1 for none free (see assign_columns()).
+	var column := 0
 
 	func _init(mark_row: DialogicTimelineRowModel.Row, mark_name: String, mark_y: float) -> void:
 		row = mark_row
@@ -123,15 +128,16 @@ class LabelMark:
 		y = mark_y
 
 
-## The jump targets' icons in a column left of the map, at their rules' heights, each named by its
-## tooltip; a click on it or its name jumps to its target, and the wheel scrolls scroll_bar. An icon
-## closer than its size to the one above is skipped, so neighbours stay whole; its rule still shows
-## it. Each icon's name runs down under it, rotated to read top to bottom, elided before the next icon.
+## The jump targets' icons in columns left of the map, at their rows' heights, each named by its
+## tooltip; a click on it or its name jumps to its target, and the wheel scrolls scroll_bar. Each
+## icon's name runs down under it, rotated to read top to bottom, elided before the next icon in its
+## column. DialogicTimelineMinimap.assign_columns() picks the columns.
 class LabelStrip extends Control:
 	signal label_pressed(row: DialogicTimelineRowModel.Row)
 
 	class Icon:
 		var rect: Rect2
+		var column: int
 		var row: DialogicTimelineRowModel.Row
 		var name: String
 		var color: Color
@@ -146,19 +152,23 @@ class LabelStrip extends Control:
 	var highlight: Highlight = null
 	var _icons: Array[Icon] = []
 
-	## Lays out the icons of marks, top to bottom, colored as the map's bars.
+	## Lays out the icons of marks, top to bottom, colored as the map's bars. An icon that keeping
+	## whole at the strip's ends pushes onto the one above in its column is skipped.
 	func set_marks(marks: Array[LabelMark]) -> void:
 		_icons.clear()
 		var side := LABEL_ICON_SIZE * DialogicUtil.get_editor_scale()
-		var last_bottom := -INF
+		var bottoms := _new_column_ys(-INF)
 		for mark in marks:
+			if mark.column < 0:
+				continue
 			# Kept whole at the strip's ends.
 			var top := clampf(mark.y - side / 2.0, 0.0, maxf(size.y - side, 0.0))
-			if top < last_bottom:
+			if top < bottoms[mark.column]:
 				continue
-			last_bottom = top + side
+			bottoms[mark.column] = top + side
 			var icon := Icon.new()
-			icon.rect = Rect2(_get_content_center() - side / 2.0, top, side, side)
+			icon.column = mark.column
+			icon.rect = Rect2(_get_column_center(mark.column) - side / 2.0, top, side, side)
 			icon.row = mark.row
 			icon.name = mark.name
 			icon.color = mark.row.event.event_color
@@ -167,16 +177,17 @@ class LabelStrip extends Control:
 		queue_redraw()
 
 	# Each name runs from LABEL_STRIP_PADDING below its icon to LABEL_STRIP_PADDING above the
-	# next icon, or the strip's bottom.
+	# next icon in its column, or the strip's bottom.
 	func _lay_out_names() -> void:
 		var _scale := DialogicUtil.get_editor_scale()
 		var padding := LABEL_STRIP_PADDING * _scale
 		var font := get_theme_font("main", "EditorFonts")
 		var font_size := int(LABEL_NAME_FONT_SIZE * _scale)
-		for i in _icons.size():
+		var ends := _new_column_ys(size.y)
+		for i in range(_icons.size() - 1, -1, -1):
 			var icon := _icons[i]
-			var end := _icons[i + 1].rect.position.y - padding if i + 1 < _icons.size() else size.y
-			var room := end - icon.rect.end.y - padding
+			var room := ends[icon.column] - icon.rect.end.y - padding
+			ends[icon.column] = icon.rect.position.y - padding
 			icon.name_line = null
 			icon.hit_rect = icon.rect
 			if room < font_size:
@@ -185,21 +196,27 @@ class LabelStrip extends Control:
 			icon.name_line.add_string(icon.name, font, font_size)
 			icon.name_line.width = room
 			icon.name_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-			# Turned, the line's height is its width on the strip, kept off the link lane.
-			var center := _get_content_center()
-			var name_width := minf(icon.name_line.get_size().y, 2.0 * center)
-			icon.hit_rect = icon.rect.merge(Rect2(center - name_width / 2.0, icon.rect.end.y + padding,
-					name_width, icon.name_line.get_line_width()))
+			# Turned, the line's height is its width on the strip, kept in its own column.
+			var name_width := minf(icon.name_line.get_size().y, DialogicTimelineMinimap.get_label_column_width())
+			icon.hit_rect = icon.rect.merge(Rect2(icon.rect.get_center().x - name_width / 2.0,
+					icon.rect.end.y + padding, name_width, icon.name_line.get_line_width()))
+
+	# One y per column a label can be in.
+	func _new_column_ys(y: float) -> PackedFloat32Array:
+		var ys := PackedFloat32Array()
+		ys.resize(MAX_LABEL_COLUMNS)
+		ys.fill(y)
+		return ys
 
 	## Where each drawn name starts and runs to, top to bottom, in the strip's space: x is the
-	## center of the room left of the link lane, y its start and end.
+	## center of its column, y its start and end.
 	func get_name_spans() -> Array[Vector3]:
 		var spans: Array[Vector3] = []
 		var padding := LABEL_STRIP_PADDING * DialogicUtil.get_editor_scale()
 		for icon in _icons:
 			if icon.name_line:
 				var top := icon.rect.end.y + padding
-				spans.append(Vector3(_get_content_center(), top, top + icon.name_line.get_line_width()))
+				spans.append(Vector3(icon.rect.get_center().x, top, top + icon.name_line.get_line_width()))
 		return spans
 
 	## The target row whose icon or drawn name is at local, or null.
@@ -231,12 +248,12 @@ class LabelStrip extends Control:
 			var event := icon.row.event
 			draw_texture_rect(DialogicUtil.get_event_icon(event), icon.rect, false,
 					DialogicUtil.get_event_icon_tint(event, icon.color))
-		# Turned a quarter clockwise, the line's top faces right: its box spans the icons' center.
+		# Turned a quarter clockwise, the line's top faces right: its box spans its icon's center.
 		var padding := LABEL_STRIP_PADDING * DialogicUtil.get_editor_scale()
 		var name_color := Color(1, 1, 1, LABEL_NAME_ALPHA)
 		for icon in _icons:
 			if icon.name_line:
-				var origin := Vector2(_get_content_center() + icon.name_line.get_size().y / 2.0, icon.rect.end.y + padding)
+				var origin := Vector2(icon.rect.get_center().x + icon.name_line.get_size().y / 2.0, icon.rect.end.y + padding)
 				draw_set_transform(origin, PI / 2.0)
 				icon.name_line.draw(get_canvas_item(), Vector2.ZERO, name_color)
 		draw_set_transform_matrix(Transform2D.IDENTITY)
@@ -261,9 +278,10 @@ class LabelStrip extends Control:
 				draw_circle(Vector2(size.x - LINK_TARGET_DOT * _scale, target_y), LINK_TARGET_DOT * _scale,
 						highlight.link_color)
 
-	# The icons' and names' center: the middle of the room left of the link lane.
-	func _get_content_center() -> float:
-		return (size.x - LINK_LANE_WIDTH * DialogicUtil.get_editor_scale()) / 2.0
+	# The center of column's icons and names.
+	func _get_column_center(column: int) -> float:
+		return (LABEL_STRIP_PADDING + LABEL_ICON_SIZE / 2.0) * DialogicUtil.get_editor_scale() \
+				+ column * DialogicTimelineMinimap.get_label_column_width()
 
 	func _gui_input(event: InputEvent) -> void:
 		var button := event as InputEventMouseButton
@@ -298,6 +316,9 @@ class Descriptor:
 	var group_bar_height := 0.0
 
 
+## label_columns changed, and with it the width label_strip needs.
+signal label_columns_changed
+
 ## Fraction of MAP_SCALE the map may shrink to before it scrolls; set from
 ## DialogicVisualEditorSettings.minimap_min_compression.
 var min_compression := 1.0:
@@ -315,6 +336,9 @@ var labels_pinned := false:
 		_update_label_strip()
 ## The labels' icons beside the map; DialogicTimelineArea adds it and places it left of the map.
 var label_strip := LabelStrip.new()
+## Columns label_strip has room for: what all the timeline's shown labels need, in view or not, so a
+## scroll doesn't change it; see _update_label_columns().
+var label_columns := 1
 
 var _timeline_area: DialogicTimelineArea
 var _timeline: Control
@@ -328,8 +352,12 @@ var _pan_scroll := 0.0
 var _restore_mouse_mode := Input.MOUSE_MODE_VISIBLE
 var _hovered := false
 var _strip_hovered := false
-# The shown label rows in the map's visible range, whose rules _draw() draws; see _refresh().
+# Every named jump target row, shown or not, in timeline order; see set_label_rows().
+var _label_rows: Array[DialogicTimelineRowModel.Row] = []
+# The shown label rows in the map's visible range; see _refresh().
 var _label_marks: Array[LabelMark] = []
+# What label_columns was last counted afresh for; see _update_label_columns().
+var _label_columns_key := []
 # The selected row's jump links and span, in rows (see set_highlight()), and as last drawn.
 var _link_target: DialogicTimelineRowModel.Row = null
 var _link_sources: Array[DialogicTimelineRowModel.Row] = []
@@ -373,6 +401,13 @@ func setup(timeline_area: DialogicTimelineArea, timeline: Control, rows: Dialogi
 	label_strip.scroll_bar = _scroll_bar
 	label_strip.label_pressed.connect(timeline_area.visual_editor.jump_to_label_row)
 	_update_label_strip()
+
+
+## The timeline's named jump target rows, in order. The visual editor sets them on every content
+## update, so a refresh walks the labels, not the timeline.
+func set_label_rows(label_rows: Array[DialogicTimelineRowModel.Row]) -> void:
+	_label_rows = label_rows
+	refresh()
 
 
 ## Shows the jumps in sources joined to target, with a target icon left of target's bar, and a
@@ -620,7 +655,12 @@ func _refresh() -> void:
 		bars = get_bars(first, last)
 		for bar in bars:
 			bar.rect.position.y -= map_offset
-		marks = get_label_marks(first, last)
+		var all_marks := get_label_marks()
+		_update_label_columns(all_marks)
+		for mark in all_marks:
+			if mark.row.index >= first and mark.row.index < last:
+				mark.y -= map_offset
+				marks.append(mark)
 	var highlight := _get_highlight(map_scale, map_offset)
 	var highlight_changed := not highlight.matches(_highlight)
 	if highlight_changed:
@@ -640,20 +680,62 @@ func _refresh() -> void:
 	_update_label_strip()
 
 
-## The shown named jump target rows from first to last - 1, at their map y after the map's scroll
-## offset. Names come from the visual editor's jump_links, indexed on every content update.
-func get_label_marks(first: int, last: int) -> Array[LabelMark]:
+## Every shown named jump target row, at its map y before the map's scroll offset, in its column.
+## Names come from the visual editor's jump_links, indexed on the same content updates.
+func get_label_marks() -> Array[LabelMark]:
 	var map_scale := get_map_scale()
-	var map_offset := _get_map_offset()
 	var jump_links := _timeline_area.visual_editor.jump_links
 	var marks: Array[LabelMark] = []
-	for i in range(first, last):
-		var row := _rows.rows[i]
-		var target_name := jump_links.get_target_name(row)
-		if not target_name.is_empty() and row.is_shown():
-			var mark := LabelMark.new(row, target_name, _rows.get_offset(row) * map_scale - map_offset)
-			marks.append(mark)
+	for row in _label_rows:
+		# A removed row stays listed until the next content update.
+		if row.is_shown() and _rows.get_row(row.event) == row:
+			marks.append(LabelMark.new(row, jump_links.get_target_name(row), _rows.get_offset(row) * map_scale))
+	assign_columns(marks, LABEL_ICON_SIZE * DialogicUtil.get_editor_scale(),
+			maxf(_timeline_area.get_scroll_extent() * map_scale, size.y))
 	return marks
+
+
+## Gives marks, top to bottom, their columns: the more inset a row among the marks' distinct
+## indents, the further right. An icon, side tall and kept whole within content_height, that would
+## overlap the one above in its column moves to the next column right that is free there. Past
+## MAX_LABEL_COLUMNS the deepest indents share the last column, and a label with none free gets no
+## icon: only its row's bar shows it.
+static func assign_columns(marks: Array[LabelMark], side: float, content_height: float) -> void:
+	var depths: Array[int] = []
+	for mark in marks:
+		if not mark.row.depth in depths:
+			depths.append(mark.row.depth)
+	depths.sort()
+	var bottoms := PackedFloat32Array()
+	bottoms.resize(MAX_LABEL_COLUMNS)
+	bottoms.fill(-INF)
+	for mark in marks:
+		var top := clampf(mark.y - side / 2.0, 0.0, maxf(content_height - side, 0.0))
+		mark.column = mini(depths.find(mark.row.depth), MAX_LABEL_COLUMNS - 1)
+		while mark.column < MAX_LABEL_COLUMNS and top < bottoms[mark.column]:
+			mark.column += 1
+		if mark.column == MAX_LABEL_COLUMNS:
+			mark.column = -1
+		else:
+			bottoms[mark.column] = top + side
+
+
+# Counts the columns marks use. Until the labels, their indents or the view's size change the count
+# only grows: rows measured as they scroll in shift the labels, and pinned, the strip's width itself
+# changes the rows' heights, so a count free to shrink could flip back and forth.
+func _update_label_columns(marks: Array[LabelMark]) -> void:
+	var key := [get_parent_area_size(), min_compression]
+	var columns := 1
+	for mark in marks:
+		key.append(mark.row)
+		key.append(mark.row.depth)
+		columns = maxi(columns, mark.column + 1)
+	if key == _label_columns_key:
+		columns = maxi(columns, label_columns)
+	_label_columns_key = key
+	if columns != label_columns:
+		label_columns = columns
+		label_columns_changed.emit()
 
 
 ## Whether a and b mark the same rows within a pixel: drawing a would show no change.
@@ -661,14 +743,21 @@ static func marks_match(a: Array[LabelMark], b: Array[LabelMark]) -> bool:
 	if a.size() != b.size():
 		return false
 	for i in a.size():
-		if a[i].row != b[i].row or a[i].name != b[i].name or absf(a[i].y - b[i].y) >= 1.0:
+		if a[i].row != b[i].row or a[i].name != b[i].name or a[i].column != b[i].column \
+				or absf(a[i].y - b[i].y) >= 1.0:
 			return false
 	return true
 
 
-## label_strip's width, in pixels: the icons with their padding, and the link lane.
-static func get_label_strip_width() -> float:
-	return (LABEL_ICON_SIZE + 2.0 * LABEL_STRIP_PADDING + LINK_LANE_WIDTH) * DialogicUtil.get_editor_scale()
+## label_strip's width with columns columns, in pixels: the icons with padding either side of each,
+## and the link lane.
+static func get_label_strip_width(columns: int) -> float:
+	return (LABEL_STRIP_PADDING + LINK_LANE_WIDTH) * DialogicUtil.get_editor_scale() + columns * get_label_column_width()
+
+
+## From one label column to the next, in pixels: an icon and the padding between two.
+static func get_label_column_width() -> float:
+	return (LABEL_ICON_SIZE + LABEL_STRIP_PADDING) * DialogicUtil.get_editor_scale()
 
 
 func _draw() -> void:

@@ -639,7 +639,7 @@ func update_content_list() -> void:
 	_index_jumps(events)
 	# A jump's issue hangs on the targets just listed.
 	_row_model.forget_issues()
-	%TimelineArea.minimap.refresh()
+	%TimelineArea.minimap.set_label_rows(label_rows)
 
 
 # Indexes the jumps among the rows and shows the built blocks' target buttons to match.
