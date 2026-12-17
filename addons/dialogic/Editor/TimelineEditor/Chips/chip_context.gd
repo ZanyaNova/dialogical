@@ -21,6 +21,10 @@ var editing_shortcode := ""
 ## "em", or a group name's start); empty for an unscoped search. Lets a provider keep
 ## deliberate rows, such as create rows, to scoped queries.
 var scope := ""
+## What the writer picked so far, through rows with DialogicChipSearchRow.continues: a whole, valid
+## shortcode. search() then returns only the next choice's rows, each with its full shortcode.
+## Empty on the first choice.
+var partial_shortcode := ""
 
 
 func _init(chip_timeline: DialogicTimeline = null, chip_events: Array[DialogicEvent] = [], index := -1) -> void:

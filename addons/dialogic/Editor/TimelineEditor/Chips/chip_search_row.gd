@@ -18,6 +18,10 @@ var thumbnail: Texture2D = null
 var is_planned := false
 ## Confirming the row calls DialogicChipProvider.create() instead of inserting shortcode.
 var is_create_row := false
+## Confirming the row keeps the popup open on a next choice: the query clears and the provider's
+## search() is asked again with shortcode as DialogicChipContext.partial_shortcode. Closing the popup
+## then inserts shortcode as it stands, so every step after the first is optional.
+var continues := false
 
 
 func _init(row_group := "", row_label := "", row_shortcode := "") -> void:
