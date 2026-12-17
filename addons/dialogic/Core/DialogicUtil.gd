@@ -459,8 +459,13 @@ static func get_next_translation_id() -> String:
 enum VarTypes {ANY, STRING, FLOAT, INT, BOOL}
 
 
+## A copy of the project's variables and their default values, always with the built-in
+## folders, which the project setting lacks until the variables editor has saved it.
 static func get_default_variables() -> Dictionary:
-	return ProjectSettings.get_setting('dialogic/variables', {})
+	var variables: Dictionary = ProjectSettings.get_setting('dialogic/variables', {}).duplicate(true)
+	variables.merge({"@CHARACTER":{}, "$TIMELINE":{}})
+	variables["$TIMELINE"].merge({"visited":0})
+	return variables
 
 
 # helper that converts a nested variable dictionary into an array with paths

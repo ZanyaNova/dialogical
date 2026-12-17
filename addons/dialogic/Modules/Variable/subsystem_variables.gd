@@ -39,7 +39,7 @@ func _clear_state(clear_flag:=DialogicGameHandler.ClearFlags.FULL_CLEAR):
 func _load_state(load_flag:=LoadFlags.FULL_LOAD):
 	if load_flag == LoadFlags.ONLY_DNODES:
 		return
-	var_storage = merge_folder(var_storage, ProjectSettings.get_setting('dialogic/variables', {}).duplicate(true))
+	var_storage = merge_folder(var_storage, DialogicUtil.get_default_variables())
 
 #endregion
 
@@ -228,9 +228,9 @@ func set_special_variable(type:String, identifier:String, variable_path:String, 
 ## Resets all variables or a specific variable to the value(s) defined in the variable editor
 func reset(variable:="") -> void:
 	if variable.is_empty():
-		var_storage = ProjectSettings.get_setting("dialogic/variables", {}).duplicate(true)
+		var_storage = DialogicUtil.get_default_variables()
 	else:
-		DialogicUtil._set_value_in_dictionary(variable, var_storage, DialogicUtil._get_value_in_dictionary(variable, ProjectSettings.get_setting('dialogic/variables', {})))
+		DialogicUtil._set_value_in_dictionary(variable, var_storage, DialogicUtil._get_value_in_dictionary(variable, DialogicUtil.get_default_variables()))
 
 
 ## Returns true if a variable with the given path exists

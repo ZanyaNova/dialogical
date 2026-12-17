@@ -20,11 +20,7 @@ func _register() -> void:
 
 func _open(_argument:Variant = null) -> void:
 	%ReferenceInfo.hide()
-	var var_info: Dictionary = ProjectSettings.get_setting('dialogic/variables', {})
-	var_info.merge({"@CHARACTER":{}, "$TIMELINE":{}})
-	var_info["@CHARACTER"].merge({})
-	var_info["$TIMELINE"].merge({"visited":0})
-	%Tree.load_info(var_info)
+	%Tree.load_info(DialogicUtil.get_default_variables())
 
 
 func _save() -> void:
