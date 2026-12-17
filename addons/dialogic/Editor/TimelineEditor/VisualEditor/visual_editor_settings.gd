@@ -53,7 +53,7 @@ static var DEFINITIONS: Array[Definition] = [
 			"How far the minimap shrinks a long timeline to fit it whole, as a fraction of its full scale. Lower fits more before the map scrolls and the scroll bar returns; higher keeps short rows apart.",
 			Kind.FLOAT, 0.1, 1.0, 0.05),
 	Definition.new(&"minimap_labels_pinned", "Pin minimap labels", LAYOUT,
-			"Label icons stay in a column beside the minimap, which narrows the rows; off, they show over the rows while the mouse is on the map. Click an icon to jump to its label."),
+			"Label icons and names stay beside the minimap, which narrows the rows; off, they show over the rows while the mouse is on the map. Click an icon or name to jump to its label."),
 	Definition.new(&"dialogue_right_justified", "Dialogue right-justified", LAYOUT,
 			"Spoken lines hug the right edge of their row; off, they follow the speaker."),
 	Definition.new(&"choices_right_justified", "Choices right-justified", LAYOUT,
