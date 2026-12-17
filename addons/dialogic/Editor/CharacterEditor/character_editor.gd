@@ -621,8 +621,8 @@ func update_preview(force := false, ignore_settings_reload := false) -> void:
 					preview_character.portraits = get_updated_portrait_dict()
 					scene._update_portrait(preview_character, %PortraitTree.get_full_item_name(selected_item))
 
-				if scene.has_method('_set_mirror'):
-					scene._set_mirror(mirror)
+				if scene is DialogicPortrait:
+					scene.set_mirrored(mirror)
 
 			if !%FitPreview_Toggle.button_pressed:
 				scene.position = Vector2() + offset

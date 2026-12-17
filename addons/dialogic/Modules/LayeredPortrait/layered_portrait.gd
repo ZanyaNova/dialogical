@@ -19,6 +19,8 @@ static var _REGEX_STRING := "(" + _OPERATORS_EXPRESSION + ") (\\S+)"
 static var _REGEX := RegEx.create_from_string(_REGEX_STRING)
 
 var _initialized := false
+## Whether the layers are currently flipped.
+var _are_layers_mirrored := false
 
 var _is_coverage_rect_cached := false
 var _cached_coverage_rect := Rect2(0, 0, 0, 0)
@@ -199,13 +201,15 @@ func _set_extra_data(data: String) -> void:
 
 ## Overriding [class DialogicPortrait]'s method.
 ##
-## Handling all layers horizontal flip state.
+## Flips all layers when is_mirrored differs from how they are drawn now. Flipping keeps
+## each layer's authored offset and scale, so it must happen once per change.
 func _set_mirror(is_mirrored: bool) -> void:
+	if is_mirrored == _are_layers_mirrored:
+		return
+	_are_layers_mirrored = is_mirrored
 	for child: Node in get_children():
-
-		if is_mirrored:
-			child.position.x = child.position.x * -1
-			child.scale.x = -child.scale.x
+		child.position.x = -child.position.x
+		child.scale.x = -child.scale.x
 
 
 ## Scans all nodes in this scene and finds the largest rectangle that

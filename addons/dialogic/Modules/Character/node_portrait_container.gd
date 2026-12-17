@@ -313,7 +313,7 @@ func update_mirror() -> void:
 			var info: Dictionary = portrait_node.character.get_portrait_info(portrait_node.portrait)
 			var resulting_mirror: bool = mirrored != portrait_node.character.mirror != info.get("mirror", false)
 
-			portrait_node._set_mirror(resulting_mirror)
+			portrait_node.set_mirrored(resulting_mirror)
 
 
 ## Update the sorting of this node and its PortraitContainer siblings based on their z-index variable.
@@ -433,7 +433,7 @@ func _update_debug_portrait_scene() -> void:
 	# Add portrait node
 	debug_character_holder_node.add_child(debug_character_scene_node)
 	move_child(debug_character_holder_node, 0)
-	debug_character_scene_node._set_mirror(character.mirror != mirrored != portrait_info.get("mirror", false))
+	debug_character_scene_node.set_mirrored(character.mirror != mirrored != portrait_info.get("mirror", false))
 
 	_update_debug_portrait_transform()
 

@@ -7,6 +7,18 @@ extends Node
 var character: DialogicCharacter
 ## Stores the name of the current portrait.
 var portrait: String
+## Whether this portrait is drawn mirrored: its container's, character's and portrait's
+## mirror settings resolved into one. Change it through [method set_mirrored] only.
+var mirrored := false
+
+
+## Draws the portrait mirrored or not, however often it is called with the same value.
+## Portrait containers call it; to mirror a joined character, use the Portraits subsystem's
+## change_character_mirror().
+func set_mirrored(value: bool) -> void:
+	mirrored = value
+	_set_mirror(value)
+
 
 #region MAIN OVERRIDES
 ################################################################################
@@ -48,7 +60,8 @@ func _get_covered_rect() -> Rect2:
 	return Rect2()
 
 
-## If implemented, this is called when the mirror changes
+## If implemented, this is called when the mirror is applied, also when it did not change, so
+## it must set the mirroring rather than flip it.
 func _set_mirror(mirror:bool) -> void:
 	if has_meta('texture_holder_node') and get_meta('texture_holder_node', null) != null and is_instance_valid(get_meta('texture_holder_node')):
 		var node: Node = get_meta('texture_holder_node')
