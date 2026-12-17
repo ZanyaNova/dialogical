@@ -250,8 +250,8 @@ func build_event_editor() -> void:
 			"jump_target": true,
 			"in_pill": true,
 			"tooltip": "A name for this question. Jumps can target it to ask the question again."})
-	# The cue field only means something to a game that registers chip providers; others never see it.
-	if DialogicChipRegistry.has_providers():
+	# The cue field only means something to a game whose chip provider says so; others never see it.
+	if DialogicChipRegistry.has_choice_cues():
 		add_group_edit("cue", ValueType.MULTILINE_TEXT, {
 				"single_line": true,
 				"placeholder": "📷",

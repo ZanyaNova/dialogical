@@ -362,8 +362,8 @@ func _get_property_original_translation(property:String) -> String:
 ################################################################################
 
 func build_event_editor() -> void:
-	# The cue field only means something to a game that registers chip providers; others never see it.
-	var has_cues := DialogicChipRegistry.has_providers()
+	# The cue field only means something to a game whose chip provider says so; others never see it.
+	var has_cues := DialogicChipRegistry.has_choice_cues()
 	# A line, as a text event's: in the header while it fits there, wrapping in the body beyond.
 	add_body_edit("text", ValueType.MULTILINE_TEXT, {'autofocus':true, 'inline_when_fits':true, 'dialogue':true,
 			'no_line_breaks':true})

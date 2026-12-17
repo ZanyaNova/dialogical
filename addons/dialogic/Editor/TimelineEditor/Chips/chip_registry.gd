@@ -21,6 +21,11 @@ static func has_providers() -> bool:
 	return not _providers.is_empty()
 
 
+## Whether questions and choices show their cue fields; see DialogicChipProvider.has_choice_cues().
+static func has_choice_cues() -> bool:
+	return get_providers().any(func(provider: DialogicChipProvider) -> bool: return provider.has_choice_cues())
+
+
 static func get_providers() -> Array[DialogicChipProvider]:
 	_load()
 	return _providers

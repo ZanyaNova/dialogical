@@ -74,6 +74,12 @@ func get_cast_at(_context: DialogicChipContext) -> PackedStringArray:
 	return PackedStringArray()
 
 
+## Whether a question's cue and a choice's hover cue mean something to this provider's game. The
+## rows show those fields when any provider says so.
+func has_choice_cues() -> bool:
+	return true
+
+
 ## Whether this provider binds recordings to lines through bind_voice(). The first that does
 ## gets an audio file dropped on a text block, and the block's "Add voicing…" menu item.
 func handles_voices() -> bool:
