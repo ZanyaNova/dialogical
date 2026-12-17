@@ -124,9 +124,9 @@ class LabelMark:
 
 
 ## The jump targets' icons in a column left of the map, at their rules' heights, each named by its
-## tooltip; a click jumps to its target, and the wheel scrolls scroll_bar. An icon closer than its
-## size to the one above is skipped, so neighbours stay whole; its rule still shows it. Each
-## icon's name runs down under it, rotated to read top to bottom, elided before the next icon.
+## tooltip; a click on it or its name jumps to its target, and the wheel scrolls scroll_bar. An icon
+## closer than its size to the one above is skipped, so neighbours stay whole; its rule still shows
+## it. Each icon's name runs down under it, rotated to read top to bottom, elided before the next icon.
 class LabelStrip extends Control:
 	signal label_pressed(row: DialogicTimelineRowModel.Row)
 
@@ -137,6 +137,8 @@ class LabelStrip extends Control:
 		var color: Color
 		## The target's name, elided to the room under the icon; null without room.
 		var name_line: TextLine
+		## What a click or tooltip reaches: rect, down to the end of the drawn name.
+		var hit_rect: Rect2
 
 	## The timeline's scroll bar, set by the map.
 	var scroll_bar: VScrollBar
@@ -176,12 +178,18 @@ class LabelStrip extends Control:
 			var end := _icons[i + 1].rect.position.y - padding if i + 1 < _icons.size() else size.y
 			var room := end - icon.rect.end.y - padding
 			icon.name_line = null
+			icon.hit_rect = icon.rect
 			if room < font_size:
 				continue
 			icon.name_line = TextLine.new()
 			icon.name_line.add_string(icon.name, font, font_size)
 			icon.name_line.width = room
 			icon.name_line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			# Turned, the line's height is its width on the strip, kept off the link lane.
+			var center := _get_content_center()
+			var name_width := minf(icon.name_line.get_size().y, 2.0 * center)
+			icon.hit_rect = icon.rect.merge(Rect2(center - name_width / 2.0, icon.rect.end.y + padding,
+					name_width, icon.name_line.get_line_width()))
 
 	## Where each drawn name starts and runs to, top to bottom, in the strip's space: x is the
 	## center of the room left of the link lane, y its start and end.
@@ -194,14 +202,14 @@ class LabelStrip extends Control:
 				spans.append(Vector3(_get_content_center(), top, top + icon.name_line.get_line_width()))
 		return spans
 
-	## The target row whose icon is at local, or null.
+	## The target row whose icon or drawn name is at local, or null.
 	func get_label_at(local: Vector2) -> DialogicTimelineRowModel.Row:
 		var icon := _get_icon_at(local)
 		return icon.row if icon else null
 
 	func _get_icon_at(local: Vector2) -> Icon:
 		for icon in _icons:
-			if icon.rect.has_point(local):
+			if icon.hit_rect.has_point(local):
 				return icon
 		return null
 
