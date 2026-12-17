@@ -560,7 +560,7 @@ func get_joined_characters() -> Array[DialogicCharacter]:
 	var chars: Array[DialogicCharacter] = []
 
 	for char_identifier: String in portraits.keys():
-		if portraits[char_identifier].get("joined", true):
+		if not portraits[char_identifier].get("joined", true):
 			continue
 		chars.append(DialogicResourceUtil.get_character_resource(char_identifier))
 
