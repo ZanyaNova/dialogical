@@ -41,7 +41,12 @@ func _load_state(_load_flag := LoadFlags.FULL_LOAD) -> void:
 		var character: DialogicCharacter = DialogicResourceUtil.get_character_resource(character_identifier)
 		if character:
 			var container := dialogic.PortraitContainers.load_position_container(character.get_character_name())
+			# Cached up front, so add_character() has no scene to wait for: subsystems loaded after
+			# this one, such as Text with its speaker, need the portraits to be there.
+			var scene_path: String = character.get_portrait_info(character_info.portrait).get("scene", "")
+			var _cached_scene: Resource = load(scene_path) if ResourceLoader.exists(scene_path) else null
 			await add_character(character, container, character_info.portrait, character_info.position_id)
+			change_character_mirror(character, character_info.get("mirrored", false))
 			character_nodes[character.get_identifier()].get_child(-1)._load_state(portrait_states.get(character.get_identifier(), {}))
 		else:
 			push_error('[Dialogic] Failed to load character "' + str(character_identifier) + '".')
@@ -373,7 +378,7 @@ func join_character(character:DialogicCharacter, portrait:String,  position_id:S
 	portraits[character.get_identifier()] = {"portrait":portrait, "position_id":position_id, "joined":true}
 	character_nodes[character.get_identifier()] = character_node
 
-	_change_portrait_mirror(character_node, mirrored)
+	change_character_mirror(character, mirrored)
 	_change_portrait_extradata(character_node, extra_data)
 	_change_portrait_z_index(character_node, z_index)
 
@@ -454,6 +459,7 @@ func change_character_mirror(character:DialogicCharacter, mirrored:= false) -> v
 		return
 
 	_change_portrait_mirror(character_nodes[character.get_identifier()], mirrored)
+	portraits[character.get_identifier()]["mirrored"] = mirrored
 
 
 ## Changes the z_index of a character. Only works with joined characters
