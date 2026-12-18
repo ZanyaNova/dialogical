@@ -3074,6 +3074,16 @@ func _on_chip_applied(shortcode: String, property_name: String, block: DialogicE
 	TimelineUndoRedo.add_undo_method(delete_events_at_index.bind(at_index, texts.size()))
 	TimelineUndoRedo.add_undo_method(_set_chip_text.bind(at_index, property_name, block.resource.get(property_name)))
 	TimelineUndoRedo.commit_action()
+	field.chips.tie_applied_chip(_undo_events_before_chip.bind(TimelineUndoRedo.get_version()))
+
+
+# Ctrl+Z in the chip's field undoes the events added before it too, while that is still the
+# timeline's latest step.
+func _undo_events_before_chip(version: int) -> void:
+	if TimelineUndoRedo.get_version() != version:
+		return
+	TimelineUndoRedo.undo()
+	indent_events()
 
 
 # Sets the chip field of the event at row index, leaving a built field that already shows raw

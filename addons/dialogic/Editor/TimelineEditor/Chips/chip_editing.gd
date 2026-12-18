@@ -84,6 +84,9 @@ var _popup: DialogicChipSearchPopup = null
 var _refit_bases: Dictionary[int, bool] = {}
 # The buffer without pads as consume_text_change() last saw it.
 var _seen_content := ""
+# What tie_applied_chip() got, by the version of the buffer before that chip went in.
+var _host_undos: Dictionary[int, Callable] = {}
+var _applying_host_undo := Callable()
 
 
 func _init(code_edit: CodeEdit) -> void:
@@ -137,8 +140,9 @@ func has_unknown_chips() -> bool:
 func set_raw_text(raw: String) -> void:
 	_generation += 1
 	_info_cache.clear()
-	# The versions it names belong to the replaced buffer's history.
+	# The versions they name belong to the replaced buffer's history.
 	_refit_bases.clear()
+	_host_undos.clear()
 	if _popup:
 		_popup.hide()
 	_foreign_placeholders = _placeholder_regex.search(raw) != null
@@ -207,6 +211,13 @@ func consume_text_change() -> bool:
 func undo() -> void:
 	edit.undo()
 	_step_over_refits(true)
+	_undo_host_step()
+
+
+## Has undoing the chip being applied also call host_undo, for a host that put changes of its
+## own (e.g. events before the chip's) on another history. Call it from a chip_applied handler.
+func tie_applied_chip(host_undo: Callable) -> void:
+	_applying_host_undo = host_undo
 
 
 ## Redoes the next edit together with the refits that followed it.
@@ -225,9 +236,24 @@ func _step_over_refits(undoing: bool) -> void:
 			edit.redo()
 
 
+# Back where a tied chip went in, the host undoes its part. The buffer then starts a new
+# history: redoing the chip alone would leave it without the host's part.
+func _undo_host_step() -> void:
+	if not _host_undos.has(edit.get_version()):
+		return
+	var host_undo := _host_undos[edit.get_version()]
+	host_undo.call()
+	var caret := Vector2i(edit.get_caret_column(), edit.get_caret_line())
+	set_raw_text(get_raw_text())
+	edit.set_caret_line(caret.y)
+	edit.set_caret_column(caret.x)
+
+
 func _on_menu_undo_redo(id: int) -> void:
 	if id == TextEdit.MENU_UNDO or id == TextEdit.MENU_REDO:
 		_step_over_refits(id == TextEdit.MENU_UNDO)
+	if id == TextEdit.MENU_UNDO:
+		_undo_host_step()
 
 
 ## raw with each claimed shortcode replaced by its placeholder run. first_line is the buffer line
@@ -808,6 +834,7 @@ func apply_chosen(shortcode: String, target: PopupTarget) -> void:
 	# The chip may have moved while a create dialog was open; then it inserts at the caret.
 	if run.x >= 0 and (run.x >= edit.get_line_count() or edit.get_line(run.x).substr(run.y, run.z - run.y) != target.text):
 		run = Vector3i(-1, -1, -1)
+	var version_before := edit.get_version()
 	edit.begin_complex_operation()
 	if run.x >= 0:
 		var chip := collapse(shortcode, run.x)
@@ -821,6 +848,9 @@ func apply_chosen(shortcode: String, target: PopupTarget) -> void:
 		edit.insert_text_at_caret(collapse(shortcode, edit.get_caret_line()))
 	chip_applied.emit(shortcode, run.x if run.x >= 0 else edit.get_caret_line())
 	edit.end_complex_operation()
+	if _applying_host_undo.is_valid():
+		_host_undos[version_before] = _applying_host_undo
+		_applying_host_undo = Callable()
 	edit.grab_focus()
 
 #endregion
