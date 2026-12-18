@@ -980,6 +980,8 @@ func set_property(property_name:String, value:Variant) -> void:
 	for field in field_list:
 		if field.get("read_only", false) and field.get("property", "") == property_name and field.node:
 			field.node._set_value(value)
+	# The speaker may have changed, and with them the tint.
+	_apply_field_style()
 	content_changed.emit()
 	if not get_field_node(property_name) is DialogicVisualEditorFieldTextMultiline:
 		chip_context_changed.emit()
@@ -1132,6 +1134,7 @@ func _on_resource_ui_update_needed() -> void:
 			else:
 				node_info.node.set_value(resource.get(node_info.property))
 	recalculate_field_visibility()
+	_apply_field_style()
 
 
 #region FIELD STYLE
@@ -1178,18 +1181,30 @@ func _style_field(node: Control, is_dialogue: bool, is_character := false) -> vo
 	_apply_field_style()
 
 
-## The font settings: dialogue, character and other text opacity, and bold dialogue.
+## The font settings: dialogue, character and other text opacity, and bold dialogue. Character
+## and dialogue fields also take the speaker's colour; see _get_speaker_tint().
 func _apply_field_style() -> void:
+	var tint := _get_speaker_tint()
 	for node in _dimmed_fields:
 		node.modulate.a = settings.other_text_opacity
 	for node in _character_fields:
-		node.modulate.a = settings.character_opacity
+		node.modulate = Color(tint, settings.character_opacity)
 	for node in _dialogue_fields:
-		node.modulate.a = settings.dialogue_opacity
+		node.modulate = Color(tint, settings.dialogue_opacity)
 		if settings.bold_dialogue:
 			node.add_theme_font_override("font", get_theme_font("bold", "EditorFonts"))
 		else:
 			node.remove_theme_font_override("font")
+
+
+## The colour of the event's character, for its name, text and chips. White, which tints nothing,
+## for an event without one or a character whose colour was never set (DialogicCharacter's
+## default, black).
+func _get_speaker_tint() -> Color:
+	var character := resource.get("character") as DialogicCharacter if resource else null
+	if character == null or character.color == Color():
+		return Color.WHITE
+	return Color(character.color, 1.0)
 
 
 ## Whether this block's dialogue hugs the right edge of its row, per the setting for its kind. A

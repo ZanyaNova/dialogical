@@ -23,6 +23,10 @@ var placement := Placement.AFTER_PLAY
 ## Optional; called with the open DialogicTimeline as the pointer enters the button. A
 ## non-empty String it returns is added to the tooltip, such as how much work is waiting.
 var status: Callable
+## Optional; called with the open DialogicTimeline when it opens, when it is saved and after
+## run. A non-empty String it returns replaces label on a button without an icon, such as a
+## count of what is waiting.
+var label_source: Callable
 ## When true, the editor reloads the timeline after run, since run rewrote its events.
 var changes_timeline := false
 

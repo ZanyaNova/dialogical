@@ -579,6 +579,10 @@ func _on_gui_input(input: InputEvent) -> void:
 		if hit.x < 0:
 			return
 		edit.accept_event()
+		var id := _get_run_id(hit.x, hit.y)
+		if click.is_command_or_control_pressed() and id >= 0 \
+				and DialogicChipRegistry.activate(_raw_by_id[id], _get_context(hit.x)):
+			return
 		edit.grab_focus()
 		edit.remove_secondary_carets()
 		edit.deselect()

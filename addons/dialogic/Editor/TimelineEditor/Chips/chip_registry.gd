@@ -81,6 +81,14 @@ static func get_new_event_prefill(event: DialogicEvent, context: DialogicChipCon
 	return prefill
 
 
+## Whether shortcode's provider took a Ctrl+click on its chip; see DialogicChipProvider.activate().
+static func activate(shortcode: String, context: DialogicChipContext) -> bool:
+	var command := _get_command(shortcode)
+	if command.is_empty():
+		return false
+	return get_provider(command).activate(shortcode, context)
+
+
 ## The events shortcode's provider adds before its event; see DialogicChipProvider.get_events_before().
 static func get_events_before(shortcode: String, context: DialogicChipContext) -> Array[DialogicEvent]:
 	var command := _get_command(shortcode)

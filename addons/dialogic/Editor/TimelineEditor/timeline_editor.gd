@@ -95,6 +95,7 @@ func _open_resource(resource:Resource) -> void:
 			%TextEditor.load_timeline(current_resource)
 	$NoTimelineScreen.hide()
 	_update_title()
+	_update_action_labels()
 
 
 ## If this editor supports editing resources, save them here (overwrite in subclass)
@@ -259,6 +260,20 @@ func _run_timeline_action(action: DialogicTimelineAction) -> void:
 	await action.run.call(timeline, selected_event_index)
 	if action.changes_timeline and current_resource == timeline:
 		_open_resource(timeline)
+	_update_action_labels()
+
+
+# Buttons follow DialogicChipRegistry.get_timeline_actions() in order.
+func _update_action_labels() -> void:
+	if current_resource == null:
+		return
+	var actions := DialogicChipRegistry.get_timeline_actions()
+	for index in mini(actions.size(), timeline_action_buttons.size()):
+		var action := actions[index]
+		if action.icon or not action.label_source.is_valid():
+			continue
+		var text: String = action.label_source.call(current_resource)
+		timeline_action_buttons[index].text = action.label if text.is_empty() else text
 
 
 func _update_action_tooltip(button: Button, action: DialogicTimelineAction, tooltip: String) -> void:
@@ -286,6 +301,7 @@ func _on_resource_saved() -> void:
 	if current_resource:
 		current_resource.set_meta("timeline_not_saved", false)
 	_update_title()
+	_update_action_labels()
 
 
 func new_timeline(path:String) -> void:

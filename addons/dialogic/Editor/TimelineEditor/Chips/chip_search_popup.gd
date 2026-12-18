@@ -54,6 +54,8 @@ func _ready() -> void:
 	_rows.select_mode = Tree.SELECT_ROW
 	# The query keeps the keyboard: a clicked row would take it, and typing would stop.
 	_rows.focus_mode = Control.FOCUS_NONE
+	# Enter confirms a row that continues, and the next choice is typed straight away.
+	_query.keep_editing_on_text_submit = true
 	_query.text_changed.connect(_refresh.unbind(1))
 	_query.text_submitted.connect(confirm_selected.unbind(1))
 	_query.gui_input.connect(_on_query_gui_input)

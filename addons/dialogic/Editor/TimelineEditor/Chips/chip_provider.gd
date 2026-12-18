@@ -48,6 +48,12 @@ func get_events_before(_shortcode: String, _context: DialogicChipContext) -> Arr
 	return []
 
 
+## Ctrl+click on a chip of this provider (e.g. open what it names). False leaves the click to
+## open the chip's popup, as a plain click does.
+func activate(_shortcode: String, _context: DialogicChipContext) -> bool:
+	return false
+
+
 ## Toolbar buttons the timeline editor shows beside Play, in both editor modes (e.g. refreshing
 ## previews, playing from the selected event). Asked once, when the editor registers.
 func get_timeline_actions() -> Array[DialogicTimelineAction]:
