@@ -10,6 +10,8 @@ var label := ""
 var icon: Texture2D = null
 ## Chip background. Fully transparent uses the editor's default chip colour.
 var color := Color.TRANSPARENT
+## Colour of the chip's label and icon (e.g. that of the character it changes).
+var text_color := Color.WHITE
 ## Why the chip can't resolve; non-empty draws it maroon with this as its tooltip.
 var problem := ""
 ## Hover text when the chip has no problem, e.g. what the chip resolves to. Empty shows the raw

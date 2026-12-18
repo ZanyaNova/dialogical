@@ -914,7 +914,7 @@ func _draw_chip(rect: Rect2, info: DialogicChipInfo, selected: bool) -> void:
 	var label := _shape_label(info, _font(), _font_size())
 	var padding := CHIP_PADDING * scale
 	var x := rect.position.x + maxf((rect.size.x - _get_content_width(info, label, _font(), _font_size())) / 2.0, padding)
-	var text_color := Color(1, 1, 1, PLANNED_ALPHA if info.is_planned else 0.95)
+	var text_color := Color(info.text_color, PLANNED_ALPHA if info.is_planned else 0.95)
 	var icon_side := _get_icon_side(info, _font(), _font_size())
 	if icon_side > 0.0:
 		_overlay.draw_texture_rect(info.icon, Rect2(x, rect.get_center().y - icon_side / 2.0, icon_side, icon_side), false, text_color)
