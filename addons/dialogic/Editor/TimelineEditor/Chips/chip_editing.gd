@@ -31,6 +31,8 @@ const PLANNED_OUTLINE_ALPHA := 0.45
 const PLANNED_DASH := 4.0
 ## Room between a chip's edge and its content, and between its icon and label, in unscaled pixels.
 const CHIP_PADDING := 6.0
+## Floor for a tint channel in cancel_host_tint(), which divides by it.
+const MIN_TINT_CHANNEL := 0.05
 
 const _ID_FIRST := 0xE000
 const _ID_LAST := 0xF8FE
@@ -919,8 +921,45 @@ func _draw_chip(rect: Rect2, info: DialogicChipInfo, selected: bool) -> void:
 	if icon_side > 0.0:
 		_overlay.draw_texture_rect(info.icon, Rect2(x, rect.get_center().y - icon_side / 2.0, icon_side, icon_side), false, text_color)
 		x += icon_side + padding
-	label.width = maxf(rect.end.x - padding - x, 1.0)
-	label.draw(_overlay.get_canvas_item(), Vector2(x, rect.get_center().y - label.get_size().y / 2.0), text_color)
+	# Run by run, so an emoji keeps its own colours whatever the label's colour is; a run that
+	# doesn't fit is trimmed and ends the label.
+	var baseline := rect.get_center().y - label.get_size().y / 2.0 + label.get_line_ascent()
+	for run in _split_emoji_runs(info.label):
+		var room := rect.end.x - padding - x
+		if room < 1.0:
+			break
+		var line := TextLine.new()
+		line.add_string(run, _font(), _font_size())
+		line.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		line.width = room
+		var run_color := Color(Color.WHITE, text_color.a) if _is_emoji(run.unicode_at(0)) else text_color
+		line.draw(_overlay.get_canvas_item(), Vector2(x, baseline - line.get_line_ascent()), run_color)
+		x += line.get_size().x
+
+
+## Cancels a colour the edit's modulate puts on its text, so the chips keep their own colours.
+func cancel_host_tint(tint: Color) -> void:
+	if _overlay == null:
+		return
+	_overlay.modulate = Color(1.0 / maxf(tint.r, MIN_TINT_CHANNEL), 1.0 / maxf(tint.g, MIN_TINT_CHANNEL), 1.0 / maxf(tint.b, MIN_TINT_CHANNEL))
+
+
+# label cut where emoji and other text meet, in order.
+static func _split_emoji_runs(label: String) -> PackedStringArray:
+	var runs := PackedStringArray()
+	var start := 0
+	for i in range(1, label.length()):
+		if _is_emoji(label.unicode_at(i)) != _is_emoji(label.unicode_at(i - 1)):
+			runs.append(label.substr(start, i - start))
+			start = i
+	if start < label.length():
+		runs.append(label.substr(start))
+	return runs
+
+
+# Emoji and the joiners that build one from several (variation selector, zero-width joiner).
+static func _is_emoji(code: int) -> bool:
+	return code >= 0x1F000 or (code >= 0x2600 and code <= 0x27BF) or code == 0xFE0F or code == 0x200D
 
 
 # A thin dashed outline on the straight parts of rect's edges; the corners stay open.

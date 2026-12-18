@@ -1182,8 +1182,8 @@ func _style_field(node: Control, is_dialogue: bool, is_character := false) -> vo
 
 
 ## The font settings: dialogue, character and other text opacity, and bold dialogue. Character
-## and dialogue fields also take the speaker's colour; see _get_speaker_tint(). A dialogue field
-## takes it on its own drawing only, so its chips keep their own colours.
+## and dialogue fields also take the speaker's colour; see _get_speaker_tint(). A dialogue field's
+## chips cancel it, so they keep their own colours.
 func _apply_field_style() -> void:
 	var tint := _get_speaker_tint()
 	for node in _dimmed_fields:
@@ -1191,8 +1191,10 @@ func _apply_field_style() -> void:
 	for node in _character_fields:
 		node.modulate = Color(tint, settings.character_opacity)
 	for node in _dialogue_fields:
-		node.modulate.a = settings.dialogue_opacity
-		node.self_modulate = tint
+		node.modulate = Color(tint, settings.dialogue_opacity)
+		var text_field := node as DialogicVisualEditorFieldTextMultiline
+		if text_field:
+			text_field.chips.cancel_host_tint(tint)
 		if settings.bold_dialogue:
 			node.add_theme_font_override("font", get_theme_font("bold", "EditorFonts"))
 		else:
