@@ -98,6 +98,10 @@ A field whose display_info has `issue` (a missing value) marks its row's minimap
 - **Questions:** a question kind subclasses `DialogicQuestionEvent` (`_get_mode_words()`, `_create_choice()`, `_is_question_closed()`), its choices `DialogicChoiceEvent` (`_create_question()`, `_on_chosen()`); see Questions.
 - **Runtime:** `DialogicChoiceRequirements` decides choice requirements by UID; the Text subsystem's `text_restored` signal (`Modules/Text/subsystem_text.gd`) lets a game layer rewrite a line after a load or style change.
 
+## Traps
+
+- **A character style that rebuilds the layout loses its portraits' state.** A text line switches to its speaker's own `style`, and when that style shares no inheritance root with the running one, `load_style()` frees the layout and restores the portraits into a new one. Nothing packs their state first (`get_extra_state()` is filled only when a save loads), so each portrait's `_load_state()` gets an empty dictionary. `layered_portrait.gd` then hides every layer, and a game's own portrait scene may fall back to its default look. Until that is fixed here, by packing extra state before the layout is freed, give characters the style their timelines launch in, or one that shares its root.
+
 ## Performance principles
 
 Measurements behind each live in nlr1 `documentation/optimization_journal_editor.md`.
