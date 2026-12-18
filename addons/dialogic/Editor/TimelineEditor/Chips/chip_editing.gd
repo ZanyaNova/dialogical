@@ -25,6 +25,10 @@ const DEFAULT_COLOR := Color("3d4f66")
 const PROBLEM_COLOR := Color("7a1f1f")
 ## Opacity of a chip naming planned content.
 const PLANNED_ALPHA := 0.55
+## Opacity of the dashed outline around a chip naming planned content.
+const PLANNED_OUTLINE_ALPHA := 0.45
+## Length of that outline's dashes, in unscaled pixels.
+const PLANNED_DASH := 4.0
 ## Room between a chip's edge and its content, and between its icon and label, in unscaled pixels.
 const CHIP_PADDING := 6.0
 
@@ -898,6 +902,8 @@ func _draw_chip(rect: Rect2, info: DialogicChipInfo, selected: bool) -> void:
 	_style.set_border_width_all(int(maxf(scale, 1.0)) if selected else 0)
 	_style.border_color = edit.get_theme_color("caret_color")
 	_overlay.draw_style_box(_style, rect.grow_individual(-1, 0, -1, 0))
+	if info.is_planned:
+		_draw_planned_outline(rect.grow_individual(-1, 0, -1, 0), scale)
 
 	# Centred in the run, which rounds up to whole pads; a run narrower than the content (a font
 	# change since it was made) trims the label rather than spilling over the neighbouring text.
@@ -911,6 +917,21 @@ func _draw_chip(rect: Rect2, info: DialogicChipInfo, selected: bool) -> void:
 		x += icon_side + padding
 	label.width = maxf(rect.end.x - padding - x, 1.0)
 	label.draw(_overlay.get_canvas_item(), Vector2(x, rect.get_center().y - label.get_size().y / 2.0), text_color)
+
+
+# A thin dashed outline on the straight parts of rect's edges; the corners stay open.
+func _draw_planned_outline(rect: Rect2, scale: float) -> void:
+	var color := Color(1, 1, 1, PLANNED_OUTLINE_ALPHA)
+	var dash := PLANNED_DASH * scale
+	var corner := rect.size.y * 0.35
+	var top := rect.position.y + 0.5
+	var bottom := rect.end.y - 0.5
+	var left := rect.position.x + 0.5
+	var right := rect.end.x - 0.5
+	_overlay.draw_dashed_line(Vector2(left + corner, top), Vector2(right - corner, top), color, 1.0, dash)
+	_overlay.draw_dashed_line(Vector2(left + corner, bottom), Vector2(right - corner, bottom), color, 1.0, dash)
+	_overlay.draw_dashed_line(Vector2(left, top + corner), Vector2(left, bottom - corner), color, 1.0, dash)
+	_overlay.draw_dashed_line(Vector2(right, top + corner), Vector2(right, bottom - corner), color, 1.0, dash)
 
 
 func _is_selected(line: int, run: Vector2i) -> bool:

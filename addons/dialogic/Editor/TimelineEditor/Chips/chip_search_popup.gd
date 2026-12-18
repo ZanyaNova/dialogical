@@ -52,6 +52,8 @@ func _ready() -> void:
 	_rows.columns = 2
 	_rows.set_column_expand(1, false)
 	_rows.select_mode = Tree.SELECT_ROW
+	# The query keeps the keyboard: a clicked row would take it, and typing would stop.
+	_rows.focus_mode = Control.FOCUS_NONE
 	_query.text_changed.connect(_refresh.unbind(1))
 	_query.text_submitted.connect(confirm_selected.unbind(1))
 	_query.gui_input.connect(_on_query_gui_input)
@@ -81,6 +83,7 @@ func open(anchor: Rect2, context: DialogicChipContext, target: DialogicChipEditi
 	var popup_size := POPUP_SIZE * DialogicUtil.get_editor_scale()
 	popup(Rect2i(Vector2i(anchor.position + Vector2(0, anchor.size.y)), Vector2i(popup_size)))
 	_query.grab_focus()
+	_query.edit()
 
 
 ## Sets the query and refreshes the rows.
@@ -121,6 +124,7 @@ func _continue_from(shortcode: String) -> void:
 	_query.clear()
 	_refresh()
 	_query.grab_focus()
+	_query.edit()
 
 
 # Closing without another pick, by Escape or a click elsewhere, keeps the picks so far.
