@@ -54,6 +54,12 @@ func activate(_shortcode: String, _context: DialogicChipContext) -> bool:
 	return false
 
 
+## Whether this provider's chips change a character's portrait. Text lines then hide their
+## portrait picker, which would be a second way to do it.
+func changes_portraits() -> bool:
+	return false
+
+
 ## Toolbar buttons the timeline editor shows beside Play, in both editor modes (e.g. refreshing
 ## previews, playing from the selected event). Asked once, when the editor registers.
 func get_timeline_actions() -> Array[DialogicTimelineAction]:

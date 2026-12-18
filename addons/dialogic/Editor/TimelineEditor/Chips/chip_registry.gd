@@ -26,6 +26,11 @@ static func has_choice_cues() -> bool:
 	return get_providers().any(func(provider: DialogicChipProvider) -> bool: return provider.has_choice_cues())
 
 
+## Whether text lines hide their portrait picker; see DialogicChipProvider.changes_portraits().
+static func has_portrait_chips() -> bool:
+	return get_providers().any(func(provider: DialogicChipProvider) -> bool: return provider.changes_portraits())
+
+
 static func get_providers() -> Array[DialogicChipProvider]:
 	_load()
 	return _providers

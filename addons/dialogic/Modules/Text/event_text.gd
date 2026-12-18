@@ -723,10 +723,10 @@ func build_event_editor() -> void:
 			'placeholder':'(Unvoiced)'}, '!voice.is_empty()')
 
 
-## Hidden by the project setting dialogic/text/hide_portrait_selector, for a game that changes
-## portraits another way; a line that already has a portrait still shows it.
+## Hidden when a chip provider changes portraits; see DialogicChipProvider.changes_portraits().
+## A line that already has a portrait still shows it.
 func should_show_portrait_selector() -> bool:
-	if portrait.is_empty() and ProjectSettings.get_setting('dialogic/text/hide_portrait_selector', false):
+	if portrait.is_empty() and DialogicChipRegistry.has_portrait_chips():
 		return false
 	return (character and not character.portraits.is_empty() and not character.portraits.size() == 1) or \
 		(not character and (character_identifier.begins_with("{") or not character_identifier.is_empty()))
